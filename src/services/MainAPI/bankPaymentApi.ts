@@ -68,8 +68,8 @@ class BankPaymentApi extends BaseApi {
         return this.post<string>(`/bankpayments/${id}/unverify`, {}, orderMutationConfig(snapshot));
     }
 
-    async unverifyTodayBankPayments(bankId: number): Promise<{ count: number; message: string }> {
-        return this.post<{ count: number; message: string }>('/bankpayments/unverify-today', { bankId });
+    async unverifyBankPaymentsByDate(bankId: number, date: string): Promise<{ count: number; message: string }> {
+        return this.post<{ count: number; message: string }>(`/bankpayments/unverify-by-date/${date}`, { bankId });
     }
 
 

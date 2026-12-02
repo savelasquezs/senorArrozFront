@@ -98,8 +98,8 @@
                             <div v-if="isTransferVerificationMode"
                                 class="w-full flex flex-wrap items-center justify-between gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">
                                 <span>
-                                    Verificando transferencias de hoy —
-                                    <strong>{{ transferVerificationBankName }}</strong>
+                                    Verificando transferencias de
+                                    <strong>{{ activeTransferBankName }}</strong>
                                 </span>
                                 <BaseButton type="button" variant="ghost" size="sm" @click="exitTransferVerificationMode">
                                     Salir de verificación
@@ -401,36 +401,34 @@
 
         <BaseDialog v-model="showTransferVerificationDialog" title="Verificar transferencias" size="sm">
             <div class="space-y-4">
-                <p class="text-sm text-gray-600">
-                    Selecciona el banco para revisar las transferencias creadas hoy.
-                </p>
                 <BaseSelect v-model="transferVerificationBankId" :options="transferBankOptions"
-                    value-key="value" display-key="label" placeholder="Selecciona un banco" />
-                <div class="rounded-md bg-gray-50 p-3 text-xs text-gray-600">
-                    Solo aparecerán pedidos que tengan transferencias no verificadas de este banco creadas hoy,
-                    sin importar si el pedido es una reserva.
-                </div>
+                    value-key="value" display-key="label" label="Banco" placeholder="Selecciona un banco" />
+                <BaseInput v-model="transferVerificationDate" type="date" label="Fecha de registro de la transferencia"
+                    :error="transferVerificationDate > todayYmd() ? 'Selecciona hoy o una fecha anterior.' : undefined" />
             </div>
             <template #footer>
                 <BaseButton variant="secondary" size="sm" @click="closeTransferVerificationDialog">
                     Cancelar
                 </BaseButton>
-                <BaseButton variant="outline" size="sm" :disabled="!transferVerificationBankId"
+                <BaseButton variant="outline" size="sm" :disabled="!hasTransferVerificationSelection"
                     @click="startTransferVerification">
                     Verificar
                 </BaseButton>
-                <BaseButton v-if="remoteBranchId == null" variant="primary" size="sm" :disabled="!transferVerificationBankId"
+                <BaseButton v-if="remoteBranchId == null && canUnverifyPayments()" variant="primary" size="sm"
+                    :disabled="!hasTransferVerificationSelection"
                     @click="requestBulkUnverify">
                     Desverificar las verificadas
                 </BaseButton>
             </template>
         </BaseDialog>
 
-        <BaseDialog v-model="showBulkUnverifyDialog" title="Desverificar transferencias" size="sm">
+        <BaseDialog v-model="showBulkUnverifyDialog" title="Desverificar transferencias" size="sm"
+            :dismissible="!bulkUnverifyBusy">
             <div class="space-y-3 text-sm text-gray-600">
                 <p>
-                    Se desverificarán las transferencias verificadas creadas hoy en
-                    <strong class="text-gray-900">{{ transferVerificationBankName }}</strong>.
+                    Se desverificarán las transferencias registradas el
+                    <strong class="text-gray-900">{{ transferVerificationDate.split('-').reverse().join('/') }}</strong>
+                    en <strong class="text-gray-900">{{ transferVerificationBankName }}</strong>.
                 </p>
                 <p v-if="bulkUnverifyCountLoading" class="text-gray-500">Consultando cantidad...</p>
                 <p v-else-if="bulkUnverifyCount !== null" class="font-medium text-amber-700">
@@ -438,12 +436,12 @@
                 </p>
             </div>
             <template #footer>
-                <BaseButton variant="secondary" size="sm" :disabled="bulkUnverifyLoading"
+                <BaseButton variant="secondary" size="sm" :disabled="bulkUnverifyBusy"
                     @click="showBulkUnverifyDialog = false">
                     Cancelar
                 </BaseButton>
                 <BaseButton variant="primary" size="sm"
-                    :disabled="bulkUnverifyCountLoading || bulkUnverifyCount === 0"
+                    :disabled="bulkUnverifyBusy || !bulkUnverifyCount"
                     :loading="bulkUnverifyLoading" @click="confirmBulkUnverify">
                     Confirmar
                 </BaseButton>
@@ -882,11 +880,18 @@ const dateFilters = useSessionViewState('orders:dates', {
 
 const isTransferVerificationMode = ref(false)
 const transferVerificationBankId = ref<number | null>(null)
+const transferVerificationDate = ref('')
+const hasTransferVerificationSelection = computed(() =>
+    transferVerificationBankId.value != null
+    && /^\d{4}-\d{2}-\d{2}$/.test(transferVerificationDate.value)
+    && transferVerificationDate.value <= todayYmd(),
+)
 const showTransferVerificationDialog = ref(false)
 const showBulkUnverifyDialog = ref(false)
 const bulkUnverifyCount = ref<number | null>(null)
 const bulkUnverifyCountLoading = ref(false)
 const bulkUnverifyLoading = ref(false)
+const bulkUnverifyBusy = computed(() => bulkUnverifyCountLoading.value || bulkUnverifyLoading.value)
 const verifyingPaymentIds = new Set<number>()
 
 // Modales
@@ -1011,8 +1016,19 @@ const transferVerificationBankName = computed(() => {
     return bank?.label || 'Banco seleccionado'
 })
 
+const activeTransferBankName = computed(() =>
+    transferBankOptions.value.find((option) => option.value === bankFilterId.value)?.label,
+)
+
+const isPendingTransferInRange = (payment: OrderBankPaymentDetail) => {
+    if (payment.bankId !== bankFilterId.value || payment.isVerified || !payment.createdAt) return false
+
+    const day = defaultBusinessCalendar.formatYmd(payment.createdAt)
+    return day >= dateFilters.value.fromDate && day <= dateFilters.value.toDate
+}
+
 const displayedOrders = computed<OrderListItem[]>(() => {
-    if (!isTransferVerificationMode.value || transferVerificationBankId.value == null) {
+    if (!isTransferVerificationMode.value) {
         return orders.value
     }
 
@@ -1020,10 +1036,7 @@ const displayedOrders = computed<OrderListItem[]>(() => {
         .map((order) => ({
             ...order,
             bankPayments: order.bankPayments
-                .filter(
-                    (payment) =>
-                        payment.bankId === transferVerificationBankId.value && !payment.isVerified,
-                )
+                .filter(isPendingTransferInRange)
                 .sort((a, b) => a.amount - b.amount || a.id - b.id),
         }))
         .filter((order) => order.bankPayments.length > 0)
@@ -1474,6 +1487,8 @@ const clearFilters = () => {
 
 const openTransferVerificationDialog = () => {
     transferVerificationBankId.value = bankFilterId.value
+    const { fromDate, toDate } = dateFilters.value
+    transferVerificationDate.value = fromDate && fromDate === toDate ? fromDate : todayYmd()
     showTransferVerificationDialog.value = true
 }
 
@@ -1484,7 +1499,7 @@ const closeTransferVerificationDialog = () => {
 
 const startTransferVerification = async () => {
     const bankId = transferVerificationBankId.value
-    if (bankId == null) return
+    if (bankId == null || !hasTransferVerificationSelection.value) return
 
     showTransferVerificationDialog.value = false
     isTransferVerificationMode.value = true
@@ -1499,9 +1514,10 @@ const startTransferVerification = async () => {
     deliveryManFilterId.value = null
     appFilterId.value = null
     appUnsettledOnly.value = false
-    datePresetId.value = 'today'
-    customDateRange.value = null
-    dateFilters.value = { fromDate: todayYmd(), toDate: todayYmd() }
+    const date = transferVerificationDate.value
+    dateFilters.value = { fromDate: date, toDate: date }
+    datePresetId.value = date === todayYmd() ? 'today' : 'custom'
+    customDateRange.value = datePresetId.value === 'custom' ? currentDateRangeFromFilters() : null
     currentPage.value = 1
     debouncedRefetchOrders.cancel()
     await fetchOrders()
@@ -1510,7 +1526,8 @@ const startTransferVerification = async () => {
 const requestBulkUnverify = async () => {
     if (remoteBranchId.value != null) return
     const bankId = transferVerificationBankId.value
-    if (bankId == null || !canUnverifyPayments()) return
+    if (bankId == null || !hasTransferVerificationSelection.value || !canUnverifyPayments() || bulkUnverifyBusy.value) return
+    const date = transferVerificationDate.value
 
     showTransferVerificationDialog.value = false
     showBulkUnverifyDialog.value = true
@@ -1521,8 +1538,8 @@ const requestBulkUnverify = async () => {
         const result = await bankPaymentApi.getBankPayments({
             bankId,
             verified: true,
-            fromDate: todayYmd(),
-            toDate: todayYmd(),
+            fromDate: date,
+            toDate: date,
             page: 1,
             pageSize: 1,
         })
@@ -1538,11 +1555,12 @@ const requestBulkUnverify = async () => {
 const confirmBulkUnverify = async () => {
     if (remoteBranchId.value != null) return
     const bankId = transferVerificationBankId.value
-    if (bankId == null || bulkUnverifyCount.value === 0) return
+    if (bankId == null || !hasTransferVerificationSelection.value || !canUnverifyPayments()
+        || bulkUnverifyBusy.value || !bulkUnverifyCount.value) return
 
     bulkUnverifyLoading.value = true
     try {
-        const result = await bankPaymentApi.unverifyTodayBankPayments(bankId)
+        const result = await bankPaymentApi.unverifyBankPaymentsByDate(bankId, transferVerificationDate.value)
         success('Transferencias desverificadas', 4000, `${result.count} transferencia(s) fueron desverificadas`)
         showBulkUnverifyDialog.value = false
         await startTransferVerification()
@@ -1560,6 +1578,7 @@ const exitTransferVerificationMode = () => {
 }
 
 const onBankFilterChange = () => {
+    if (bankFilterId.value == null) isTransferVerificationMode.value = false
     currentPage.value = 1
     debouncedRefetchOrders.cancel()
     void fetchOrders()
@@ -1739,10 +1758,8 @@ const handleVerifyBankPayment = async (order: OrderListItem, payment: OrderBankP
 
                 if (
                     isTransferVerificationMode.value
-                    && transferVerificationBankId.value != null
-                    && !orders.value[index].bankPayments.some((item) =>
-                        item.bankId === transferVerificationBankId.value && !item.isVerified,
-                    )
+                    && isPendingTransferInRange(payment)
+                    && !orders.value[index].bankPayments.some(isPendingTransferInRange)
                 ) {
                     totalCount.value = Math.max(0, totalCount.value - 1)
                 }
@@ -2248,6 +2265,7 @@ const bankPaymentToListDetail = (p: BankPayment): OrderBankPaymentDetail => ({
     branchId: p.branchId,
     branchName: p.branchName,
     amount: p.amount,
+    createdAt: p.createdAt,
     verifiedAt: p.verifiedAt ?? null,
     isVerified: p.isVerified,
 })

@@ -451,6 +451,7 @@ export interface OrderBankPaymentDetail {
     branchId: number
     branchName: string
     amount: number
+    createdAt?: string
     verifiedAt: string | null
     isVerified: boolean
 }

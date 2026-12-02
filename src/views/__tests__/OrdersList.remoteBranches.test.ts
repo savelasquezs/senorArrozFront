@@ -10,6 +10,7 @@ import BaseSelect from '@/components/ui/BaseSelect.vue'
 
 const mocks = vi.hoisted(() => ({
     receiptUpdate: vi.fn(), receiptRemove: vi.fn(),
+    listBankPayments: vi.fn(), unverifyByDate: vi.fn(),
     search: vi.fn(), deliverymen: vi.fn(), branches: vi.fn(), options: vi.fn(), payment: vi.fn(), toast: vi.fn(), replace: vi.fn(),
     changes: {
         changed: null as null | ((event: any) => void),
@@ -29,7 +30,11 @@ vi.mock('@/store/apps', () => ({ useAppsStore: () => ({ options: localApps, list
 vi.mock('@/services/MainAPI/orderApi', () => ({ orderApi: { searchOrders: mocks.search, getDeliverymanOptions: mocks.deliverymen } }))
 vi.mock('@/services/MainAPI/orderManagementApi', () => ({ orderManagementApi: { remoteBranches: mocks.branches, options: mocks.options } }))
 vi.mock('@/services/MainAPI/reservationDepositApi', () => ({ reservationDepositApi: { updateAmount: mocks.receiptUpdate, remove: mocks.receiptRemove } }))
-vi.mock('@/services/MainAPI/bankPaymentApi', () => ({ bankPaymentApi: { createBankPayment: mocks.payment } }))
+vi.mock('@/services/MainAPI/bankPaymentApi', () => ({ bankPaymentApi: {
+    createBankPayment: mocks.payment,
+    getBankPayments: mocks.listBankPayments,
+    unverifyBankPaymentsByDate: mocks.unverifyByDate,
+} }))
 vi.mock('@/composables/useToast', () => ({ useToast: () => ({ success: vi.fn(), error: mocks.toast }) }))
 vi.mock('@/composables/useOrderPermissions', () => ({ useOrderPermissions: () => ({
     getNextAllowedStatus: vi.fn(), canChangeStatus: () => true, canVerifyPayments: () => true, canUnverifyPayments: () => true,
@@ -386,4 +391,41 @@ it('limits receipt edits by all existing cash, bank and app coverage without dou
     await flushPromises()
     expect(mocks.receiptUpdate).not.toHaveBeenCalled()
     expect(mocks.toast).toHaveBeenCalled()
+})
+
+it('uses the selected Colombian day for pending transfers and bulk unverification', async () => {
+    const payment = { bankId: 101, amount: 5000, isVerified: false }
+    const previousDay = { ...payment, id: 1, createdAt: '2026-10-12T04:59:59Z' }
+    const selectedDay = { ...payment, id: 2, createdAt: '2026-10-13T04:59:59Z' }
+    const nextDay = { ...payment, id: 3, createdAt: '2026-10-13T05:00:00Z' }
+    mocks.search.mockResolvedValue(paged([{ ...local, bankPayments: [previousDay, selectedDay, nextDay] }]))
+    mocks.listBankPayments.mockResolvedValue({ totalCount: 2 })
+    mocks.unverifyByDate.mockResolvedValue({ count: 2 })
+    mountView(); await flushPromises()
+
+    const click = async (label: string) => {
+        await wrapper.findAll('button').find(button => button.text() === label)!.trigger('click')
+        await flushPromises()
+    }
+    await click('Verificar transferencias')
+    wrapper.findAllComponents(BaseSelect).find(select => select.props('label') === 'Banco')!
+        .vm.$emit('update:modelValue', 101)
+    wrapper.findAllComponents(BaseInput).find(input => input.props('type') === 'date')!
+        .vm.$emit('update:modelValue', '2026-10-12')
+    await flushPromises()
+    await click('Verificar')
+
+    const dates = { fromDate: '2026-10-12', toDate: '2026-10-12', bankId: 101 }
+    expect(mocks.search).toHaveBeenLastCalledWith(
+        expect.objectContaining({ ...dates, transferVerificationMode: true }), expect.any(AbortSignal),
+    )
+    expect(wrapper.findComponent(OrdersTable).props('orders')[0].bankPayments).toEqual([selectedDay])
+
+    await click('Verificar transferencias')
+    await click('Desverificar las verificadas')
+    expect(mocks.listBankPayments).toHaveBeenCalledWith({ ...dates, verified: true, page: 1, pageSize: 1 })
+    expect(wrapper.text()).toContain('12/10/2026')
+    expect(mocks.unverifyByDate).not.toHaveBeenCalled()
+    await click('Confirmar')
+    expect(mocks.unverifyByDate).toHaveBeenCalledWith(101, '2026-10-12')
 })
