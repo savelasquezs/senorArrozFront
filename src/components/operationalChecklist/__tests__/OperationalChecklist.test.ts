@@ -60,6 +60,36 @@ describe('checklist toolbar', () => {
     wrapper = mount(ReminderList, { props: { items: snapshot().items, busyIds: [] }, attachTo: document.body })
     await wrapper.findAll('input')[0]!.setValue(true); expect(wrapper.emitted('check')?.[0]).toEqual([1, true])
     await wrapper.get('button[aria-label="Ayuda: Tarea 1"]').trigger('focusin'); await nextTick()
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Descripción exacta 1')
+    expect(document.querySelector('[role="dialog"] p')?.textContent).toBe('Descripción exacta 1')
+    expect(document.querySelector('a')?.textContent).toBe('Ver procedimiento')
+  })
+  it('keeps supplier links in the containing panel and never checks the task when opening help', async () => {
+    const data = snapshot()
+    data.items[0]!.reminder.suppliers = [
+      { id: 7, name: 'Mercado', phone: '300 123 4567' },
+      { id: 8, name: 'Central', phone: '+1 (202) 555-0123' },
+      { id: 9, name: 'Sin contacto', phone: null },
+    ]
+    mocks.today.mockResolvedValue(data)
+    const w = await start()
+    await w.findAll('button[aria-haspopup="dialog"]')[0]!.trigger('click')
+    await flushPromises()
+    const help = document.querySelector<HTMLButtonElement>('[aria-label="Ayuda: Tarea 1"]')!
+    help.click()
+    await nextTick()
+    const popup = document.getElementById(help.getAttribute('aria-controls')!)!
+    const [first, second] = popup.querySelectorAll<HTMLAnchorElement>('a[aria-label]')
+    expect(first!.href).toBe('https://wa.me/573001234567')
+    expect(second!.href).toBe('https://wa.me/12025550123')
+    expect(popup.textContent).toContain('Sin contacto · Sin teléfono válido')
+    expect(popup.closest('section[role="dialog"]')).not.toBeNull()
+    first!.focus()
+    await nextTick()
+    expect(document.activeElement).toBe(first)
+    first!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await nextTick()
+    expect(document.activeElement).toBe(help)
+    expect(help.getAttribute('aria-expanded')).toBe('false')
+    expect(mocks.check).not.toHaveBeenCalled()
   })
 })
