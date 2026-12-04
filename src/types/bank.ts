@@ -253,3 +253,31 @@ export interface SettleMultipleAppPaymentsDto {
     paymentIds: number[]
     actualAmount?: number
 }
+
+export interface BankReconciliationDetail {
+    enabled: boolean
+    status: string
+    rule?: string | null
+    conversationId?: number | null
+    messageId?: number | null
+    isVerified: boolean
+    verifiedAt?: string | null
+    receipt?: {
+        amount?: number | null
+        date?: string | null
+        time?: string | null
+        reference?: string | null
+        destinationLastFour?: string | null
+    } | null
+    candidates: Array<{
+        id: number
+        amount: number
+        date: string
+        time: string
+        reference?: string | null
+        exactMinute: boolean
+        exactReference: boolean
+        nameMatch: boolean
+        available: boolean
+    }>
+}

@@ -7,10 +7,11 @@ import ReservationsTable from '@/components/reservations/ReservationsTable.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import EditCustomerModal from '@/components/orders/EditCustomerModal.vue'
 import BaseSelect from '@/components/ui/BaseSelect.vue'
+import BankReconciliationDialog from '@/components/orders/BankReconciliationDialog.vue'
 
 const mocks = vi.hoisted(() => ({
     receiptUpdate: vi.fn(), receiptRemove: vi.fn(),
-    listBankPayments: vi.fn(), unverifyByDate: vi.fn(),
+    listBankPayments: vi.fn(), unverifyByDate: vi.fn(), reconciliationBanks: vi.fn(),
     search: vi.fn(), deliverymen: vi.fn(), branches: vi.fn(), options: vi.fn(), payment: vi.fn(), toast: vi.fn(), replace: vi.fn(),
     changes: {
         changed: null as null | ((event: any) => void),
@@ -33,8 +34,10 @@ vi.mock('@/services/MainAPI/reservationDepositApi', () => ({ reservationDepositA
 vi.mock('@/services/MainAPI/bankPaymentApi', () => ({ bankPaymentApi: {
     createBankPayment: mocks.payment,
     getBankPayments: mocks.listBankPayments,
+    getReconciliationBanks: mocks.reconciliationBanks,
     unverifyBankPaymentsByDate: mocks.unverifyByDate,
 } }))
+vi.mock('@/composables/useSignalR', () => ({ useSignalR: () => ({ on: vi.fn() }) }))
 vi.mock('@/composables/useToast', () => ({ useToast: () => ({ success: vi.fn(), error: mocks.toast }) }))
 vi.mock('@/composables/useOrderPermissions', () => ({ useOrderPermissions: () => ({
     getNextAllowedStatus: vi.fn(), canChangeStatus: () => true, canVerifyPayments: () => true, canUnverifyPayments: () => true,
@@ -68,6 +71,7 @@ beforeEach(() => {
     mocks.branches.mockResolvedValue([{ id: 2, name: 'Manrique', sampleOrderId: 20 }])
     mocks.options.mockResolvedValue({ branchId: 2, branchName: 'Manrique', banks: [{ id: 202, name: 'Banco Destino', active: true }], apps: [], deliverymen: [], maxFreeDeliveryDiscount: 3000 })
     mocks.search.mockImplementation(async body => paged(body.remoteOnly ? [remote] : [local]))
+    mocks.reconciliationBanks.mockResolvedValue([])
     mocks.deliverymen.mockResolvedValue([{ value: 17, label: 'Kevin' }])
     mocks.payment.mockResolvedValue({ id: 500, bankId: 202, orderId: 20, amount: 30000 })
     mocks.replace.mockImplementation(async ({ query }) => { state.query = query })
@@ -95,6 +99,23 @@ describe('remote order workspaces', () => {
         await flushPromises()
         expect(mocks.payment).toHaveBeenCalledWith({ orderId: 10, bankId: 101, amount: 20000 }, partiallyPaid)
         expect(wrapper.findComponent(OrdersTable).props('orders')[0].bankPayments).toHaveLength(2)
+    })
+
+    it('opens reconciliation for the selected payment in a configured local bank', async () => {
+        const payment = { id: 8, bankId: 101, amount: 10000 }
+        const order = { ...local, bankPayments: [payment] }
+        mocks.search.mockResolvedValue(paged([order]))
+        mocks.reconciliationBanks.mockResolvedValue([101])
+        mountView(); await flushPromises()
+
+        const table = wrapper.findComponent(OrdersTable)
+        expect(table.props('reconciliationBanks')).toEqual([101])
+        table.vm.$emit('review-bank-payment', order, payment)
+        await flushPromises()
+
+        const dialog = wrapper.findComponent(BankReconciliationDialog)
+        expect(dialog.props('payment')).toEqual(payment)
+        expect(dialog.props('orderId')).toBe(order.id)
     })
 
     it('shows local rows while bank options are still pending', async () => {

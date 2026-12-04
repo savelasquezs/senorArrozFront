@@ -7,11 +7,29 @@ import type {
 import type {
     BankPayment,
     BankPaymentFilters,
+    BankReconciliationDetail,
     CreateBankPaymentDto,
     VerifyBankPaymentDto,
 } from '@/types/bank';
 
 class BankPaymentApi extends BaseApi {
+
+    getReconciliationBanks() {
+        return this.get<number[]>('/bankpayments/reconciliation/availability')
+    }
+
+    getReconciliation(paymentId: number) {
+        return this.get<BankReconciliationDetail>(`/bankpayments/reconciliation/${paymentId}`)
+    }
+
+    linkReceipt(paymentId: number, messageId: number) {
+        return this.post<void>(`/bankpayments/reconciliation/${paymentId}/receipt/${messageId}`, {})
+    }
+
+    confirmReconciliation(paymentId: number, alertId: number) {
+        return this.post<void>(`/bankpayments/reconciliation/${paymentId}/confirm/${alertId}`, {})
+    }
+
     // 1. Obtener pagos bancarios con filtros y paginación
     async getBankPayments(
         filters?: BankPaymentFilters, signal?: AbortSignal

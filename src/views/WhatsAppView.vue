@@ -366,6 +366,12 @@
                         @reply="startMessageReply(message)" @toggle="toggleReactions(message.id)"
                         @react="emoji => reactToMessage(message, emoji)" @hide="hideMessage(message)" @sticker="toggleSavedSticker(message)"
                         @copy="copyMessage(message)" @forward="startForwardSelection(message)" />
+                      <button v-if="reconciliationPaymentId && reconciliationOrderId && message.direction === 'inbound' &&
+                          message.type === 'image' && message.mediaUrl && !message.hiddenSource"
+                        type="button" class="mb-1 min-h-9 rounded-md border px-2 text-xs font-medium focus-visible:outline focus-visible:outline-2"
+                        :disabled="linkingReceipt" @click="linkBankReceipt(message.id)">
+                        Vincular a pedido #{{ reconciliationOrderId }}
+                      </button>
                       <div v-if="message.isForwarded && !message.hiddenSource" class="mb-1 flex items-center gap-1 text-xs opacity-75">
                         <ArrowUturnRightIcon class="size-3" aria-hidden="true" /> Reenviado
                       </div>
@@ -1001,6 +1007,7 @@ import {
 } from '@heroicons/vue/24/outline'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
+import { bankPaymentApi } from '@/services/MainAPI/bankPaymentApi'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseLoading from '@/components/ui/BaseLoading.vue'
 import BaseTooltip from '@/components/ui/BaseTooltip.vue'
@@ -1074,6 +1081,35 @@ const workContext = useBranchContextStore()
 const router = useRouter()
 const route = useRoute()
 const { success, error: showError } = useToast()
+const reconciliationPaymentId = computed(() => positiveQueryId(route.query.reconciliationPaymentId))
+const reconciliationOrderId = computed(() => positiveQueryId(route.query.reconciliationOrderId))
+const linkingReceipt = ref(false)
+
+function positiveQueryId(value: unknown) {
+  if (typeof value !== 'string' || !/^\d+$/.test(value)) return undefined
+  const id = Number(value)
+  return Number.isSafeInteger(id) && id > 0 ? id : undefined
+}
+
+async function linkBankReceipt(messageId: number) {
+  const paymentId = reconciliationPaymentId.value
+  if (!paymentId || !reconciliationOrderId.value || linkingReceipt.value) return
+  linkingReceipt.value = true
+  try {
+    await bankPaymentApi.linkReceipt(paymentId, messageId)
+    if (reconciliationPaymentId.value !== paymentId) return
+    const query = { ...route.query }
+    delete query.reconciliationPaymentId
+    delete query.reconciliationOrderId
+    await router.replace({ query })
+    success('Comprobante vinculado', 4000, 'Puedes volver a Pedidos.')
+  } catch (failure) {
+    showError('No se pudo vincular', failure instanceof Error ? failure.message : 'Intenta de nuevo.')
+  } finally {
+    linkingReceipt.value = false
+  }
+}
+
 const { confirmDialog } = useDialog(whatsappTheme)
 const {
   connectionState,

@@ -152,7 +152,8 @@
                         <div class="overflow-y-auto overflow-x-auto min-h-0 min-w-0 flex-1">
                             <template v-if="!groupByRoute">
                                 <OrdersTable :orders="displayedOrders" :loading="loading" :sort-by="sortBy"
-                                    :sort-order="sortOrder" :quick-banks="quickBanks"
+                                    :sort-order="sortOrder" :quick-banks="quickBanks" :reconciliation-banks="reconciliationBanks"
+                                    @review-bank-payment="openBankReconciliation"
                                     :use-order-tracking="remoteBranchId != null" :detail-query="detailQuery" @track-order="handleTrackOrder"
                                     use-whats-app-contact @open-whatsapp="handleOpenWhatsApp"
                                     enable-paid-in-store-quick-action enable-app-settle-quick-action
@@ -181,7 +182,8 @@
                                         <span v-if="block.subtitle" class="font-normal text-gray-600">{{ block.subtitle }}</span>
                                     </div>
                                     <OrdersTable :orders="block.orders" :loading="loading" :sort-by="sortBy"
-                                        :sort-order="sortOrder" :quick-banks="quickBanks"
+                                        :sort-order="sortOrder" :quick-banks="quickBanks" :reconciliation-banks="reconciliationBanks"
+                                    @review-bank-payment="openBankReconciliation"
                                     :use-order-tracking="remoteBranchId != null" :detail-query="detailQuery" @track-order="handleTrackOrder"
                                         use-whats-app-contact @open-whatsapp="handleOpenWhatsApp"
                                         enable-paid-in-store-quick-action enable-app-settle-quick-action
@@ -398,6 +400,10 @@
             :order="depositOrder"
             @deposited="handleDeposited"
         />
+
+        <BankReconciliationDialog v-if="reconciliationTarget" :payment="reconciliationTarget.payment"
+            :order-id="reconciliationTarget.orderId" :refresh-version="reconciliationRevision"
+            @close="reconciliationTarget = null" @confirmed="refreshBankVerification" />
 
         <BaseDialog v-model="showTransferVerificationDialog" title="Verificar transferencias" size="sm">
             <div class="space-y-4">
@@ -653,6 +659,9 @@ import type { BankPayment } from '@/types/bank'
 import { useBanksStore } from '@/store/banks'
 import { useAppsStore } from '@/store/apps'
 import OrdersTable from '@/components/orders/OrdersTable.vue'
+import BankReconciliationDialog from '@/components/orders/BankReconciliationDialog.vue'
+import { ORDERS_SIGNALR_HUB_URL } from '@/config/signalr'
+import { useSignalR } from '@/composables/useSignalR'
 import EditCustomerModal from '@/components/orders/EditCustomerModal.vue'
 import AssignDeliveryModal from '@/components/orders/AssignDeliveryModal.vue'
 import EditOrderTypeModal from '@/components/orders/EditOrderTypeModal.vue'
@@ -879,6 +888,40 @@ const dateFilters = useSessionViewState('orders:dates', {
 })
 
 const isTransferVerificationMode = ref(false)
+const reconciliationBanks = ref<number[]>([])
+const reconciliationTarget = ref<{ orderId: number; payment: OrderBankPaymentDetail } | null>(null)
+const reconciliationRevision = ref(0)
+let reconciliationBankRequest = 0
+
+function openBankReconciliation(order: OrderListItem, payment: OrderBankPaymentDetail) {
+    reconciliationTarget.value = { orderId: order.id, payment }
+}
+
+async function loadReconciliationBanks() {
+    const current = ++reconciliationBankRequest
+    reconciliationBanks.value = []
+    reconciliationTarget.value = null
+    if (remoteBranchId.value != null || !canManageRemoteOrders.value) return
+    try {
+        const banks = await bankPaymentApi.getReconciliationBanks()
+        if (current === reconciliationBankRequest) reconciliationBanks.value = banks
+    } catch {
+        if (current === reconciliationBankRequest) reconciliationBanks.value = []
+    }
+}
+
+function refreshBankVerification() {
+    reconciliationRevision.value++
+    debouncedRefetchOrders.schedule()
+}
+
+const ordersRealtime = useSignalR(ORDERS_SIGNALR_HUB_URL)
+ordersRealtime.on('BankReconciliationChanged', (orderId: number) => {
+    if (reconciliationBanks.value.length && (isTransferVerificationMode.value ||
+        reconciliationTarget.value?.orderId === orderId || orders.value.some(order => order.id === orderId)))
+        refreshBankVerification()
+})
+watch([workspaceBranchId, remoteBranchId], () => { void loadReconciliationBanks() })
 const transferVerificationBankId = ref<number | null>(null)
 const transferVerificationDate = ref('')
 const hasTransferVerificationSelection = computed(() =>
@@ -1731,6 +1774,10 @@ const handleEditType = (order: OrderListItem) => {
 
 // ✅ NUEVO: Handler para verificar pago bancario
 const handleVerifyBankPayment = async (order: OrderListItem, payment: OrderBankPaymentDetail) => {
+    if (!payment.isVerified && isTransferVerificationMode.value && reconciliationBanks.value.includes(payment.bankId)) {
+        openBankReconciliation(order, payment)
+        return
+    }
     if (verifyingPaymentIds.has(payment.id)) return
     verifyingPaymentIds.add(payment.id)
 
@@ -2558,6 +2605,7 @@ function scheduleWorkspaceRefresh() {
     updatesTimer = setTimeout(() => { updatesTimer = null; void refreshWorkspace() }, delay)
 }
 function onResumeWorkspace() {
+    if (reconciliationTarget.value) reconciliationRevision.value++
     // A brief switch between apps does not require rereading an already fresh list.
     const lastLoaded = activeTab.value === 'reservations' ? lastReservationsFetchedAt : lastOrdersFetchedAt
     if (!pendingUpdates.value && lastLoaded && Date.now() - lastLoaded < 20_000) return
@@ -2617,6 +2665,7 @@ async function retryRemoteWorkspace() {
 }
 onMounted(async () => {
     mounted = true
+    void loadReconciliationBanks()
     const destinations = loadRemoteBranches()
     const rows = remoteBranchId.value == null ? fetchOrdersWithDeliverymen()
         : destinations.then(() => fetchOrdersWithDeliverymen())
