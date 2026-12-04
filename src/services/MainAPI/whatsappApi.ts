@@ -2,7 +2,7 @@ import { generatePosCreationKey } from '@/utils/posCreationKey'
 import type { WhatsAppConversationPage, WhatsAppCommercialDraft, WhatsAppCommercialHistoryEntry, WhatsAppDraftWrite } from '@/types/whatsapp'
 import { BaseApi } from './baseApi'
 import type { CoexistenceStatus } from '@/composables/useWhatsAppCoexistence'
-import { resolveWhatsAppOperation } from '@/helpers/whatsappOperation'
+import { formatWhatsAppOperationError, resolveWhatsAppOperation } from '@/helpers/whatsappOperation'
 import type { ApiResponse } from '@/types/common'
 import type { SupplierExpenseSuggestion } from '@/types/expense'
 import type {
@@ -64,7 +64,9 @@ export function whatsappWebhookUrl(): string {
 
 class WhatsAppApi extends BaseApi {
   protected override handleError(error: any): Error {
-    return Object.assign(super.handleError(error), {
+    const result = super.handleError(error)
+    result.message = formatWhatsAppOperationError(result.message)
+    return Object.assign(result, {
       status: error?.response?.status,
       serverCode: error?.response?.data?.code,
     })

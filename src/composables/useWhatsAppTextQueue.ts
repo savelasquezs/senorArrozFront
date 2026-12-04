@@ -1,5 +1,6 @@
 import { onScopeDispose, shallowRef, watch, watchEffect, type Ref } from 'vue'
 import { whatsappApi } from '@/services/MainAPI/whatsappApi'
+import { formatWhatsAppOperationError } from '@/helpers/whatsappOperation'
 import { generatePosCreationKey } from '@/utils/posCreationKey'
 import type { WhatsAppMessage } from '@/types/whatsapp'
 
@@ -146,7 +147,10 @@ export function useWhatsAppTextQueue(owner: Ref<string>, messages: (id: number) 
     void drain(intent.conversationId)
   }
 
-  function retry(item: QueuedText) {
+  function retry({ requestId }: QueuedText) {
+    const item = entries.value.find(row => row.requestId === requestId)
+    if (!item) return
+
     if (item.state === 'failed') {
       remove(item.requestId)
       enqueue({ conversationId: item.conversationId, text: item.text,
@@ -161,7 +165,11 @@ export function useWhatsAppTextQueue(owner: Ref<string>, messages: (id: number) 
     for (const key of polling.keys()) cancelPoll(key)
     try {
       const saved = scope ? JSON.parse(sessionStorage.getItem(storageKey(scope)) ?? '[]') as QueuedText[] : []
-      entries.value = saved.map(item => item.state === 'submitting' ? { ...item, state: 'unknown' } : item)
+      entries.value = saved.map(item => ({
+        ...item,
+        state: item.state === 'submitting' ? 'unknown' : item.state,
+        error: item.error ? formatWhatsAppOperationError(item.error) : undefined,
+      }))
     } catch { entries.value = [] }
     for (const item of entries.value) {
       if (item.state === 'pending' || item.state === 'unknown') poll(item)

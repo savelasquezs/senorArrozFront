@@ -1,11 +1,25 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { resolveWhatsAppOperation } from '../whatsappOperation'
+import { formatWhatsAppOperationError, resolveWhatsAppOperation } from '../whatsappOperation'
 
 const pending = { isSuccess: true, errors: [], message: 'Aceptado', data: { operationId: 81, pending: true as const } }
 const sent = { isSuccess: true, errors: [], message: 'Enviado', data: { id: 10 } }
 
 describe('WhatsApp operations', () => {
   afterEach(() => vi.useRealTimers())
+
+  it('shows a short message for direct and already saved Meta 131000 failures', () => {
+    const body = '{"error":{"code":131000,"fbtrace_id":"trace-123"}}'
+    const expected = 'WhatsApp no pudo enviar el mensaje en este momento.'
+    expect(formatWhatsAppOperationError(`Meta WhatsApp HTTP 500: (#131000) Something went wrong [type=OAuthException, code=131000] | body: ${body}`)).toBe(expected)
+    expect(formatWhatsAppOperationError(`WhatsApp Meta HTTP 500: (#131000) Something went wrong | body: ${body}`)).toBe(expected)
+  })
+
+  it('keeps local validation and tells the operator when to use a template', () => {
+    expect(formatWhatsAppOperationError('El mensaje no puede estar vacío.')).toBe('El mensaje no puede estar vacío.')
+    expect(formatWhatsAppOperationError('Meta WhatsApp HTTP 400: (#131047) Re-engagement message')).toBe(
+      'La ventana de atención terminó. Envía una plantilla aprobada.',
+    )
+  })
 
   it('preserves the embedded response without polling', async () => {
     const poll = vi.fn()

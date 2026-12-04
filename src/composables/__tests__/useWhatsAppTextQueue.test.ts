@@ -29,6 +29,25 @@ afterEach(() => {
 })
 
 describe('WhatsApp text queue', () => {
+  it('restores a failed draft with a short error and ignores a second retry click', async () => {
+    sessionStorage.setItem(`whatsapp:text-queue:${owner.value}`, JSON.stringify([{
+      requestId: 'original', conversationId: 11, text: 'Hola', replyToMessageId: 7,
+      state: 'failed', error: 'Meta WhatsApp HTTP 500: (#131000) Something went wrong | body: {"fbtrace_id":"trace-123"}',
+    }]))
+    api.startQueuedText.mockResolvedValueOnce(accepted(21))
+    const queue = mount()
+    const failed = queue.entries.value[0]!
+    expect(failed.error).toBe('WhatsApp no pudo enviar el mensaje en este momento.')
+
+    queue.retry(failed)
+    queue.retry(failed)
+    await flushPromises()
+
+    expect(api.startQueuedText).toHaveBeenCalledExactlyOnceWith(11, expect.any(String), 'Hola', 7, undefined)
+    expect(queue.entries.value).toHaveLength(1)
+    expect(queue.entries.value[0]?.requestId).not.toBe(failed.requestId)
+  })
+
   it('accepts identical texts locally and serializes admission until each request has an operation id', async () => {
     let accept!: (value: ReturnType<typeof accepted>) => void
     api.startQueuedText.mockReturnValueOnce(new Promise(resolve => { accept = resolve })).mockResolvedValueOnce(accepted(22))
