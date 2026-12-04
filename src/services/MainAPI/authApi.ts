@@ -3,15 +3,38 @@ import { BaseApi } from './baseApi';
 import type {
 	LoginCredentials,
 	LoginResponse,
+	LoginResult,
+	MfaChallenge,
+	MfaSettings,
 	ChangePasswordCredentials,
 } from '@/types/auth';
 
 class AuthApi extends BaseApi {
-	async login(credentials: LoginCredentials): Promise<LoginResponse> {
+	async login(credentials: LoginCredentials): Promise<LoginResult> {
 		try {
-			const response = await this.api.post('/auth/login', credentials, { branchScope: 'none' });
+			const response = await this.api.post('/auth/login', { ...credentials, supportsMfa: true }, { branchScope: 'none' });
 			return response.data;
 		} catch (error: any) {
+			throw this.handleError(error);
+		}
+	}
+
+	async mfaSettings(): Promise<MfaSettings> {
+		return (await this.api.get('/auth/mfa', { branchScope: 'none' })).data;
+	}
+
+	async startMfaEmail(password: string): Promise<MfaChallenge> {
+		try {
+			return (await this.api.post('/auth/mfa/email/start', { password }, { branchScope: 'none' })).data;
+		} catch (error) {
+			throw this.handleError(error);
+		}
+	}
+
+	async verifyMfaEmail(id: string, codeId: string, code: string): Promise<void> {
+		try {
+			await this.api.post('/auth/mfa/email/verify', { id, codeId, code }, { branchScope: 'none' });
+		} catch (error) {
 			throw this.handleError(error);
 		}
 	}

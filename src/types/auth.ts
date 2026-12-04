@@ -11,8 +11,17 @@ export interface User {
   branchId: number; branchName: string; branchAddress?: string; branchPhone1?: string;
   branchPhone2?: string | null; branchLatitude?: number | null; branchLongitude?: number | null; profileImageUrl?: string;
 }
-export interface LoginResponse { token: string; refreshToken: string; expiresAt: string; user: User }
-export interface LoginCredentials { email: string; password: string }
+export type MfaChannel = 'whatsapp' | 'email';
+export interface MfaChallenge {
+  id: string; codeId: string | null; channel: MfaChannel | null; channels: MfaChannel[]; expiresIn: number;
+}
+export interface MfaSettings { channels: MfaChannel[]; canAddEmail: boolean; recoveryCodesLeft: number }
+export interface LoginResponse { token: string; refreshToken: string; expiresAt: string; user: User; recoveryCodes?: string[] }
+export type LoginResult = LoginResponse | { mfa: MfaChallenge };
+export interface LoginCredentials {
+  email: string; password?: string; mfaId?: string; mfaCodeId?: string;
+  mfaChannel?: MfaChannel; mfaCode?: string; recoveryCode?: string;
+}
 export interface ApiError { message: string; code?: string; details?: any }
 export interface ChangePasswordCredentials { currentPassword: string; newPassword: string; confirmPassword: string }
 export interface resetPasswordCredentials { token: string; email: string; newPassword: string; confirmPassword: string }

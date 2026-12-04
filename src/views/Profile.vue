@@ -121,6 +121,27 @@
                 </div>
             </div>
 
+            <section v-if="mfa?.channels.length" class="bg-white rounded-2xl border border-gray-200 p-6 space-y-4">
+                <h3 class="text-base font-semibold text-gray-900">Verificación en dos pasos</h3>
+                <p class="text-sm text-gray-700">WhatsApp verificado<span v-if="mfa.channels.includes('email')"> y correo electrónico verificado</span>.</p>
+                <form v-if="!mfa.channels.includes('email') && mfa.canAddEmail" class="space-y-3" @submit.prevent="enrollMfaEmail">
+                    <template v-if="emailChallenge">
+                        <label for="staff-email-code" class="block text-sm font-medium text-gray-700">Código enviado a {{ authStore.user?.email }}</label>
+                        <input id="staff-email-code" v-model.trim="emailCode" inputmode="numeric" autocomplete="one-time-code"
+                            maxlength="6" class="block w-full max-w-xs rounded-lg border border-gray-300 px-3 py-2" required />
+                        <BaseButton type="submit" :loading="savingMfa" :disabled="!/^[0-9]{6}$/.test(emailCode)">Verificar correo</BaseButton>
+                        <BaseButton type="button" variant="outline" :disabled="savingMfa" @click="restartMfaEmail">Solicitar otro código</BaseButton>
+                    </template>
+                    <template v-else>
+                        <p class="text-sm text-gray-700">Confirma tu contraseña para verificar {{ authStore.user?.email }}.</p>
+                        <PasswordInput v-model="mfaPassword" label="Contraseña actual" required />
+                        <BaseButton type="submit" :loading="savingMfa" :disabled="!mfaPassword">Enviar código al correo</BaseButton>
+                    </template>
+                </form>
+                <p v-else-if="!mfa.channels.includes('email')" class="text-sm text-gray-700">Vuelve a iniciar sesión para verificar tu correo electrónico.</p>
+                <p v-if="mfaError" class="text-sm text-red-700" role="alert">{{ mfaError }}</p>
+            </section>
+
             <!-- Seguridad -->
             <div class="bg-white rounded-2xl border border-gray-200 p-6 flex items-center justify-between">
                 <div>
@@ -141,9 +162,12 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/store/auth'
 import { userApi } from '@/services/MainAPI/userApi'
+import { authApi } from '@/services/MainAPI/authApi'
+import type { MfaChallenge, MfaSettings } from '@/types/auth'
 import { useToast } from '@/composables/useToast'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import PasswordInput from '@/components/ui/PasswordInput.vue'
 import {
     CameraIcon,
     EnvelopeIcon,
@@ -153,6 +177,44 @@ import {
 
 const router = useRouter()
 const authStore = useAuthStore()
+const mfa = ref<MfaSettings>()
+const emailChallenge = ref<MfaChallenge>()
+const emailCode = ref('')
+const mfaPassword = ref('')
+const savingMfa = ref(false)
+const mfaError = ref('')
+
+onMounted(async () => {
+    try { mfa.value = await authApi.mfaSettings() }
+    catch { /* Profile remains available during an API rollout. */ }
+})
+
+function restartMfaEmail() {
+    emailChallenge.value = undefined
+    emailCode.value = ''
+    mfaError.value = ''
+}
+
+async function enrollMfaEmail() {
+    if (savingMfa.value) return
+    savingMfa.value = true
+    mfaError.value = ''
+    try {
+        const challenge = emailChallenge.value
+        if (challenge?.codeId) {
+            await authApi.verifyMfaEmail(challenge.id, challenge.codeId, emailCode.value)
+            if (mfa.value) mfa.value = { ...mfa.value, canAddEmail: false, channels: ['whatsapp', 'email'] }
+            restartMfaEmail()
+        } else {
+            emailChallenge.value = await authApi.startMfaEmail(mfaPassword.value)
+        }
+    } catch (error: unknown) {
+        mfaError.value = error instanceof Error ? error.message : 'No se pudo verificar el correo.'
+    } finally {
+        savingMfa.value = false
+        mfaPassword.value = ''
+    }
+}
 const { success, error: showError } = useToast()
 
 const savingProfile = ref(false)

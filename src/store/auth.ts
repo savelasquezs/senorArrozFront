@@ -5,6 +5,7 @@ import type {
 	User,
 	LoginCredentials,
 	LoginResponse,
+	LoginResult,
 	ChangePasswordCredentials,
 	resetPasswordCredentials,
 } from '@/types/auth';
@@ -48,14 +49,14 @@ export const useAuthStore = defineStore('auth', () => {
 	const canViewAllBranches = computed(() => isSuperadmin.value);
 
 	// Actions
-	const login = async (credentials: LoginCredentials): Promise<void> => {
+	const login = async (credentials: LoginCredentials): Promise<LoginResult> => {
 		try {
 			isLoading.value = true;
 			error.value = null;
 
 			const response = await authApi.login(credentials);
 
-			setAuthData(response);
+			return response;
 		} catch (err: any) {
 			error.value = err.message || 'Error al iniciar sesión';
 			throw err;
@@ -94,12 +95,12 @@ export const useAuthStore = defineStore('auth', () => {
 		}
 	};
 
-	const setAuthData = (data: LoginResponse): void => {
-		user.value = data.user;
-		token.value = data.token;
-		refreshToken.value = data.refreshToken;
+	const setAuthData = ({ user: authenticatedUser, token: access, refreshToken: refresh, expiresAt }: LoginResponse): void => {
+		user.value = authenticatedUser;
+		token.value = access;
+		refreshToken.value = refresh;
 
-		persistSession(data);
+		persistSession({ user: authenticatedUser, token: access, refreshToken: refresh, expiresAt });
 	};
 
 	const clearAuthData = (): void => {
@@ -210,6 +211,7 @@ export const useAuthStore = defineStore('auth', () => {
 		// Actions
 		changePassword,
 		login,
+		setAuthData,
 		logout,
 		refreshAccessToken,
 		initializeAuth,
