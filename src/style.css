@@ -115,6 +115,7 @@
     --color-purple-800: #e5caff;
     --color-violet-100: #352947;
     --color-violet-700: #d5bfff;
+    --color-indigo-50: var(--wa-selected);
     --color-indigo-100: #2c3150;
     --color-indigo-700: #bfcaff;
     --color-indigo-800: #d6deff;

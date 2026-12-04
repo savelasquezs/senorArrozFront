@@ -72,7 +72,7 @@
                                     <div class="text-sm font-medium" :class="compact ? 'whitespace-normal break-words leading-snug' : 'truncate'">
                                         {{ address.address }}<span v-if="address.additionalInfo"> · {{ address.additionalInfo }}</span>
                                     </div>
-                                    <div class="mt-1 flex items-center gap-2 text-xs text-gray-500">
+                                    <div class="mt-1 flex items-center gap-2 text-xs text-gray-600">
                                         <span class="truncate">{{ address.neighborhoodName }}</span>
                                         <button
                                             v-if="branchDeliveryFee(address) == null"
