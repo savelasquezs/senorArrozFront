@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import ReminderConfigurationDialog from '../ReminderConfigurationDialog.vue'
 import { snapshot } from './fixtures'
+import type { ReminderInput } from '@/types/operationalChecklist'
 const mocks = vi.hoisted(() => ({ suppliers: vi.fn(), configuration: vi.fn(), save: vi.fn(), synchronize: vi.fn(), markDirty: vi.fn(), confirm: vi.fn() }))
 vi.mock('@/services/MainAPI/operationalChecklistApi', () => ({ operationalChecklistApi: mocks }))
 vi.mock('@/services/MainAPI/supplierApi', () => ({ supplierApi: { getSuppliersByBranch: mocks.suppliers } }))
@@ -30,27 +31,51 @@ describe('reminder configuration', () => {
     expect(document.body.textContent).toContain('Mintlify está pendiente')
     expect(document.querySelector('form')).toBeNull()
   })
-  it('edits multiple catalog suppliers without writing contact data to the reminder', async () => {
+  it('saves multiple catalog suppliers, reloads their selection and supports clearing all of them', async () => {
     const items = snapshot().items.map(item => item.reminder)
+    const reminder = items[0]!
     const suppliers = [{ id: 3, name: 'Proveedor A', phone: null }, { id: 5, name: 'Proveedor B', phone: '3001234567' }]
-    items[0]!.suppliers = [suppliers[0]!]
-    mocks.configuration.mockResolvedValue({ items })
+    reminder.suppliers = [suppliers[0]!]
+    mocks.configuration.mockImplementation(async () => ({ items: structuredClone(items) }))
     mocks.suppliers.mockResolvedValue(suppliers)
-    mocks.save.mockResolvedValue({ reminder: items[0], documentation: { status: 'synced', message: 'Guardado' } })
-    await start()
-    document.querySelector<HTMLButtonElement>('[aria-label="Editar Tarea 1"]')!.click()
-    await flushPromises()
-    button('Proveedor A').click()
-    await flushPromises()
-    const options = document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')
-    expect(options[0]!.getAttribute('aria-selected')).toBe('true')
+    mocks.save.mockImplementation(async (input: ReminderInput) => {
+      reminder.suppliers = suppliers.filter(supplier => input.supplierIds.includes(supplier.id))
+      reminder.revision++
+      return { reminder, documentation: { status: 'synced', message: 'Guardado' } }
+    })
+    async function openSupplierOptions(selection: string) {
+      wrapper?.unmount()
+      await start()
+      document.querySelector<HTMLButtonElement>('[aria-label="Editar Tarea 1"]')!.click()
+      await flushPromises()
+      button(selection).click()
+      await flushPromises()
+      return Array.from(document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]'))
+    }
+    async function saveSelected() {
+      document.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      await flushPromises()
+      expect(document.querySelector('form')).toBeNull()
+    }
+    let options = await openSupplierOptions('Proveedor A')
+    expect(options.map(option => option.getAttribute('aria-selected'))).toEqual(['true', 'false'])
     options[1]!.click()
     await flushPromises()
-    document.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
-    await flushPromises()
+    await saveSelected()
     const input = mocks.save.mock.calls[0]![0]
     expect(input.supplierIds).toEqual([3, 5])
     expect(input).not.toHaveProperty('suppliers')
+
+    options = await openSupplierOptions('Proveedor A, Proveedor B')
+    expect(options.map(option => option.getAttribute('aria-selected'))).toEqual(['true', 'true'])
+    for (const option of options) {
+      option.click()
+      await flushPromises()
+    }
+    await saveSelected()
+    expect(mocks.save.mock.calls[1]![0].supplierIds).toEqual([])
+    options = await openSupplierOptions('Seleccionar proveedores')
+    expect(options.map(option => option.getAttribute('aria-selected'))).toEqual(['false', 'false'])
   })
   it('keeps unsaved edits on a conflict and asks before discarding', async () => {
     const w = await start()
