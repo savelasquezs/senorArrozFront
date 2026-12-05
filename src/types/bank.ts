@@ -293,4 +293,8 @@ export interface BankReconciliationRunStatus {
     pending: number
     review: number
     reading: number
+    verified: number
+    paymentIds: Record<BankReconciliationBucket, number[]>
 }
+
+export type BankReconciliationBucket = 'ready' | 'verified' | 'pending' | 'review'

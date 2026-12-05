@@ -11,6 +11,7 @@ export interface OrderSearchPayloadInput {
     toDate?: string
     bankId?: number | null
     transferVerificationMode?: boolean
+    transferPaymentIds?: number[]
     appId?: number | null
     /** Por defecto false si se omite. */
     appPaymentsUnsettledOnly?: boolean
@@ -50,6 +51,7 @@ export function buildOrderSearchBody(input: OrderSearchPayloadInput): Record<str
     if (input.toDate) body.toDate = input.toDate
     if (input.bankId != null) body.bankId = input.bankId
     if (input.transferVerificationMode === true) body.transferVerificationMode = true
+    if (input.transferPaymentIds !== undefined) body.transferPaymentIds = input.transferPaymentIds
     if (input.appId != null) body.appId = input.appId
 
     const term = input.search.trim()

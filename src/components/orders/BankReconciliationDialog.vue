@@ -113,6 +113,8 @@ const statusMessages: Record<string, string> = {
 }
 const statusLabel = computed(() => {
   const value = detail.value
+  if (value?.status === 'amountMismatch' && value.receipt?.amount != null && props.payment)
+    return `El comprobante muestra ${formatCurrency(value.receipt.amount)} y el pago registrado es de ${formatCurrency(props.payment.amount)}. Revisa si vinculaste la imagen correcta.`
   if (value?.status === 'verified') {
     if (value.rule === 'amountMinute') return 'Verificado por valor y minuto.'
     if (value.rule === 'reference') return 'Verificado por referencia bancaria.'

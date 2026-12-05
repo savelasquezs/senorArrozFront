@@ -59,4 +59,16 @@ describe('OrderBankPaymentRow verification actions', () => {
 
         expect(wrapper.find('[title="Desverificar pago"]').exists()).toBe(true)
     })
+
+    it('reuses the verified check and shows the warning only for a payment in review', async () => {
+        const wrapper = mount(OrderBankPaymentRow, {
+            props: { payment: payment(false), density: 'compact', reconciliationStatus: 'review', showVerifyAction: true },
+        })
+        expect(wrapper.find('[title="Verificado"]').exists()).toBe(false)
+        await wrapper.get('[aria-label="Transferencia en revisión"]').trigger('click')
+        expect(wrapper.emitted('review')).toEqual([[10]])
+        await wrapper.setProps({ payment: payment(true) })
+        expect(wrapper.find('[title="Verificado"]').exists()).toBe(true)
+        expect(wrapper.find('[aria-label="Transferencia en revisión"]').exists()).toBe(false)
+    })
 })

@@ -253,14 +253,18 @@
                                 <div v-for="payment in order.bankPayments" :key="payment.id" class="flex items-center gap-1">
                                     <OrderBankPaymentRow class="min-w-0 flex-1"
                                         :payment="payment" density="compact" variant="table"
+                                        :reconciliation-status="props.reconciliationStates && props.reconciliationBanks?.includes(payment.bankId)
+                                            ? props.reconciliationStates[payment.id] ?? 'pending' : undefined"
                                     :show-verify-action="showVerifyBankAction(order)"
                                     :show-unverify-action="showUnverifyBankAction(order)"
                                     :show-edit-remove="permissions.canEditPayments(order)"
                                     :show-verification-badge="false" @verify="emit('verify-bank-payment', order, payment)"
                                     @unverify="emit('verify-bank-payment', order, payment)"
+                                    @review="emit('review-bank-payment', order, payment)"
                                     @edit="emit('edit-bank-payment', order, $event)"
                                         @remove="emit('remove-bank-payment', order, $event)" />
-                                    <button v-if="props.reconciliationBanks?.includes(payment.bankId)" type="button"
+                                    <button v-if="props.reconciliationBanks?.includes(payment.bankId) &&
+                                        (payment.isVerified || props.reconciliationStates?.[payment.id] !== 'review')" type="button"
                                         class="inline-grid size-8 shrink-0 place-items-center rounded-md border focus-visible:outline focus-visible:outline-2"
                                         title="Revisar transferencia" :aria-label="`Revisar transferencia del pedido #${order.id}`"
                                         @click="emit('review-bank-payment', order, payment)">
@@ -393,6 +397,7 @@ interface Props {
     sortBy?: 'id' | 'total' | 'createdAt'
     sortOrder?: 'asc' | 'desc'
     reconciliationBanks?: number[]
+    reconciliationStates?: Record<number, import('@/types/bank').BankReconciliationBucket>
     quickBanks?: Array<Pick<Bank, 'id' | 'name'>>
     useOrderTracking?: boolean
     useWhatsAppContact?: boolean

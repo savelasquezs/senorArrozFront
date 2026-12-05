@@ -6,13 +6,21 @@
             <span class="font-medium truncate min-w-0 flex-1 text-left" :title="bankDisplayName">{{ bankDisplayName }}</span>
             <span v-if="showVerificationBadge" class="shrink-0 text-xs" :class="payment.isVerified ? 'text-green-700' : 'text-amber-800'"
                 :title="payment.verifiedAt ? `Verificado: ${formatDateTime(payment.verifiedAt)}` : undefined">{{ payment.isVerified ? 'Verificado' : 'Pendiente' }}</span>
-            <span v-if="(showVerifyAction || showUnverifyAction) && payment.isVerified" class="shrink-0 text-green-600" title="Verificado">
-                <CheckCircleIcon class="w-3 h-3" />
-            </span>
             <span :class="compactAmountClass">{{ formatCurrency(payment.amount) }}</span>
         </div>
         <div class="flex items-center shrink-0 gap-0.5">
-            <button v-if="showVerifyAction && !payment.isVerified" type="button"
+            <span v-if="payment.isVerified && (showVerifyAction || showUnverifyAction || reconciliationStatus)"
+                class="shrink-0 text-green-600 dark:text-green-400" title="Verificado">
+                <CheckCircleIcon class="w-3.5 h-3.5" aria-hidden="true" />
+                <span class="sr-only">Verificado</span>
+            </span>
+            <button v-else-if="reconciliationStatus === 'review'" type="button"
+                class="grid size-7 place-items-center rounded text-orange-700 dark:text-orange-400 focus-visible:outline focus-visible:outline-2"
+                title="Transferencia en revisión" aria-label="Transferencia en revisión"
+                @click.stop="emit('review', payment.id)">
+                <ExclamationCircleIcon class="size-4" aria-hidden="true" />
+            </button>
+            <button v-else-if="showVerifyAction && !reconciliationStatus" type="button"
                 class="p-0.5 rounded text-gray-500 hover:bg-gray-100 transition-colors" title="Verificar pago"
                 @click.stop="emit('verify', payment.id)">
                 <CheckIcon class="w-3.5 h-3.5 text-emerald-600" />
@@ -77,6 +85,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { OrderBankPaymentDetail } from '@/types/order'
+import type { BankReconciliationBucket } from '@/types/bank'
 import { useFormatting } from '@/composables/useFormatting'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import {
@@ -85,6 +94,7 @@ import {
     TrashIcon,
     PencilIcon,
     CheckCircleIcon,
+    ExclamationCircleIcon,
     ClockIcon,
     CheckIcon,
     XMarkIcon,
@@ -99,6 +109,7 @@ const props = withDefaults(
         showUnverifyAction?: boolean
         showEditRemove?: boolean
         showVerificationBadge?: boolean
+        reconciliationStatus?: BankReconciliationBucket
     }>(),
     {
         density: 'comfortable',
@@ -112,6 +123,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
     verify: [paymentId: number]
+    review: [paymentId: number]
     unverify: [paymentId: number]
     edit: [payment: OrderBankPaymentDetail]
     remove: [payment: OrderBankPaymentDetail]

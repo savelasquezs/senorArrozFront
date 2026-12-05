@@ -49,6 +49,12 @@ class BankPaymentApi extends BaseApi {
         })
     }
 
+    confirmReconciliationRun(bankId: number, date: string, paymentIds: number[]) {
+        return this.post<{ confirmed: number; skipped: number; run: BankReconciliationRunStatus }>(
+            '/bankpayments/reconciliation/reprocess/confirm', { bankId, date, paymentIds },
+        )
+    }
+
     linkReceipt(paymentId: number, messageId: number) {
         return this.post<void>(`/bankpayments/reconciliation/${paymentId}/receipt/${messageId}`, {})
     }

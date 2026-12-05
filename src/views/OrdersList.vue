@@ -116,11 +116,21 @@
                                     Verificando transferencias de
                                     <strong>{{ activeTransferBankName }}</strong>
                                 </span>
-                                <div v-if="reconciliationRun" class="flex flex-wrap items-center gap-x-3 gap-y-1" role="status">
-                                    <span>{{ reconciliationRun.ready }} listos</span>
-                                    <span>{{ reconciliationRun.pending }} pendientes</span>
-                                    <span>{{ reconciliationRun.review }} en revisión</span>
-                                    <span v-if="!reconciliationRun.scanned || reconciliationRun.reading">Procesando…</span>
+                                <div v-if="reconciliationRun" class="flex flex-wrap items-center gap-1.5" role="group"
+                                    aria-label="Filtrar transferencias por estado">
+                                    <BaseButton v-for="item in reconciliationFilters" :key="item.key"
+                                        size="sm" :variant="reconciliationFilter === item.key ? 'primary' : 'outline'"
+                                        :aria-pressed="reconciliationFilter === item.key"
+                                        :disabled="!reconciliationRun.paymentIds"
+                                        @click="setReconciliationFilter(item.key)">
+                                        {{ item.count }} {{ item.label }}
+                                    </BaseButton>
+                                    <span v-if="!reconciliationRun.scanned || reconciliationRun.reading" role="status">Procesando…</span>
+                                    <BaseButton v-if="reconciliationFilter === 'ready' && reconciliationRun.ready > 0"
+                                        variant="outline" size="sm" :disabled="!reconciliationRun.scanned"
+                                        @click="openConfirmMatches">
+                                        Confirmar coincidencias exactas
+                                    </BaseButton>
                                 </div>
                                 <BaseButton v-if="reconciliationRunError" variant="ghost" size="sm" @click="refreshReconciliationRun">
                                     Reintentar consulta del lote
@@ -177,6 +187,7 @@
                             <template v-if="!groupByRoute">
                                 <OrdersTable :orders="displayedOrders" :loading="loading" :sort-by="sortBy"
                                     :sort-order="sortOrder" :quick-banks="quickBanks" :reconciliation-banks="reconciliationBanks"
+                                    :reconciliation-states="isTransferVerificationMode ? reconciliationStates : undefined"
                                     @review-bank-payment="openBankReconciliation"
                                     :use-order-tracking="remoteBranchId != null" :detail-query="detailQuery" @track-order="handleTrackOrder"
                                     use-whats-app-contact @open-whatsapp="handleOpenWhatsApp"
@@ -207,6 +218,7 @@
                                     </div>
                                     <OrdersTable :orders="block.orders" :loading="loading" :sort-by="sortBy"
                                         :sort-order="sortOrder" :quick-banks="quickBanks" :reconciliation-banks="reconciliationBanks"
+                                        :reconciliation-states="isTransferVerificationMode ? reconciliationStates : undefined"
                                     @review-bank-payment="openBankReconciliation"
                                     :use-order-tracking="remoteBranchId != null" :detail-query="detailQuery" @track-order="handleTrackOrder"
                                         use-whats-app-contact @open-whatsapp="handleOpenWhatsApp"
@@ -485,6 +497,15 @@
             </template>
         </BaseDialog>
 
+        <BaseDialog v-if="confirmMatchesSelection" :model-value="true" title="Confirmar coincidencias exactas" size="sm"
+            :dismissible="!confirmingMatches" @update:model-value="value => { if (!value) confirmMatchesSelection = null }">
+            <p class="text-sm">El POS volverá a cotejar {{ confirmMatchesSelection.ids.length }} pagos con Outlook antes de verificarlos.</p>
+            <template #footer>
+                <BaseButton variant="secondary" :disabled="confirmingMatches" @click="confirmMatchesSelection = null">Cancelar</BaseButton>
+                <BaseButton :loading="confirmingMatches" @click="confirmMatches">Confirmar pagos</BaseButton>
+            </template>
+        </BaseDialog>
+
         <BaseDialog v-model="showRemoveBankPaymentDialog" title="Eliminar pago bancario" size="sm">
             <p class="text-sm text-gray-600">
                 ¿Eliminar la transferencia
@@ -686,7 +707,7 @@ import { bankPaymentApi, type OutlookReconciliationStatus } from '@/services/Mai
 import { appPaymentApi } from '@/services/MainAPI/appPaymentApi'
 import { requestActualSettlementAmount } from '@/helpers/appPaymentSettlement'
 import { appPaymentIsSettled } from '@/utils/orderListPayments'
-import type { BankPayment, BankReconciliationRunStatus } from '@/types/bank'
+import type { BankPayment, BankReconciliationBucket, BankReconciliationRunStatus } from '@/types/bank'
 import { useBanksStore } from '@/store/banks'
 import { useAppsStore } from '@/store/apps'
 import OrdersTable from '@/components/orders/OrdersTable.vue'
@@ -924,6 +945,23 @@ const reconciliationBanks = ref<number[]>([])
 const reconciliationTarget = ref<{ orderId: number; order: OrderListItem; payment: OrderBankPaymentDetail } | null>(null)
 const reconciliationRevision = ref(0)
 const reconciliationRun = ref<BankReconciliationRunStatus | null>(null)
+const reconciliationFilter = ref<BankReconciliationBucket | null>(null)
+const reconciliationFilters = computed(() => [
+    { key: 'ready' as const, label: 'listos para confirmar', count: reconciliationRun.value?.ready ?? 0 },
+    { key: 'verified' as const, label: 'verificados', count: reconciliationRun.value?.verified ?? 0 },
+    { key: 'pending' as const, label: 'pendientes', count: reconciliationRun.value?.pending ?? 0 },
+    { key: 'review' as const, label: 'en revisión', count: reconciliationRun.value?.review ?? 0 },
+])
+const reconciliationStates = computed<Record<number, BankReconciliationBucket>>(() => {
+    const states: Record<number, BankReconciliationBucket> = {}
+    for (const { key } of reconciliationFilters.value)
+        for (const id of reconciliationRun.value?.paymentIds?.[key] ?? []) states[id] = key
+    return states
+})
+const filteredTransferIds = computed(() => reconciliationFilter.value
+    ? reconciliationRun.value?.paymentIds?.[reconciliationFilter.value] ?? [] : undefined)
+const confirmMatchesSelection = ref<{ key: string; bankId: number; date: string; ids: number[] } | null>(null)
+const confirmingMatches = ref(false)
 const reconciliationRunError = ref(false)
 const requestingRun = ref(false)
 let runRequest: AbortController | undefined
@@ -965,6 +1003,7 @@ async function loadReconciliationBanks() {
 function refreshBankVerification() {
     reconciliationRevision.value++
     debouncedRefetchOrders.schedule()
+    if (isTransferVerificationMode.value) void refreshReconciliationRun()
 }
 
 const ordersRealtime = useSignalR(ORDERS_SIGNALR_HUB_URL)
@@ -972,7 +1011,6 @@ ordersRealtime.on('BankReconciliationChanged', (orderId: number) => {
     if (reconciliationBanks.value.length && (isTransferVerificationMode.value ||
         reconciliationTarget.value?.orderId === orderId || orders.value.some(order => order.id === orderId)))
         refreshBankVerification()
-    if (isTransferVerificationMode.value) void refreshReconciliationRun()
 })
 watch([workspaceBranchId, remoteBranchId], () => { void loadReconciliationBanks() })
 const transferVerificationBankId = ref<number | null>(null)
@@ -1012,8 +1050,50 @@ watch(reconciliationRunKey, () => {
     stopRunRefresh()
     reconciliationRun.value = null
     reconciliationRunError.value = false
+    reconciliationFilter.value = null
+    confirmMatchesSelection.value = null
     void refreshReconciliationRun()
 })
+
+function setReconciliationFilter(key: BankReconciliationBucket) {
+    currentPage.value = 1
+    reconciliationFilter.value = reconciliationFilter.value === key ? null : key
+}
+
+watch(() => filteredTransferIds.value?.join(','), () => {
+    if (isTransferVerificationMode.value) void fetchOrders()
+})
+
+function openConfirmMatches() {
+    const run = reconciliationRun.value
+    const key = reconciliationRunKey.value
+    if (!key || !run?.scanned || !run.paymentIds?.ready.length) return
+    confirmMatchesSelection.value = { key, bankId: run.bankId, date: run.date, ids: [...run.paymentIds.ready] }
+}
+
+async function confirmMatches() {
+    const selection = confirmMatchesSelection.value
+    if (!selection || selection.key !== reconciliationRunKey.value || confirmingMatches.value) return
+    confirmingMatches.value = true
+    try {
+        const result = await bankPaymentApi.confirmReconciliationRun(selection.bankId, selection.date, selection.ids)
+        if (selection.key !== reconciliationRunKey.value) return
+        stopRunRefresh()
+        reconciliationRun.value = result.run
+        confirmMatchesSelection.value = null
+        currentPage.value = 1
+        if (result.confirmed > 0) reconciliationFilter.value = 'verified'
+        refreshBankVerification()
+        success(`${result.confirmed} pagos verificados`, 5000,
+            result.skipped > 0 ? `${result.skipped} requieren una nueva revisión.` : undefined)
+    } catch {
+        if (selection.key === reconciliationRunKey.value)
+            error('No se pudo terminar la confirmación', 'Actualiza el lote para consultar los pagos verificados.')
+        void refreshReconciliationRun()
+    } finally {
+        confirmingMatches.value = false
+    }
+}
 const hasTransferVerificationSelection = computed(() =>
     transferVerificationBankId.value != null
     && /^\d{4}-\d{2}-\d{2}$/.test(transferVerificationDate.value)
@@ -1153,23 +1233,25 @@ const activeTransferBankName = computed(() =>
     transferBankOptions.value.find((option) => option.value === bankFilterId.value)?.label,
 )
 
-const isPendingTransferInRange = (payment: OrderBankPaymentDetail) => {
-    if (payment.bankId !== bankFilterId.value || payment.isVerified || !payment.createdAt) return false
+const isTransferInRange = (payment: OrderBankPaymentDetail) => {
+    if (payment.bankId !== bankFilterId.value || !payment.createdAt) return false
 
     const day = defaultBusinessCalendar.formatYmd(payment.createdAt)
     return day >= dateFilters.value.fromDate && day <= dateFilters.value.toDate
 }
+const isPendingTransferInRange = (payment: OrderBankPaymentDetail) => !payment.isVerified && isTransferInRange(payment)
 
 const displayedOrders = computed<OrderListItem[]>(() => {
     if (!isTransferVerificationMode.value) {
         return orders.value
     }
 
+    const selected = filteredTransferIds.value ? new Set(filteredTransferIds.value) : undefined
     return orders.value
         .map((order) => ({
             ...order,
             bankPayments: order.bankPayments
-                .filter(isPendingTransferInRange)
+                .filter(payment => selected ? selected.has(payment.id) && isTransferInRange(payment) : isPendingTransferInRange(payment))
                 .sort((a, b) => a.amount - b.amount || a.id - b.id),
         }))
         .filter((order) => order.bankPayments.length > 0)
@@ -1444,6 +1526,7 @@ const fetchOrders = async (options: { background?: boolean } = {}): Promise<Orde
             toDate: dateFilters.value.toDate || undefined,
             bankId: bankFilterId.value,
             transferVerificationMode: isTransferVerificationMode.value,
+            transferPaymentIds: isTransferVerificationMode.value ? filteredTransferIds.value : undefined,
             appId: appFilterId.value,
             appPaymentsUnsettledOnly: appUnsettledOnly.value,
             search: combinedSearch,
@@ -1636,6 +1719,7 @@ const startTransferVerification = async () => {
 
     showTransferVerificationDialog.value = false
     isTransferVerificationMode.value = true
+    reconciliationFilter.value = null
     bankFilterId.value = bankId
     filters.value = {
         totalQuery: '',

@@ -505,7 +505,8 @@ it('uses the selected Colombian day for pending transfers and bulk unverificatio
 
 it('programs pending transfers by Colombian date and displays the persisted run summary', async () => {
     mocks.reconciliationBanks.mockResolvedValue([101])
-    const run = { bankId: 101, date: '2026-10-12', scanned: true, ready: 2, pending: 1, review: 3, reading: 0 }
+    const run = { bankId: 101, date: '2026-10-12', scanned: true, ready: 2, pending: 1, review: 3,
+        reading: 0, verified: 1, paymentIds: { ready: [1, 2], pending: [3], review: [4, 5, 6], verified: [7] } }
     mocks.requestReconciliationRun.mockResolvedValue(run)
     mocks.getReconciliationRun.mockResolvedValue(run)
     mountView()
@@ -521,6 +522,16 @@ it('programs pending transfers by Colombian date and displays the persisted run 
     expect(mocks.requestReconciliationRun).toHaveBeenCalledWith(101, run.date)
     expect(wrapper.text()).toContain('2 listos')
     expect(wrapper.text()).toContain('3 en revisión')
+    await wrapper.findAll('button').find(button => button.text() === '3 en revisión')!.trigger('click')
+    await flushPromises()
+    expect(mocks.search).toHaveBeenLastCalledWith(
+        expect.objectContaining({ transferPaymentIds: [4, 5, 6], page: 1 }), expect.any(AbortSignal),
+    )
+    await wrapper.findAll('button').find(button => button.text() === '1 verificados')!.trigger('click')
+    await flushPromises()
+    expect(mocks.search).toHaveBeenLastCalledWith(
+        expect.objectContaining({ transferPaymentIds: [7], page: 1 }), expect.any(AbortSignal),
+    )
 })
 
 it('offers manual confirmation of a reopened payment after the cashier checks the bank', async () => {
