@@ -9,6 +9,13 @@
                     Renueva la credencial en Microsoft Entra y actualiza su valor y vencimiento en Railway.
                 </div>
             </BaseAlert>
+            <BaseAlert v-if="authStore.isSuperadmin && outlookStatus?.connected === false && !outlookCredentialWarning?.expired"
+                type="info" class="flex-wrap justify-between">
+                <span>Conecta el buzón de Outlook para recibir los avisos de abono del piloto.</span>
+                <BaseButton size="sm" variant="outline" :disabled="connectingOutlook" @click="connectOutlook">
+                    {{ connectingOutlook ? 'Abriendo Microsoft…' : 'Conectar Outlook' }}
+                </BaseButton>
+            </BaseAlert>
             <div v-if="remoteLoadError" role="alert" class="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
                 {{ remoteLoadError }}
                 <BaseButton size="sm" variant="ghost" @click="retryRemoteWorkspace">Reintentar</BaseButton>
@@ -659,7 +666,7 @@ import { getOrderStatusDisplayName, getOrderTypeDisplayName, useFormatting } fro
 import { orderCashToCollect, sumPaymentsAmounts } from '@/utils/orderCashToCollect'
 import { defaultBusinessCalendar, todayYmd } from '@/utils/datetime'
 import { getDateRangeForPreset, type DashboardPeriodPresetId } from '@/utils/dashboardPeriodPresets'
-import { bankPaymentApi } from '@/services/MainAPI/bankPaymentApi'
+import { bankPaymentApi, type OutlookReconciliationStatus } from '@/services/MainAPI/bankPaymentApi'
 import { appPaymentApi } from '@/services/MainAPI/appPaymentApi'
 import { requestActualSettlementAmount } from '@/helpers/appPaymentSettlement'
 import { appPaymentIsSettled } from '@/utils/orderListPayments'
@@ -900,9 +907,22 @@ const isTransferVerificationMode = ref(false)
 const reconciliationBanks = ref<number[]>([])
 const reconciliationTarget = ref<{ orderId: number; payment: OrderBankPaymentDetail } | null>(null)
 const reconciliationRevision = ref(0)
-const outlookCredentialWarning = ref<{ expiresAtUtc: string; expired: boolean } | null>(null)
+const outlookStatus = ref<OutlookReconciliationStatus | null>(null)
+const outlookCredentialWarning = computed(() => outlookStatus.value?.credentialWarning)
 const outlookWarningRequest = new AbortController()
+const connectingOutlook = ref(false)
 let reconciliationBankRequest = 0
+
+async function connectOutlook() {
+    connectingOutlook.value = true
+    try {
+        const { url } = await bankPaymentApi.connectOutlook()
+        window.location.assign(url)
+    } catch {
+        connectingOutlook.value = false
+        error('No se pudo abrir la autorización de Outlook. Intenta de nuevo.')
+    }
+}
 
 function openBankReconciliation(order: OrderListItem, payment: OrderBankPaymentDetail) {
     reconciliationTarget.value = { orderId: order.id, payment }
@@ -2678,9 +2698,9 @@ onMounted(async () => {
     mounted = true
     void loadReconciliationBanks()
     if (authStore.isSuperadmin) {
-        void bankPaymentApi.getOutlookCredentialWarning(outlookWarningRequest.signal)
-            .then(warning => { outlookCredentialWarning.value = warning || null })
-            .catch(() => { outlookCredentialWarning.value = null })
+        void bankPaymentApi.getOutlookStatus(outlookWarningRequest.signal)
+            .then(status => { outlookStatus.value = status || null })
+            .catch(() => { outlookStatus.value = null })
     }
     const destinations = loadRemoteBranches()
     const rows = remoteBranchId.value == null ? fetchOrdersWithDeliverymen()

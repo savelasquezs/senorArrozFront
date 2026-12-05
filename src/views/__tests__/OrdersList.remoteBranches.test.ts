@@ -12,7 +12,7 @@ import BankReconciliationDialog from '@/components/orders/BankReconciliationDial
 const mocks = vi.hoisted(() => ({
     receiptUpdate: vi.fn(), receiptRemove: vi.fn(),
     listBankPayments: vi.fn(), unverifyByDate: vi.fn(), reconciliationBanks: vi.fn(),
-    outlookCredentialWarning: vi.fn(),
+    outlookStatus: vi.fn(),
     search: vi.fn(), deliverymen: vi.fn(), branches: vi.fn(), options: vi.fn(), payment: vi.fn(), toast: vi.fn(), replace: vi.fn(),
     changes: {
         changed: null as null | ((event: any) => void),
@@ -40,7 +40,7 @@ vi.mock('@/services/MainAPI/bankPaymentApi', () => ({ bankPaymentApi: {
     createBankPayment: mocks.payment,
     getBankPayments: mocks.listBankPayments,
     getReconciliationBanks: mocks.reconciliationBanks,
-    getOutlookCredentialWarning: mocks.outlookCredentialWarning,
+    getOutlookStatus: mocks.outlookStatus,
     unverifyBankPaymentsByDate: mocks.unverifyByDate,
 } }))
 vi.mock('@/composables/useSignalR', () => ({ useSignalR: () => ({ on: vi.fn() }) }))
@@ -79,7 +79,7 @@ beforeEach(() => {
     mocks.options.mockResolvedValue({ branchId: 2, branchName: 'Manrique', banks: [{ id: 202, name: 'Banco Destino', active: true }], apps: [], deliverymen: [], maxFreeDeliveryDiscount: 3000 })
     mocks.search.mockImplementation(async body => paged(body.remoteOnly ? [remote] : [local]))
     mocks.reconciliationBanks.mockResolvedValue([])
-    mocks.outlookCredentialWarning.mockResolvedValue(null)
+    mocks.outlookStatus.mockResolvedValue(null)
     mocks.deliverymen.mockResolvedValue([{ value: 17, label: 'Kevin' }])
     mocks.payment.mockResolvedValue({ id: 500, bankId: 202, orderId: 20, amount: 30000 })
     mocks.replace.mockImplementation(async ({ query }) => { state.query = query })
@@ -376,7 +376,10 @@ describe('Outlook credential warning', () => {
         [true, 'La credencial de Outlook venció'],
     ])('shows the warning in Orders for a Superadmin (expired: %s)', async (expired, message) => {
         state.role = 'Superadmin'
-        mocks.outlookCredentialWarning.mockResolvedValue({ expiresAtUtc: '2027-06-02T18:00:00Z', expired })
+        mocks.outlookStatus.mockResolvedValue({
+            connected: true,
+            credentialWarning: { expiresAtUtc: '2027-06-02T18:00:00Z', expired },
+        })
 
         mountView()
         await flushPromises()
@@ -388,7 +391,16 @@ describe('Outlook credential warning', () => {
         mountView()
         await flushPromises()
 
-        expect(mocks.outlookCredentialWarning).not.toHaveBeenCalled()
+        expect(mocks.outlookStatus).not.toHaveBeenCalled()
+    })
+
+    it('offers to connect the pilot mailbox to a Superadmin', async () => {
+        state.role = 'Superadmin'
+        mocks.outlookStatus.mockResolvedValue({ connected: false, credentialWarning: null })
+        mountView()
+        await flushPromises()
+
+        expect(wrapper.findAll('button').some(button => button.text() === 'Conectar Outlook')).toBe(true)
     })
 })
 

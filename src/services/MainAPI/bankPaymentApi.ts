@@ -12,17 +12,26 @@ import type {
     VerifyBankPaymentDto,
 } from '@/types/bank';
 
+export interface OutlookReconciliationStatus {
+    connected: boolean
+    credentialWarning: { expiresAtUtc: string; expired: boolean } | null
+}
+
 class BankPaymentApi extends BaseApi {
 
     getReconciliationBanks() {
         return this.get<number[]>('/bankpayments/reconciliation/availability')
     }
 
-    getOutlookCredentialWarning(signal: AbortSignal) {
-        return this.get<{ expiresAtUtc: string; expired: boolean } | null>(
-            '/bankpayments/reconciliation/outlook/credential-warning',
+    getOutlookStatus(signal: AbortSignal) {
+        return this.get<OutlookReconciliationStatus | null>(
+            '/bankpayments/reconciliation/outlook/status',
             { branchScope: 'none', signal },
         )
+    }
+
+    connectOutlook() {
+        return this.post<{ url: string }>('/bankpayments/reconciliation/outlook/connect', {}, { branchScope: 'none' })
     }
 
     getReconciliation(paymentId: number) {
