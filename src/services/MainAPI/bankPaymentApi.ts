@@ -10,6 +10,7 @@ import type {
     BankReconciliationDetail,
     BankReconciliationRunStatus,
     CreateBankPaymentDto,
+    UnassignedBankAlert,
     VerifyBankPaymentDto,
 } from '@/types/bank';
 
@@ -37,6 +38,12 @@ class BankPaymentApi extends BaseApi {
 
     getReconciliation(paymentId: number) {
         return this.get<BankReconciliationDetail>(`/bankpayments/reconciliation/${paymentId}`)
+    }
+
+    getUnassignedAlerts(bankId: number, date: string, page: number, signal: AbortSignal) {
+        return this.get<PagedResult<UnassignedBankAlert>>('/bankpayments/reconciliation/unassigned', {
+            params: { bankId, date, page }, signal,
+        })
     }
 
     requestReconciliationRun(bankId: number, date: string) {

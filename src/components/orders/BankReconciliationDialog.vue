@@ -29,21 +29,19 @@
           <div><dt>Referencia</dt><dd class="break-all">{{ detail.receipt.reference || 'Sin lectura' }}</dd></div>
           <div><dt>Destino</dt><dd class="break-all">{{ receiptDestination }}</dd></div>
         </dl>
-        <fieldset v-if="detail.candidates.length" class="space-y-2">
-          <legend class="mb-1 text-sm font-semibold">Abonos con el mismo valor</legend>
-          <label v-for="candidate in detail.candidates" :key="candidate.id"
-            class="flex items-start gap-2 rounded-md border p-2 text-sm" :class="{ 'opacity-70': !candidate.available }">
-            <input v-if="!detail.isVerified" v-model="selected" type="radio" :value="candidate.id"
-              name="bank-reconciliation-candidate" :disabled="!candidate.available || confirming" class="mt-1">
-            <span>
+        <fieldset v-if="availableCandidates.length" class="space-y-2" :disabled="confirming || loading">
+          <legend class="mb-1 text-sm font-semibold">Abonos libres del mismo valor</legend>
+          <button v-for="candidate in availableCandidates" :key="candidate.id" type="button"
+            class="flex w-full flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-left text-sm hover:bg-gray-50 focus-visible:outline focus-visible:outline-2 disabled:opacity-70 dark:hover:bg-gray-800"
+            @click="confirm(candidate.id)">
+            <span class="min-w-0 break-words">
               <span class="block font-medium">{{ formatCurrency(candidate.amount) }} · {{ candidate.date }} · {{ candidate.time }}</span>
-              <span class="block">
-                {{ [candidate.exactReference && 'Referencia exacta', candidate.exactMinute && 'Mismo minuto',
-                  candidate.nameMatch && 'Nombre similar', !candidate.available && 'No disponible'].filter(Boolean).join(' · ') || 'Mismo importe' }}
-              </span>
+              <span v-if="candidate.payer" class="block">{{ candidate.payer }}</span>
+              <span v-if="candidate.exactMinute" class="block">Mismo minuto</span>
               <span v-if="candidate.reference" class="break-all">Referencia {{ candidate.reference }}</span>
             </span>
-          </label>
+            <span class="font-medium">{{ confirmingCandidateId === candidate.id ? 'Verificando…' : 'Asignar y verificar' }}</span>
+          </button>
         </fieldset>
         <div v-if="canReverifyManually" class="space-y-2 rounded-md border p-3 text-sm">
           <p>Este pago se desverificó y está pendiente de una nueva confirmación.</p>
@@ -57,8 +55,6 @@
     <template #footer>
       <BaseButton variant="secondary" :disabled="confirming" @click="emit('close')">Cerrar</BaseButton>
       <BaseButton v-if="error && !detail" variant="outline" :loading="loading" @click="refresh">Reintentar</BaseButton>
-      <BaseButton v-if="detail?.candidates.length && !detail.isVerified" :loading="confirming"
-        :disabled="!canConfirm" @click="confirm">Confirmar abono</BaseButton>
       <BaseButton v-if="canReverifyManually" variant="outline" :disabled="!checkedInBank || confirming"
         @click="reverifyManually">Verificar manualmente</BaseButton>
     </template>
@@ -88,7 +84,7 @@ const { formatCurrency } = useFormatting()
 const router = useRouter()
 
 const detail = ref<BankReconciliationDetail | null>(null)
-const selected = ref<number>()
+const confirmingCandidateId = ref<number>()
 const error = ref('')
 const loading = ref(false)
 const confirming = ref(false)
@@ -97,7 +93,7 @@ let revision = 0
 
 const statusMessages: Record<string, string> = {
   unavailable: 'La conciliación no está disponible para este banco.',
-  missingReceipt: 'Vincula el comprobante del cliente o del domiciliario.',
+  missingReceipt: 'Comprobante sin vincular.',
   pending: 'El comprobante está pendiente de lectura.',
   waitingAlert: 'Todavía no hay una alerta bancaria con ese importe y fecha.',
   unreadable: 'No se pudieron leer los datos del comprobante.',
@@ -153,7 +149,7 @@ const courierChatUrl = computed(() => {
   return id && (id !== detail.value?.conversationId || !chatUrl.value)
     ? addressChat(canLink.value ? props.payment?.id : undefined, id) : ''
 })
-const canConfirm = computed(() => detail.value?.candidates.some(x => x.id === selected.value && x.available))
+const availableCandidates = computed(() => detail.value?.isVerified ? [] : detail.value?.candidates.filter(x => x.available) ?? [])
 const canReverifyManually = computed(() => !!props.orderSnapshot && detail.value?.requiresManualConfirmation === true &&
   !detail.value.isVerified && !['paymentChanged', 'ineligible'].includes(detail.value.status))
 
@@ -182,7 +178,6 @@ async function refresh() {
     const result = await bankPaymentApi.getReconciliation(id)
     if (request !== revision) return
     detail.value = result
-    if (!result.candidates.some(x => x.id === selected.value && x.available)) selected.value = undefined
   } catch (failure) {
     if (request === revision) error.value = failure instanceof Error ? failure.message : 'No se pudo consultar el pago.'
   } finally {
@@ -190,24 +185,30 @@ async function refresh() {
   }
 }
 
-async function confirm() {
-  if (!props.payment || selected.value == null || !canConfirm.value || confirming.value) return
+async function confirm(alertId: number) {
+  const paymentId = props.payment?.id
+  if (paymentId == null || confirming.value || loading.value || !availableCandidates.value.some(x => x.id === alertId)) return
   confirming.value = true
+  confirmingCandidateId.value = alertId
   try {
-    await bankPaymentApi.confirmReconciliation(props.payment.id, selected.value)
+    await bankPaymentApi.confirmReconciliation(paymentId, alertId)
     emit('confirmed')
     await refresh()
   } catch (failure) {
-    error.value = failure instanceof Error ? failure.message : 'No se pudo confirmar el abono.'
+    if (props.payment?.id === paymentId) {
+      await refresh()
+      if (props.payment?.id === paymentId)
+        error.value = failure instanceof Error ? failure.message : 'No se pudo asignar el abono.'
+    }
   } finally {
     confirming.value = false
+    confirmingCandidateId.value = undefined
   }
 }
 
 watch(() => props.payment?.id, id => {
   ++revision
   loading.value = false
-  selected.value = undefined
   checkedInBank.value = false
   detail.value = null
   error.value = ''

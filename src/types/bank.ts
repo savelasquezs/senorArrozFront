@@ -283,7 +283,16 @@ export interface BankReconciliationDetail {
         exactReference: boolean
         nameMatch: boolean
         available: boolean
+        payer?: string | null
     }>
+}
+
+export interface UnassignedBankAlert {
+    id: number
+    amount: number
+    time: string
+    payer?: string | null
+    format: string
 }
 
 export interface BankReconciliationRunStatus {

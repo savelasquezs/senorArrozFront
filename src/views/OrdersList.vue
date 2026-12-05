@@ -141,6 +141,10 @@
                                 <BaseButton v-if="reconciliationRunError" variant="ghost" size="sm" @click="refreshReconciliationRun">
                                     Reintentar consulta del lote
                                 </BaseButton>
+                                <BaseButton v-if="reconciliationRunKey" type="button" variant="outline" size="sm"
+                                    @click="openUnassignedAlerts">
+                                    Abonos sin asignar
+                                </BaseButton>
                                 <BaseButton type="button" variant="ghost" size="sm" @click="exitTransferVerificationMode">
                                     Salir de verificación
                                 </BaseButton>
@@ -443,6 +447,10 @@
             @deposited="handleDeposited"
         />
 
+        <UnassignedBankAlertsDialog v-if="unassignedSelection" :bank-id="unassignedSelection.bankId"
+            :bank-name="unassignedSelection.bankName" :date="unassignedSelection.date"
+            :refresh-version="reconciliationRevision" @close="unassignedSelection = null" />
+
         <BankReconciliationDialog v-if="reconciliationTarget" :payment="reconciliationTarget.payment"
             :order-id="reconciliationTarget.orderId" :order-snapshot="reconciliationTarget.order"
             :refresh-version="reconciliationRevision"
@@ -724,6 +732,7 @@ import { useBanksStore } from '@/store/banks'
 import { useAppsStore } from '@/store/apps'
 import OrdersTable from '@/components/orders/OrdersTable.vue'
 import BankReconciliationDialog from '@/components/orders/BankReconciliationDialog.vue'
+import UnassignedBankAlertsDialog from '@/components/orders/UnassignedBankAlertsDialog.vue'
 import { ORDERS_SIGNALR_HUB_URL } from '@/config/signalr'
 import { useSignalR } from '@/composables/useSignalR'
 import EditCustomerModal from '@/components/orders/EditCustomerModal.vue'
@@ -974,6 +983,7 @@ const filteredTransferIds = computed(() => reconciliationFilter.value
     ? reconciliationRun.value?.paymentIds?.[reconciliationFilter.value] ?? [] : undefined)
 const confirmMatchesSelection = ref<{ key: string; bankId: number; date: string; ids: number[]; exactReprocess: boolean } | null>(null)
 const confirmingMatches = ref(false)
+const unassignedSelection = ref<{ bankId: number; bankName: string; date: string } | null>(null)
 const reconciliationRunError = ref(false)
 const requestingRun = ref(false)
 let runRequest: AbortController | undefined
@@ -1064,12 +1074,22 @@ watch(reconciliationRunKey, () => {
     reconciliationRunError.value = false
     reconciliationFilter.value = null
     confirmMatchesSelection.value = null
+    unassignedSelection.value = null
     void refreshReconciliationRun()
 })
 
 function setReconciliationFilter(key: BankReconciliationBucket) {
     currentPage.value = 1
     reconciliationFilter.value = reconciliationFilter.value === key ? null : key
+}
+
+function openUnassignedAlerts() {
+    if (!reconciliationRunKey.value || bankFilterId.value == null) return
+    unassignedSelection.value = {
+        bankId: bankFilterId.value,
+        bankName: activeTransferBankName.value ?? 'Banco',
+        date: dateFilters.value.fromDate,
+    }
 }
 
 watch(() => filteredTransferIds.value?.join(','), () => {
