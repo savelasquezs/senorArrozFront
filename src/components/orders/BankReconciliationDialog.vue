@@ -7,10 +7,16 @@
       <p v-if="error" role="alert" class="text-sm text-red-700 dark:text-red-300">{{ error }}</p>
       <template v-if="detail">
         <p role="status" class="text-sm">{{ statusLabel }}</p>
-        <div v-if="chatUrl || canLink" class="flex flex-wrap gap-2">
+        <p v-if="detail.receiptSource === 'courier'" class="text-sm">Comprobante del domiciliario</p>
+        <div v-if="chatUrl || courierChatUrl || canLink" class="flex flex-wrap gap-2">
           <a v-if="chatUrl" :href="chatUrl" target="_blank" rel="noopener"
             class="inline-flex min-h-9 items-center gap-1.5 rounded-md border px-2 text-sm focus-visible:outline focus-visible:outline-2">
             <ChatBubbleLeftRightIcon class="size-4" aria-hidden="true" /> Abrir chat
+          </a>
+          <a v-if="courierChatUrl" :href="courierChatUrl" target="_blank" rel="noopener"
+            class="inline-flex min-h-9 items-center gap-1.5 rounded-md border px-2 text-sm focus-visible:outline focus-visible:outline-2">
+            <ChatBubbleLeftRightIcon class="size-4" aria-hidden="true" />
+            {{ canLink ? 'Abrir chat del domiciliario y vincular' : 'Abrir chat del domiciliario' }}
           </a>
           <a v-if="canLink" :href="linkUrl" target="_blank" rel="noopener"
             class="inline-flex min-h-9 items-center rounded-md border px-2 text-sm focus-visible:outline focus-visible:outline-2">
@@ -75,11 +81,12 @@ let revision = 0
 
 const statusMessages: Record<string, string> = {
   unavailable: 'La conciliación no está disponible para este banco.',
-  missingReceipt: 'Vincula la imagen que envió el cliente.',
+  missingReceipt: 'Vincula el comprobante del cliente o del domiciliario.',
   pending: 'El comprobante está pendiente de lectura.',
   waitingAlert: 'Todavía no hay una alerta bancaria con ese importe y fecha.',
   unreadable: 'No se pudieron leer los datos del comprobante.',
   receiptReview: 'Revisa el estado de la operación que muestra el comprobante.',
+  courierReview: 'Revisa el chat del domiciliario y vincula la imagen del pedido. Pide más dígitos si hay varios pedidos posibles.',
   proposed: 'La coincidencia es exacta. Revisa y confirma el abono.',
   review: 'Revisa los candidatos con el mismo importe.',
   conflict: 'Hay evidencia en conflicto. Requiere revisión.',
@@ -97,10 +104,10 @@ const statusLabel = computed(() => {
   }
   return statusMessages[value?.status ?? ''] ?? ''
 })
-const addressChat = (paymentId?: number) => {
+const addressChat = (paymentId?: number, conversationId = detail.value?.conversationId) => {
   if (!props.orderId) return ''
   const query = {
-    ...(detail.value?.conversationId ? { conversationId: String(detail.value.conversationId) } :
+    ...(conversationId ? { conversationId: String(conversationId) } :
       { orderId: String(props.orderId) }),
     ...(paymentId ? { reconciliationPaymentId: String(paymentId), reconciliationOrderId: String(props.orderId) } : {}),
   }
@@ -110,6 +117,11 @@ const chatUrl = computed(() => detail.value?.conversationId ? addressChat() : ''
 const linkUrl = computed(() => addressChat(props.payment?.id))
 const canLink = computed(() => detail.value?.enabled && !detail.value.isVerified &&
   !['ineligible', 'paymentChanged'].includes(detail.value.status))
+const courierChatUrl = computed(() => {
+  const id = detail.value?.courierConversationId
+  return id && (id !== detail.value?.conversationId || !chatUrl.value)
+    ? addressChat(canLink.value ? props.payment?.id : undefined, id) : ''
+})
 const canConfirm = computed(() => detail.value?.candidates.some(x => x.id === selected.value && x.available))
 
 async function refresh() {

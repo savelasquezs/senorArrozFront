@@ -259,6 +259,8 @@ export interface BankReconciliationDetail {
     status: string
     rule?: string | null
     conversationId?: number | null
+    courierConversationId?: number | null
+    receiptSource?: 'customer' | 'courier' | null
     messageId?: number | null
     isVerified: boolean
     verifiedAt?: string | null
@@ -280,4 +282,14 @@ export interface BankReconciliationDetail {
         nameMatch: boolean
         available: boolean
     }>
+}
+
+export interface BankReconciliationRunStatus {
+    bankId: number
+    date: string
+    scanned: boolean
+    ready: number
+    pending: number
+    review: number
+    reading: number
 }

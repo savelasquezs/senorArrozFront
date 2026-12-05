@@ -116,6 +116,15 @@
                                     Verificando transferencias de
                                     <strong>{{ activeTransferBankName }}</strong>
                                 </span>
+                                <div v-if="reconciliationRun" class="flex flex-wrap items-center gap-x-3 gap-y-1" role="status">
+                                    <span>{{ reconciliationRun.ready }} listos</span>
+                                    <span>{{ reconciliationRun.pending }} pendientes</span>
+                                    <span>{{ reconciliationRun.review }} en revisión</span>
+                                    <span v-if="!reconciliationRun.scanned || reconciliationRun.reading">Procesando…</span>
+                                </div>
+                                <BaseButton v-if="reconciliationRunError" variant="ghost" size="sm" @click="refreshReconciliationRun">
+                                    Reintentar consulta del lote
+                                </BaseButton>
                                 <BaseButton type="button" variant="ghost" size="sm" @click="exitTransferVerificationMode">
                                     Salir de verificación
                                 </BaseButton>
@@ -433,7 +442,12 @@
                 </BaseButton>
                 <BaseButton variant="outline" size="sm" :disabled="!hasTransferVerificationSelection"
                     @click="startTransferVerification">
-                    Verificar
+                    Revisar manualmente
+                </BaseButton>
+                <BaseButton v-if="transferVerificationBankId != null && reconciliationBanks.includes(transferVerificationBankId)"
+                    size="sm" :disabled="!hasTransferVerificationSelection || requestingRun" :loading="requestingRun"
+                    @click="requestReconciliationRun">
+                    Procesar pendientes
                 </BaseButton>
                 <BaseButton v-if="remoteBranchId == null && canUnverifyPayments()" variant="primary" size="sm"
                     :disabled="!hasTransferVerificationSelection"
@@ -670,7 +684,7 @@ import { bankPaymentApi, type OutlookReconciliationStatus } from '@/services/Mai
 import { appPaymentApi } from '@/services/MainAPI/appPaymentApi'
 import { requestActualSettlementAmount } from '@/helpers/appPaymentSettlement'
 import { appPaymentIsSettled } from '@/utils/orderListPayments'
-import type { BankPayment } from '@/types/bank'
+import type { BankPayment, BankReconciliationRunStatus } from '@/types/bank'
 import { useBanksStore } from '@/store/banks'
 import { useAppsStore } from '@/store/apps'
 import OrdersTable from '@/components/orders/OrdersTable.vue'
@@ -907,6 +921,11 @@ const isTransferVerificationMode = ref(false)
 const reconciliationBanks = ref<number[]>([])
 const reconciliationTarget = ref<{ orderId: number; payment: OrderBankPaymentDetail } | null>(null)
 const reconciliationRevision = ref(0)
+const reconciliationRun = ref<BankReconciliationRunStatus | null>(null)
+const reconciliationRunError = ref(false)
+const requestingRun = ref(false)
+let runRequest: AbortController | undefined
+let runTimer: ReturnType<typeof setTimeout> | undefined
 const outlookStatus = ref<OutlookReconciliationStatus | null>(null)
 const outlookCredentialWarning = computed(() => outlookStatus.value?.credentialWarning)
 const outlookWarningRequest = new AbortController()
@@ -951,10 +970,48 @@ ordersRealtime.on('BankReconciliationChanged', (orderId: number) => {
     if (reconciliationBanks.value.length && (isTransferVerificationMode.value ||
         reconciliationTarget.value?.orderId === orderId || orders.value.some(order => order.id === orderId)))
         refreshBankVerification()
+    if (isTransferVerificationMode.value) void refreshReconciliationRun()
 })
 watch([workspaceBranchId, remoteBranchId], () => { void loadReconciliationBanks() })
 const transferVerificationBankId = ref<number | null>(null)
 const transferVerificationDate = ref('')
+const reconciliationRunKey = computed(() => isTransferVerificationMode.value && remoteBranchId.value == null &&
+    bankFilterId.value != null && reconciliationBanks.value.includes(bankFilterId.value) &&
+    dateFilters.value.fromDate === dateFilters.value.toDate
+    ? `${workspaceBranchId.value}:${bankFilterId.value}:${dateFilters.value.fromDate}` : null)
+
+function stopRunRefresh() {
+    runRequest?.abort()
+    runRequest = undefined
+    if (runTimer) clearTimeout(runTimer)
+    runTimer = undefined
+}
+
+async function refreshReconciliationRun() {
+    if (!reconciliationRunKey.value || bankFilterId.value == null || runRequest) return
+    if (runTimer) clearTimeout(runTimer)
+    const request = new AbortController()
+    runRequest = request
+    try {
+        const run = await bankPaymentApi.getReconciliationRun(bankFilterId.value, dateFilters.value.fromDate, request.signal)
+        if (request.signal.aborted) return
+        reconciliationRun.value = run || null
+        reconciliationRunError.value = false
+        if (run && (!run.scanned || run.reading > 0))
+            runTimer = setTimeout(() => { void refreshReconciliationRun() }, 5000)
+    } catch {
+        if (!request.signal.aborted) reconciliationRunError.value = true
+    } finally {
+        if (runRequest === request) runRequest = undefined
+    }
+}
+
+watch(reconciliationRunKey, () => {
+    stopRunRefresh()
+    reconciliationRun.value = null
+    reconciliationRunError.value = false
+    void refreshReconciliationRun()
+})
 const hasTransferVerificationSelection = computed(() =>
     transferVerificationBankId.value != null
     && /^\d{4}-\d{2}-\d{2}$/.test(transferVerificationDate.value)
@@ -1595,6 +1652,25 @@ const startTransferVerification = async () => {
     currentPage.value = 1
     debouncedRefetchOrders.cancel()
     await fetchOrders()
+}
+
+async function requestReconciliationRun() {
+    const bankId = transferVerificationBankId.value
+    const date = transferVerificationDate.value
+    const branchId = workspaceBranchId.value
+    if (bankId == null || !hasTransferVerificationSelection.value || requestingRun.value) return
+    requestingRun.value = true
+    try {
+        await bankPaymentApi.requestReconciliationRun(bankId, date)
+        if (workspaceBranchId.value !== branchId || bankId !== transferVerificationBankId.value ||
+            date !== transferVerificationDate.value) return
+        await startTransferVerification()
+        void refreshReconciliationRun()
+    } catch {
+        error('No se pudo programar la conciliación. Intenta de nuevo.')
+    } finally {
+        requestingRun.value = false
+    }
 }
 
 const requestBulkUnverify = async () => {
@@ -2716,6 +2792,7 @@ onMounted(async () => {
 })
 onUnmounted(() => {
     mounted = false
+    stopRunRefresh()
     outlookWarningRequest.abort()
     searchControllers.forEach(controller => controller.abort())
     searchControllers.clear()

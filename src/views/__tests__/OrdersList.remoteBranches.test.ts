@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
     receiptUpdate: vi.fn(), receiptRemove: vi.fn(),
     listBankPayments: vi.fn(), unverifyByDate: vi.fn(), reconciliationBanks: vi.fn(),
     outlookStatus: vi.fn(),
+    requestReconciliationRun: vi.fn(), getReconciliationRun: vi.fn(),
     search: vi.fn(), deliverymen: vi.fn(), branches: vi.fn(), options: vi.fn(), payment: vi.fn(), toast: vi.fn(), replace: vi.fn(),
     changes: {
         changed: null as null | ((event: any) => void),
@@ -41,6 +42,8 @@ vi.mock('@/services/MainAPI/bankPaymentApi', () => ({ bankPaymentApi: {
     getBankPayments: mocks.listBankPayments,
     getReconciliationBanks: mocks.reconciliationBanks,
     getOutlookStatus: mocks.outlookStatus,
+    requestReconciliationRun: mocks.requestReconciliationRun,
+    getReconciliationRun: mocks.getReconciliationRun,
     unverifyBankPaymentsByDate: mocks.unverifyByDate,
 } }))
 vi.mock('@/composables/useSignalR', () => ({ useSignalR: () => ({ on: vi.fn() }) }))
@@ -80,6 +83,7 @@ beforeEach(() => {
     mocks.search.mockImplementation(async body => paged(body.remoteOnly ? [remote] : [local]))
     mocks.reconciliationBanks.mockResolvedValue([])
     mocks.outlookStatus.mockResolvedValue(null)
+    mocks.getReconciliationRun.mockResolvedValue(null)
     mocks.deliverymen.mockResolvedValue([{ value: 17, label: 'Kevin' }])
     mocks.payment.mockResolvedValue({ id: 500, bankId: 202, orderId: 20, amount: 30000 })
     mocks.replace.mockImplementation(async ({ query }) => { state.query = query })
@@ -476,7 +480,7 @@ it('uses the selected Colombian day for pending transfers and bulk unverificatio
     wrapper.findAllComponents(BaseInput).find(input => input.props('type') === 'date')!
         .vm.$emit('update:modelValue', '2026-10-12')
     await flushPromises()
-    await click('Verificar')
+    await click('Revisar manualmente')
 
     const dates = { fromDate: '2026-10-12', toDate: '2026-10-12', bankId: 101 }
     expect(mocks.search).toHaveBeenLastCalledWith(
@@ -491,4 +495,24 @@ it('uses the selected Colombian day for pending transfers and bulk unverificatio
     expect(mocks.unverifyByDate).not.toHaveBeenCalled()
     await click('Confirmar')
     expect(mocks.unverifyByDate).toHaveBeenCalledWith(101, '2026-10-12')
+})
+
+it('programs pending transfers by Colombian date and displays the persisted run summary', async () => {
+    mocks.reconciliationBanks.mockResolvedValue([101])
+    const run = { bankId: 101, date: '2026-10-12', scanned: true, ready: 2, pending: 1, review: 3, reading: 0 }
+    mocks.requestReconciliationRun.mockResolvedValue(run)
+    mocks.getReconciliationRun.mockResolvedValue(run)
+    mountView()
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === 'Verificar transferencias')!.trigger('click')
+    wrapper.findAllComponents(BaseSelect).find(select => select.props('label') === 'Banco')!
+        .vm.$emit('update:modelValue', 101)
+    wrapper.findAllComponents(BaseInput).find(input => input.props('type') === 'date')!
+        .vm.$emit('update:modelValue', run.date)
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === 'Procesar pendientes')!.trigger('click')
+    await flushPromises()
+    expect(mocks.requestReconciliationRun).toHaveBeenCalledWith(101, run.date)
+    expect(wrapper.text()).toContain('2 listos')
+    expect(wrapper.text()).toContain('3 en revisión')
 })

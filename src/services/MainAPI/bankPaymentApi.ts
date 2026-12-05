@@ -8,6 +8,7 @@ import type {
     BankPayment,
     BankPaymentFilters,
     BankReconciliationDetail,
+    BankReconciliationRunStatus,
     CreateBankPaymentDto,
     VerifyBankPaymentDto,
 } from '@/types/bank';
@@ -36,6 +37,16 @@ class BankPaymentApi extends BaseApi {
 
     getReconciliation(paymentId: number) {
         return this.get<BankReconciliationDetail>(`/bankpayments/reconciliation/${paymentId}`)
+    }
+
+    requestReconciliationRun(bankId: number, date: string) {
+        return this.post<BankReconciliationRunStatus>('/bankpayments/reconciliation/reprocess', { bankId, date })
+    }
+
+    getReconciliationRun(bankId: number, date: string, signal: AbortSignal) {
+        return this.get<BankReconciliationRunStatus | null>('/bankpayments/reconciliation/reprocess', {
+            params: { bankId, date }, signal,
+        })
     }
 
     linkReceipt(paymentId: number, messageId: number) {
