@@ -299,6 +299,7 @@ export interface BankReconciliationRunStatus {
     bankId: number
     date: string
     scanned: boolean
+    confirming?: boolean
     ready: number
     pending: number
     review: number

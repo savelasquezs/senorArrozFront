@@ -1,4 +1,4 @@
-import { shallowMount, flushPromises, type VueWrapper } from '@vue/test-utils'
+import { mount, shallowMount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import { reactive, ref } from 'vue'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import OrdersList from '@/views/OrdersList.vue'
@@ -7,14 +7,15 @@ import ReservationsTable from '@/components/reservations/ReservationsTable.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import EditCustomerModal from '@/components/orders/EditCustomerModal.vue'
 import BaseSelect from '@/components/ui/BaseSelect.vue'
-import BankReconciliationDialog from '@/components/orders/BankReconciliationDialog.vue'
+import BankPaymentMatches from '@/components/orders/BankPaymentMatches.vue'
+import UnassignedBankAlerts from '@/components/orders/UnassignedBankAlerts.vue'
 
 const mocks = vi.hoisted(() => ({
     receiptUpdate: vi.fn(), receiptRemove: vi.fn(),
     listBankPayments: vi.fn(), unverifyByDate: vi.fn(), reconciliationBanks: vi.fn(),
     outlookStatus: vi.fn(),
     requestReconciliationRun: vi.fn(), getReconciliationRun: vi.fn(),
-    getReconciliation: vi.fn(), verifyBankPayment: vi.fn(),
+    getReconciliation: vi.fn(), confirmReconciliation: vi.fn(), getUnassignedAlerts: vi.fn(),
     search: vi.fn(), deliverymen: vi.fn(), branches: vi.fn(), options: vi.fn(), payment: vi.fn(), toast: vi.fn(), replace: vi.fn(),
     changes: {
         changed: null as null | ((event: any) => void),
@@ -49,7 +50,8 @@ vi.mock('@/services/MainAPI/bankPaymentApi', () => ({ bankPaymentApi: {
     requestReconciliationRun: mocks.requestReconciliationRun,
     getReconciliationRun: mocks.getReconciliationRun,
     getReconciliation: mocks.getReconciliation,
-    verifyBankPayment: mocks.verifyBankPayment,
+    confirmReconciliation: mocks.confirmReconciliation,
+    getUnassignedAlerts: mocks.getUnassignedAlerts,
     unverifyBankPaymentsByDate: mocks.unverifyByDate,
 } }))
 vi.mock('@/composables/useSignalR', () => ({ useSignalR: () => ({ on: vi.fn() }) }))
@@ -119,7 +121,7 @@ describe('remote order workspaces', () => {
         expect(wrapper.findComponent(OrdersTable).props('orders')[0].bankPayments).toHaveLength(2)
     })
 
-    it('opens reconciliation for the selected payment in a configured local bank', async () => {
+    it('marks the selected local payment as verified when the bank assignment succeeds', async () => {
         const payment = { id: 8, bankId: 101, amount: 10000 }
         const order = { ...local, bankPayments: [payment] }
         mocks.search.mockResolvedValue(paged([order]))
@@ -128,12 +130,10 @@ describe('remote order workspaces', () => {
 
         const table = wrapper.findComponent(OrdersTable)
         expect(table.props('reconciliationBanks')).toEqual([101])
-        table.vm.$emit('review-bank-payment', order, payment)
+        table.vm.$emit('bank-reconciliation-confirmed', payment.id)
         await flushPromises()
 
-        const dialog = wrapper.findComponent(BankReconciliationDialog)
-        expect(dialog.props('payment')).toEqual(payment)
-        expect(dialog.props('orderId')).toBe(order.id)
+        expect(table.props('orders')[0].bankPayments[0].isVerified).toBe(true)
     })
 
     it('shows local rows while bank options are still pending', async () => {
@@ -520,12 +520,12 @@ it('programs pending transfers by Colombian date and displays the persisted run 
     await wrapper.findAll('button').find(button => button.text() === 'Procesar pendientes')!.trigger('click')
     await flushPromises()
     expect(mocks.requestReconciliationRun).toHaveBeenCalledWith(101, run.date)
-    expect(wrapper.text()).toContain('2 listos')
-    expect(wrapper.text()).toContain('3 en revisión')
-    await wrapper.findAll('button').find(button => button.text() === '3 en revisión')!.trigger('click')
+    expect(wrapper.text()).not.toContain('listos para confirmar')
+    expect(wrapper.text()).not.toContain('en revisión')
+    await wrapper.findAll('button').find(button => button.text() === '6 pendientes')!.trigger('click')
     await flushPromises()
     expect(mocks.search).toHaveBeenLastCalledWith(
-        expect.objectContaining({ transferPaymentIds: [4, 5, 6], page: 1 }), expect.any(AbortSignal),
+        expect.objectContaining({ transferPaymentIds: [1, 2, 3, 4, 5, 6], page: 1 }), expect.any(AbortSignal),
     )
     await wrapper.findAll('button').find(button => button.text() === '1 verificados')!.trigger('click')
     await flushPromises()
@@ -534,27 +534,42 @@ it('programs pending transfers by Colombian date and displays the persisted run 
     )
 })
 
-it('offers manual confirmation of a reopened payment after the cashier checks the bank', async () => {
-    const payment = { id: 8, bankId: 101, amount: 10000, isVerified: false } as import('@/types/order').OrderBankPaymentDetail
-    const orderSnapshot = { id: 10, managementVersion: 7 }
-    const detail = { enabled: true, status: 'waitingAlert', isVerified: false, requiresManualConfirmation: true, candidates: [] }
-    mocks.getReconciliation.mockResolvedValue(detail)
-    mocks.verifyBankPayment.mockResolvedValue(undefined)
-    wrapper = shallowMount(BankReconciliationDialog, {
-        props: { payment, orderId: 10, orderSnapshot, refreshVersion: 0 },
-        global: { stubs: {
-            BaseDialog: { template: '<div><slot /><slot name="footer" /></div>' },
-            BaseButton: { props: ['disabled'], template: '<button :disabled="disabled"><slot /></button>' },
-        } },
+it('loads only on hover and assigns a free payment of the same amount in one click', async () => {
+    const payment = { id: 8, orderId: 10, bankId: 101, amount: 10000, isVerified: false } as import('@/types/order').OrderBankPaymentDetail
+    const candidate = { id: 1, amount: 10000, available: true, date: '2026-10-12', time: '13:57' }
+    mocks.getReconciliation.mockResolvedValue({ isVerified: false, candidates: [
+        candidate, { ...candidate, id: 2, available: false }, { ...candidate, id: 3, amount: 12000 },
+    ] })
+    mocks.confirmReconciliation.mockResolvedValue(undefined)
+    wrapper = mount(BankPaymentMatches, {
+        props: { payment, refreshVersion: 0 }, global: { stubs: { teleport: true } },
     })
+    expect(mocks.getReconciliation).not.toHaveBeenCalled()
+    const trigger = wrapper.get('[aria-label="Buscar abonos del pedido #10"]')
+    await trigger.trigger('click', { detail: 1 })
+    expect(trigger.attributes('aria-expanded')).toBe('false')
+    await trigger.trigger('pointerenter', { pointerType: 'mouse' })
     await flushPromises()
-
-    const button = wrapper.findAll('button').find(b => b.text() === 'Verificar manualmente')!
-    expect(button.attributes('disabled')).toBeDefined()
-    await wrapper.get('input[type=checkbox]').setValue(true)
-    mocks.getReconciliation.mockResolvedValue({ ...detail, isVerified: true, requiresManualConfirmation: false })
-    await button.trigger('click')
+    expect(mocks.getReconciliation).toHaveBeenCalledWith(8, expect.any(AbortSignal))
+    const actions = wrapper.findAll('button').filter(button => button.text().includes('Asignar y verificar'))
+    expect(actions).toHaveLength(1)
+    await actions[0]!.trigger('click')
     await flushPromises()
-    expect(mocks.verifyBankPayment).toHaveBeenCalledWith(8, undefined, orderSnapshot)
+    expect(mocks.confirmReconciliation).toHaveBeenCalledWith(8, 1)
     expect(wrapper.emitted('confirmed')).toHaveLength(1)
+    expect(trigger.attributes('aria-expanded')).toBe('false')
+})
+
+it('opens the list of unassigned deposits on hover within the selected bank and operation date', async () => {
+    mocks.getUnassignedAlerts.mockResolvedValue({ page: 1, totalPages: 1, totalCount: 1,
+        items: [{ id: 1, amount: 48000, time: '13:57', format: 'direct' }] })
+    wrapper = mount(UnassignedBankAlerts, {
+        props: { bankId: 101, bankName: 'Banco Origen', date: '2026-10-12', refreshVersion: 0 },
+        global: { stubs: { teleport: true } },
+    })
+    expect(mocks.getUnassignedAlerts).not.toHaveBeenCalled()
+    await wrapper.get('[aria-label="Transferencias sin asignar"]').trigger('pointerenter', { pointerType: 'mouse' })
+    await flushPromises()
+    expect(mocks.getUnassignedAlerts).toHaveBeenCalledWith(101, '2026-10-12', 1, expect.any(AbortSignal))
+    expect(wrapper.get('time').text()).toBe('13:57')
 })

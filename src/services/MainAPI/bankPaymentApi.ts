@@ -36,8 +36,8 @@ class BankPaymentApi extends BaseApi {
         return this.post<{ url: string }>('/bankpayments/reconciliation/outlook/connect', {}, { branchScope: 'none' })
     }
 
-    getReconciliation(paymentId: number) {
-        return this.get<BankReconciliationDetail>(`/bankpayments/reconciliation/${paymentId}`)
+    getReconciliation(paymentId: number, signal?: AbortSignal) {
+        return this.get<BankReconciliationDetail>(`/bankpayments/reconciliation/${paymentId}`, { signal })
     }
 
     getUnassignedAlerts(bankId: number, date: string, page: number, signal: AbortSignal) {
@@ -47,19 +47,13 @@ class BankPaymentApi extends BaseApi {
     }
 
     requestReconciliationRun(bankId: number, date: string) {
-        return this.post<BankReconciliationRunStatus>('/bankpayments/reconciliation/reprocess', { bankId, date })
+        return this.post<BankReconciliationRunStatus>('/bankpayments/reconciliation/reprocess', { bankId, date, confirmMatches: true })
     }
 
     getReconciliationRun(bankId: number, date: string, signal: AbortSignal) {
         return this.get<BankReconciliationRunStatus | null>('/bankpayments/reconciliation/reprocess', {
             params: { bankId, date }, signal,
         })
-    }
-
-    confirmReconciliationRun(bankId: number, date: string, paymentIds: number[], exactReprocess = false) {
-        return this.post<{ confirmed: number; skipped: number; run: BankReconciliationRunStatus }>(
-            '/bankpayments/reconciliation/reprocess/confirm', { bankId, date, paymentIds, exactReprocess },
-        )
     }
 
     linkReceipt(paymentId: number, messageId: number) {

@@ -253,23 +253,18 @@
                                 <div v-for="payment in order.bankPayments" :key="payment.id" class="flex items-center gap-1">
                                     <OrderBankPaymentRow class="min-w-0 flex-1"
                                         :payment="payment" density="compact" variant="table"
-                                        :reconciliation-status="props.reconciliationStates && props.reconciliationBanks?.includes(payment.bankId)
-                                            ? props.reconciliationStates[payment.id] ?? 'pending' : undefined"
+                                        :reconciliation-mode="props.reconciliationMode && props.reconciliationBanks?.includes(payment.bankId)"
                                     :show-verify-action="showVerifyBankAction(order)"
                                     :show-unverify-action="showUnverifyBankAction(order)"
                                     :show-edit-remove="permissions.canEditPayments(order)"
                                     :show-verification-badge="false" @verify="emit('verify-bank-payment', order, payment)"
                                     @unverify="emit('verify-bank-payment', order, payment)"
-                                    @review="emit('review-bank-payment', order, payment)"
                                     @edit="emit('edit-bank-payment', order, $event)"
                                         @remove="emit('remove-bank-payment', order, $event)" />
-                                    <button v-if="props.reconciliationBanks?.includes(payment.bankId) &&
-                                        (payment.isVerified || props.reconciliationStates?.[payment.id] !== 'review')" type="button"
-                                        class="inline-grid size-8 shrink-0 place-items-center rounded-md border focus-visible:outline focus-visible:outline-2"
-                                        title="Revisar transferencia" :aria-label="`Revisar transferencia del pedido #${order.id}`"
-                                        @click="emit('review-bank-payment', order, payment)">
-                                        <MagnifyingGlassIcon class="size-4" aria-hidden="true" />
-                                    </button>
+                                    <BankPaymentMatches v-if="!payment.isVerified && props.reconciliationBanks?.includes(payment.bankId) &&
+                                        showVerifyBankAction(order)" :payment="payment"
+                                        :refresh-version="props.reconciliationRevision ?? 0"
+                                        @confirmed="emit('bank-reconciliation-confirmed', payment.id)" />
                                 </div>
                             </div>
 
@@ -366,6 +361,7 @@ import OrderTypeBadge from './OrderTypeBadge.vue'
 import OrderSourceBadge from './OrderSourceBadge.vue'
 import BaseLoading from '@/components/ui/BaseLoading.vue'
 import OrderBankPaymentRow from '@/components/payments/OrderBankPaymentRow.vue'
+import BankPaymentMatches from '@/components/orders/BankPaymentMatches.vue'
 import OrderAppPaymentRow from '@/components/payments/OrderAppPaymentRow.vue'
 import PaidInStoreCashCompactRow from '@/components/orders/PaidInStoreCashCompactRow.vue'
 import ReservationDepositCompactRow from '@/components/reservations/ReservationDepositCompactRow.vue'
@@ -387,7 +383,6 @@ import {
     ChevronUpIcon,
     ChevronDownIcon,
     ClipboardDocumentIcon,
-    MagnifyingGlassIcon,
     MapPinIcon,
 } from '@heroicons/vue/24/outline'
 
@@ -397,7 +392,8 @@ interface Props {
     sortBy?: 'id' | 'total' | 'createdAt'
     sortOrder?: 'asc' | 'desc'
     reconciliationBanks?: number[]
-    reconciliationStates?: Record<number, import('@/types/bank').BankReconciliationBucket>
+    reconciliationMode?: boolean
+    reconciliationRevision?: number
     quickBanks?: Array<Pick<Bank, 'id' | 'name'>>
     useOrderTracking?: boolean
     useWhatsAppContact?: boolean
@@ -428,7 +424,7 @@ const emit = defineEmits<{
     'assign-delivery': [order: OrderListItem]
     'edit-type': [order: OrderListItem]
     'verify-bank-payment': [order: OrderListItem, payment: OrderBankPaymentDetail]
-    'review-bank-payment': [order: OrderListItem, payment: OrderBankPaymentDetail]
+    'bank-reconciliation-confirmed': [paymentId: number]
     'settle-app-payment': [order: OrderListItem, payment: OrderAppPaymentDetail]
     'edit-bank-payment': [order: OrderListItem, payment: OrderBankPaymentDetail]
     'remove-bank-payment': [order: OrderListItem, payment: OrderBankPaymentDetail]
