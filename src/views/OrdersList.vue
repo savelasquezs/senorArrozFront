@@ -444,6 +444,10 @@
                     value-key="value" display-key="label" label="Banco" placeholder="Selecciona un banco" />
                 <BaseInput v-model="transferVerificationDate" type="date" label="Fecha de registro de la transferencia"
                     :error="transferVerificationDate > todayYmd() ? 'Selecciona hoy o una fecha anterior.' : undefined" />
+                <p v-if="transferVerificationBankId != null && reconciliationBanks.includes(transferVerificationBankId)"
+                    class="text-sm text-gray-600">
+                    Procesar pendientes también asigna abonos libres cuando coinciden el importe y la cantidad de pedidos.
+                </p>
             </div>
             <template #footer>
                 <BaseButton variant="secondary" size="sm" @click="closeTransferVerificationDialog">
