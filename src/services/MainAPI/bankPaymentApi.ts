@@ -18,6 +18,13 @@ class BankPaymentApi extends BaseApi {
         return this.get<number[]>('/bankpayments/reconciliation/availability')
     }
 
+    getOutlookCredentialWarning(signal: AbortSignal) {
+        return this.get<{ expiresAtUtc: string; expired: boolean } | null>(
+            '/bankpayments/reconciliation/outlook/credential-warning',
+            { branchScope: 'none', signal },
+        )
+    }
+
     getReconciliation(paymentId: number) {
         return this.get<BankReconciliationDetail>(`/bankpayments/reconciliation/${paymentId}`)
     }

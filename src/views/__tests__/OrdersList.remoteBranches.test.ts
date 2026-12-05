@@ -12,6 +12,7 @@ import BankReconciliationDialog from '@/components/orders/BankReconciliationDial
 const mocks = vi.hoisted(() => ({
     receiptUpdate: vi.fn(), receiptRemove: vi.fn(),
     listBankPayments: vi.fn(), unverifyByDate: vi.fn(), reconciliationBanks: vi.fn(),
+    outlookCredentialWarning: vi.fn(),
     search: vi.fn(), deliverymen: vi.fn(), branches: vi.fn(), options: vi.fn(), payment: vi.fn(), toast: vi.fn(), replace: vi.fn(),
     changes: {
         changed: null as null | ((event: any) => void),
@@ -24,7 +25,11 @@ const state = reactive({ role: 'Cashier', branchId: 1, query: {} as Record<strin
 const localBanks = [{ id: 101, name: 'Banco Origen', branchId: 1, active: true }]
 const localApps = [{ id: 301, name: 'App Origen', branchId: 1, active: true }]
 vi.mock('vue-router', () => ({ useRoute: () => ({ get query() { return state.query } }), useRouter: () => ({ replace: mocks.replace }) }))
-vi.mock('@/store/auth', () => ({ useAuthStore: () => ({ get userRole() { return state.role }, get branchId() { return state.branchId }, isSuperadmin: false }) }))
+vi.mock('@/store/auth', () => ({ useAuthStore: () => ({
+    get userRole() { return state.role },
+    get branchId() { return state.branchId },
+    get isSuperadmin() { return state.role === 'Superadmin' },
+}) }))
 vi.mock('@/store/branchContext', () => ({ useBranchContextStore: () => ({ selectedBranchId: 1 }) }))
 vi.mock('@/store/banks', () => ({ useBanksStore: () => ({ options: localBanks, list: null, ensureListLoaded: mocks.banksLoaded }) }))
 vi.mock('@/store/apps', () => ({ useAppsStore: () => ({ options: localApps, list: null, ensureListLoaded: mocks.appsLoaded }) }))
@@ -35,6 +40,7 @@ vi.mock('@/services/MainAPI/bankPaymentApi', () => ({ bankPaymentApi: {
     createBankPayment: mocks.payment,
     getBankPayments: mocks.listBankPayments,
     getReconciliationBanks: mocks.reconciliationBanks,
+    getOutlookCredentialWarning: mocks.outlookCredentialWarning,
     unverifyBankPaymentsByDate: mocks.unverifyByDate,
 } }))
 vi.mock('@/composables/useSignalR', () => ({ useSignalR: () => ({ on: vi.fn() }) }))
@@ -56,6 +62,7 @@ function mountView() {
     wrapper = shallowMount(OrdersList, { global: { stubs: {
         MainLayout: { template: '<div><slot /></div>' },
         BaseButton: { template: '<button><slot /></button>' },
+        BaseAlert: { template: '<div><slot /></div>' },
         BaseDialog: { props: ['modelValue'], template: '<div v-if="modelValue"><slot /><slot name="footer" /></div>' },
     } } })
     return wrapper
@@ -72,6 +79,7 @@ beforeEach(() => {
     mocks.options.mockResolvedValue({ branchId: 2, branchName: 'Manrique', banks: [{ id: 202, name: 'Banco Destino', active: true }], apps: [], deliverymen: [], maxFreeDeliveryDiscount: 3000 })
     mocks.search.mockImplementation(async body => paged(body.remoteOnly ? [remote] : [local]))
     mocks.reconciliationBanks.mockResolvedValue([])
+    mocks.outlookCredentialWarning.mockResolvedValue(null)
     mocks.deliverymen.mockResolvedValue([{ value: 17, label: 'Kevin' }])
     mocks.payment.mockResolvedValue({ id: 500, bankId: 202, orderId: 20, amount: 30000 })
     mocks.replace.mockImplementation(async ({ query }) => { state.query = query })
@@ -360,6 +368,28 @@ describe('remote order workspaces', () => {
         expect(wrapper.findComponent(ReservationsTable).props('reservations')).toEqual([updated])
     })
 
+})
+
+describe('Outlook credential warning', () => {
+    it.each([
+        [false, 'La credencial de Outlook vence pronto'],
+        [true, 'La credencial de Outlook venció'],
+    ])('shows the warning in Orders for a Superadmin (expired: %s)', async (expired, message) => {
+        state.role = 'Superadmin'
+        mocks.outlookCredentialWarning.mockResolvedValue({ expiresAtUtc: '2027-06-02T18:00:00Z', expired })
+
+        mountView()
+        await flushPromises()
+
+        expect(wrapper.get('[role="alert"]').text()).toContain(message)
+    })
+
+    it('does not query the credential warning for a cashier', async () => {
+        mountView()
+        await flushPromises()
+
+        expect(mocks.outlookCredentialWarning).not.toHaveBeenCalled()
+    })
 })
 
 

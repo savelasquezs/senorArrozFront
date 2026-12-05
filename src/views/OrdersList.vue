@@ -1,6 +1,14 @@
 <template>
     <div class="contents">
         <div class="w-full space-y-6">
+            <BaseAlert v-if="authStore.isSuperadmin && outlookCredentialWarning" role="alert"
+                :type="outlookCredentialWarning.expired ? 'error' : 'warning'">
+                <div class="min-w-0">
+                    <strong>{{ outlookCredentialWarning.expired ? 'La credencial de Outlook venció' : 'La credencial de Outlook vence pronto' }}.</strong>
+                    {{ defaultBusinessCalendar.formatDateLong(outlookCredentialWarning.expiresAtUtc) }}.
+                    Renueva la credencial en Microsoft Entra y actualiza su valor y vencimiento en Railway.
+                </div>
+            </BaseAlert>
             <div v-if="remoteLoadError" role="alert" class="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
                 {{ remoteLoadError }}
                 <BaseButton size="sm" variant="ghost" @click="retryRemoteWorkspace">Reintentar</BaseButton>
@@ -669,6 +677,7 @@ import ReservationDepositModal from '@/components/reservations/ReservationDeposi
 import ReservationsTable from '@/components/reservations/ReservationsTable.vue'
 import ReservationDepositsOverviewModal from '@/components/reservations/ReservationDepositsOverviewModal.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
+import BaseAlert from '@/components/ui/BaseAlert.vue'
 import BaseSelect from '@/components/ui/BaseSelect.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
@@ -891,6 +900,8 @@ const isTransferVerificationMode = ref(false)
 const reconciliationBanks = ref<number[]>([])
 const reconciliationTarget = ref<{ orderId: number; payment: OrderBankPaymentDetail } | null>(null)
 const reconciliationRevision = ref(0)
+const outlookCredentialWarning = ref<{ expiresAtUtc: string; expired: boolean } | null>(null)
+const outlookWarningRequest = new AbortController()
 let reconciliationBankRequest = 0
 
 function openBankReconciliation(order: OrderListItem, payment: OrderBankPaymentDetail) {
@@ -2666,6 +2677,11 @@ async function retryRemoteWorkspace() {
 onMounted(async () => {
     mounted = true
     void loadReconciliationBanks()
+    if (authStore.isSuperadmin) {
+        void bankPaymentApi.getOutlookCredentialWarning(outlookWarningRequest.signal)
+            .then(warning => { outlookCredentialWarning.value = warning || null })
+            .catch(() => { outlookCredentialWarning.value = null })
+    }
     const destinations = loadRemoteBranches()
     const rows = remoteBranchId.value == null ? fetchOrdersWithDeliverymen()
         : destinations.then(() => fetchOrdersWithDeliverymen())
@@ -2680,6 +2696,7 @@ onMounted(async () => {
 })
 onUnmounted(() => {
     mounted = false
+    outlookWarningRequest.abort()
     searchControllers.forEach(controller => controller.abort())
     searchControllers.clear()
     inFlightOrderSearches.clear()
