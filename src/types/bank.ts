@@ -300,6 +300,9 @@ export interface BankReconciliationRunStatus {
     date: string
     scanned: boolean
     confirming?: boolean
+    requestedAt?: string | null
+    completedStages?: number
+    waitingForOutlook?: boolean
     ready: number
     pending: number
     review: number

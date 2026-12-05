@@ -130,7 +130,7 @@
                                         :key="reconciliationRunKey" :bank-id="bankFilterId"
                                         :bank-name="activeTransferBankName ?? 'Banco'" :date="dateFilters.fromDate"
                                         :refresh-version="reconciliationRevision" />
-                                    <span v-if="reconciliationRun && (!reconciliationRun.scanned || reconciliationRun.confirming)"
+                                    <span v-if="!reconciliationProgress && reconciliationRun && (!reconciliationRun.scanned || reconciliationRun.confirming)"
                                         class="px-1 text-xs" role="status">Procesando…</span>
                                 </div>
                                 <BaseButton v-if="reconciliationRunError" variant="ghost" size="sm" @click="refreshReconciliationRun()">
@@ -454,7 +454,7 @@
                     Cancelar
                 </BaseButton>
                 <BaseButton variant="outline" size="sm" :disabled="!hasTransferVerificationSelection"
-                    @click="startTransferVerification">
+                    @click="startTransferVerification()">
                     Revisar manualmente
                 </BaseButton>
                 <BaseButton v-if="transferVerificationBankId != null && reconciliationBanks.includes(transferVerificationBankId)"
@@ -469,6 +469,13 @@
                 </BaseButton>
             </template>
         </BaseDialog>
+
+        <BankReconciliationProgressDialog v-if="reconciliationProgress"
+            :bank-name="reconciliationProgress.bankName" :date="reconciliationProgress.date"
+            :completed-stages="reconciliationProgress.completedStages" :reading="reconciliationProgress.reading"
+            :waiting-for-outlook="reconciliationProgress.waitingForOutlook"
+            :status-unavailable="reconciliationRunError" :refresh-failed="reconciliationProgress.refreshFailed"
+            :result="reconciliationProgress.result" @retry="retryReconciliationProgress" @close="closeReconciliationProgress" />
 
         <BaseDialog v-model="showBulkUnverifyDialog" title="Desverificar transferencias" size="sm"
             :dismissible="!bulkUnverifyBusy">
@@ -699,6 +706,7 @@ import { appPaymentApi } from '@/services/MainAPI/appPaymentApi'
 import { requestActualSettlementAmount } from '@/helpers/appPaymentSettlement'
 import { appPaymentIsSettled } from '@/utils/orderListPayments'
 import type { BankPayment, BankReconciliationRunStatus } from '@/types/bank'
+import BankReconciliationProgressDialog from '@/components/orders/BankReconciliationProgressDialog.vue'
 import { useBanksStore } from '@/store/banks'
 import { useAppsStore } from '@/store/apps'
 import OrdersTable from '@/components/orders/OrdersTable.vue'
@@ -949,6 +957,17 @@ const filteredTransferIds = computed(() => reconciliationFilter.value === 'verif
     : reconciliationFilter.value === 'pending' ? pendingTransferIds.value : undefined)
 const reconciliationRunError = ref(false)
 const requestingRun = ref(false)
+const reconciliationProgress = ref<{
+    key: string
+    bankName: string
+    date: string
+    requestedAt?: string | null
+    completedStages: number
+    reading: number
+    waitingForOutlook: boolean
+    refreshFailed: boolean
+    result: { verified: number; pending: number } | null
+} | null>(null)
 const refreshReconciliationOrders = useDebouncedCallback(() => {
     void fetchOrders({ background: true })
 }, 180)
@@ -1017,8 +1036,49 @@ function stopRunRefresh() {
     runTimer = undefined
 }
 
+function observeReconciliationProgress(run: BankReconciliationRunStatus, key: string) {
+    const progress = reconciliationProgress.value
+    if (!progress || progress.key !== key || progress.requestedAt === undefined || progress.result) return
+    if (run.requestedAt && progress.requestedAt && Date.parse(run.requestedAt) < Date.parse(progress.requestedAt)) return
+    progress.reading = run.reading
+    progress.waitingForOutlook = run.waitingForOutlook === true
+
+    if (!run.scanned || run.confirming) {
+        const completed = Math.min(5, run.completedStages ?? (run.scanned ? 2 : 1))
+        progress.completedStages = Math.max(progress.completedStages, completed)
+        return
+    }
+
+    progress.completedStages = 6
+    progress.result = { verified: run.verified, pending: run.pending + run.review + run.ready }
+    void loadReconciliationResults()
+}
+
+async function loadReconciliationResults() {
+    const progress = reconciliationProgress.value
+    if (!progress?.result) return
+    progress.refreshFailed = false
+    refreshReconciliationOrders.cancel()
+    const ordersResult = await fetchOrders({ background: true })
+    if (reconciliationProgress.value !== progress) return
+    if (ordersResult) progress.completedStages = 7
+    else progress.refreshFailed = true
+}
+
+function retryReconciliationProgress() {
+    if (reconciliationProgress.value?.refreshFailed) void loadReconciliationResults()
+    else void refreshReconciliationRun()
+}
+
+function closeReconciliationProgress() {
+    const progress = reconciliationProgress.value
+    if (progress && (progress.completedStages >= 7 || progress.refreshFailed))
+        reconciliationProgress.value = null
+}
+
 async function refreshReconciliationRun(syncOrders = false) {
-    if (!reconciliationRunKey.value || bankFilterId.value == null) return
+    const key = reconciliationRunKey.value
+    if (!key || bankFilterId.value == null) return
     if (runRequest) {
         if (!syncOrders) return
         stopRunRefresh()
@@ -1037,16 +1097,19 @@ async function refreshReconciliationRun(syncOrders = false) {
         const selectionChanged = previousSelection !== filteredTransferIds.value?.join(',')
         const hasStaleRows = orders.value.some(order => order.bankPayments.some(payment => !payment.isVerified && verifiedIds.has(payment.id)))
         if (!syncOrders && verificationChanged) reconciliationRevision.value++
-        if (syncOrders || verificationChanged || selectionChanged || hasStaleRows)
+        const showingProgress = reconciliationProgress.value?.key === key
+        if (!showingProgress && (syncOrders || verificationChanged || selectionChanged || hasStaleRows))
             refreshReconciliationOrders.schedule()
-        reconciliationRunError.value = false
-        if (run && (!run.scanned || run.confirming))
-            runTimer = setTimeout(() => { void refreshReconciliationRun() }, 5000)
+        reconciliationRunError.value = showingProgress && !run
+        if (run && showingProgress) observeReconciliationProgress(run, key)
+        if (run ? !run.scanned || run.confirming : showingProgress)
+            runTimer = setTimeout(() => { void refreshReconciliationRun() }, showingProgress ? 1500 : 5000)
     } catch {
         if (!request.signal.aborted) {
             reconciliationRunError.value = true
-            if (syncOrders) refreshReconciliationOrders.schedule()
-            if (reconciliationRun.value?.confirming)
+            const showingProgress = reconciliationProgress.value?.key === key
+            if (syncOrders && !showingProgress) refreshReconciliationOrders.schedule()
+            if (showingProgress || reconciliationRun.value?.confirming)
                 runTimer = setTimeout(() => { void refreshReconciliationRun() }, 5000)
         }
     } finally {
@@ -1054,13 +1117,15 @@ async function refreshReconciliationRun(syncOrders = false) {
     }
 }
 
-watch(reconciliationRunKey, () => {
+watch(reconciliationRunKey, key => {
     stopRunRefresh()
     refreshReconciliationAfterChange.cancel()
     refreshReconciliationOrders.cancel()
     reconciliationRun.value = null
     reconciliationRunError.value = false
     reconciliationFilter.value = null
+    if (reconciliationProgress.value && reconciliationProgress.value.key !== key)
+        reconciliationProgress.value = null
     void refreshReconciliationRun()
 })
 
@@ -1692,7 +1757,7 @@ const closeTransferVerificationDialog = () => {
     transferVerificationBankId.value = null
 }
 
-const startTransferVerification = async () => {
+const startTransferVerification = async (loadOrders = true) => {
     const bankId = transferVerificationBankId.value
     if (bankId == null || !hasTransferVerificationSelection.value) return
 
@@ -1716,7 +1781,7 @@ const startTransferVerification = async () => {
     customDateRange.value = datePresetId.value === 'custom' ? currentDateRangeFromFilters() : null
     currentPage.value = 1
     debouncedRefetchOrders.cancel()
-    await fetchOrders()
+    if (loadOrders) await fetchOrders()
 }
 
 async function requestReconciliationRun() {
@@ -1725,13 +1790,27 @@ async function requestReconciliationRun() {
     const branchId = workspaceBranchId.value
     if (bankId == null || !hasTransferVerificationSelection.value || requestingRun.value) return
     requestingRun.value = true
+    showTransferVerificationDialog.value = false
+    reconciliationRunError.value = false
+    const key = `${branchId}:${bankId}:${date}`
+    reconciliationProgress.value = {
+        key, bankName: transferVerificationBankName.value, date, completedStages: 0, reading: 0,
+        waitingForOutlook: false, refreshFailed: false, result: null,
+    }
     try {
-        await bankPaymentApi.requestReconciliationRun(bankId, date)
+        const run = await bankPaymentApi.requestReconciliationRun(bankId, date)
         if (workspaceBranchId.value !== branchId || bankId !== transferVerificationBankId.value ||
-            date !== transferVerificationDate.value) return
-        await startTransferVerification()
+            date !== transferVerificationDate.value || !reconciliationProgress.value) {
+            reconciliationProgress.value = null
+            return
+        }
+        reconciliationProgress.value.requestedAt = run.requestedAt ?? null
+        await startTransferVerification(false)
+        if (!reconciliationRun.value) reconciliationRun.value = run
+        observeReconciliationProgress(run, key)
         void refreshReconciliationRun()
     } catch {
+        reconciliationProgress.value = null
         error('No se pudo programar la conciliación. Intenta de nuevo.')
     } finally {
         requestingRun.value = false

@@ -9,6 +9,7 @@ import EditCustomerModal from '@/components/orders/EditCustomerModal.vue'
 import BaseSelect from '@/components/ui/BaseSelect.vue'
 import BankPaymentMatches from '@/components/orders/BankPaymentMatches.vue'
 import UnassignedBankAlerts from '@/components/orders/UnassignedBankAlerts.vue'
+import BankReconciliationProgressDialog from '@/components/orders/BankReconciliationProgressDialog.vue'
 
 const mocks = vi.hoisted(() => ({
     receiptUpdate: vi.fn(), receiptRemove: vi.fn(),
@@ -537,6 +538,82 @@ it('programs pending transfers by Colombian date and displays the persisted run 
     expect(mocks.search).toHaveBeenLastCalledWith(
         expect.objectContaining({ transferPaymentIds: [7], page: 1 }), expect.any(AbortSignal),
     )
+})
+
+it('blocks the batch modal until the server and the orders refresh have finished', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const date = '2026-10-12'
+    const run = { bankId: 101, date, scanned: false, confirming: true, completedStages: 1, ready: 0,
+        pending: 2, review: 0, reading: 0, verified: 0,
+        paymentIds: { ready: [], pending: [8, 9], review: [], verified: [] } }
+    mocks.reconciliationBanks.mockResolvedValue([101])
+    let acceptRun!: (value: typeof run) => void
+    mocks.requestReconciliationRun.mockReturnValue(new Promise(resolve => { acceptRun = resolve }))
+    mocks.getReconciliationRun.mockResolvedValue(run)
+    mountView()
+    await flushPromises()
+    await clickTab('Verificar transferencias')
+    wrapper.findAllComponents(BaseSelect).find(select => select.props('label') === 'Banco')!
+        .vm.$emit('update:modelValue', 101)
+    wrapper.findAllComponents(BaseInput).find(input => input.props('type') === 'date')!
+        .vm.$emit('update:modelValue', date)
+    await flushPromises()
+    await clickTab('Procesar pendientes')
+    const progress = wrapper.findComponent(BankReconciliationProgressDialog)
+    expect(progress.props('completedStages')).toBe(0)
+    progress.vm.$emit('close')
+    await flushPromises()
+    expect(progress.exists()).toBe(true)
+
+    acceptRun(run)
+    await flushPromises()
+    expect(progress.props('completedStages')).toBe(1)
+    mocks.getReconciliationRun.mockResolvedValue({ ...run, scanned: true, completedStages: 2, reading: 1 })
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(progress.props('completedStages')).toBe(2)
+    expect(progress.props('reading')).toBe(1)
+
+    let completeSearch!: (value: ReturnType<typeof paged>) => void
+    mocks.search.mockImplementationOnce(() => new Promise(resolve => { completeSearch = resolve }))
+    mocks.getReconciliationRun.mockResolvedValue({ ...run, scanned: true, confirming: false, completedStages: 6,
+        verified: 1, pending: 1, paymentIds: { ...run.paymentIds, pending: [9], verified: [8] } })
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(progress.props('completedStages')).toBe(6)
+    progress.vm.$emit('close')
+    await flushPromises()
+    expect(progress.exists()).toBe(true)
+    completeSearch(paged([local]))
+    await flushPromises()
+    expect(progress.props('completedStages')).toBe(7)
+    expect(progress.props('result')).toEqual({ verified: 1, pending: 1 })
+    progress.vm.$emit('close')
+    await flushPromises()
+    expect(wrapper.findComponent(BankReconciliationProgressDialog).exists()).toBe(false)
+})
+
+it('keeps the progress dialog open on Escape until the result is available', async () => {
+    wrapper = mount(BankReconciliationProgressDialog, {
+        attachTo: document.body,
+        global: { stubs: { teleport: true } },
+        props: { bankName: 'Banco Origen', date: '2026-10-12', completedStages: 3, reading: 0,
+            waitingForOutlook: false, statusUnavailable: false, refreshFailed: false, result: null },
+    })
+    await flushPromises()
+    const dialog = wrapper.get('[role="dialog"]')
+    expect(document.body.style.overflow).toBe('hidden')
+    expect(dialog.element.contains(document.activeElement)).toBe(true)
+    expect(wrapper.findAll('.reconciliation-check')).toHaveLength(3)
+    expect(dialog.get('[aria-current="step"]').text()).toContain('Cotejando coincidencias individuales')
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })
+    document.dispatchEvent(escape)
+    expect(escape.defaultPrevented).toBe(true)
+    expect(wrapper.emitted('close')).toBeUndefined()
+
+    await wrapper.setProps({ completedStages: 7, result: { verified: 17, pending: 3 } })
+    await flushPromises()
+    expect(wrapper.findAll('li .reconciliation-check')).toHaveLength(7)
+    await clickTab('Ver resultados')
+    expect(wrapper.emitted('close')).toHaveLength(1)
 })
 
 it('refreshes the pending filter once in the background after assignment and the realtime notification', async () => {
