@@ -382,11 +382,14 @@ const formatCurrency = (value: number) => {
 
 const validateForm = () => {
     // Validate name
-    if (!form.name.trim()) {
+    const name = form.name.trim()
+    if (!name) {
         errors.name = 'El nombre es requerido'
-    } else if (form.name.length < 3) {
-            errors.name = 'El nombre debe tener al menos 3 caracteres'
-    } else if (form.name.length > 150) {
+    } else if (!/^[a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\s]+$/.test(name)) {
+        errors.name = 'Usa solo letras y espacios en el nombre. Quita los números, símbolos o emojis.'
+    } else if (name.length < 3) {
+        errors.name = 'El nombre debe tener al menos 3 caracteres'
+    } else if (name.length > 150) {
         errors.name = 'El nombre no puede tener más de 150 caracteres'
     } else {
         errors.name = ''

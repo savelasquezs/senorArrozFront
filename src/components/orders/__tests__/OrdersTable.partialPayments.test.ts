@@ -14,6 +14,7 @@ vi.mock('@/composables/useToast', () => ({
 vi.mock('@/composables/useOrderPermissions', () => ({
     useOrderPermissions: () => ({
         canChangeStatus: () => false,
+        getNextAllowedStatus: () => null,
         canUncancel: () => false,
         canEditPayments: access.canEdit,
         canVerifyPayments: () => false,

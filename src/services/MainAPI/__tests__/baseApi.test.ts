@@ -152,4 +152,23 @@ describe('BaseApi interceptors', () => {
             'El modelo no soporta herramientas.',
         )
     })
+
+    it('keeps unique field errors on separate lines for modal forms', async () => {
+        const api = new TestApi()
+        axiosInstanceMock.post.mockRejectedValue({
+            response: { status: 400, data: { message: 'Errores de validación', errors: {
+                Name: ['Quita los emojis del nombre.', ''],
+                Phone1: ['Escribe los 10 dígitos del teléfono.', 'Quita los emojis del nombre.'],
+            } } },
+        })
+        await expect(api.post('/customers', {})).rejects.toThrow(
+            'Quita los emojis del nombre.\nEscribe los 10 dígitos del teléfono.',
+        )
+    })
+
+    it('offers a Spanish next step when the API returns an empty error', async () => {
+        const api = new TestApi()
+        axiosInstanceMock.put.mockRejectedValue({ response: { status: 403, statusText: 'Forbidden' } })
+        await expect(api.put('/orders/1/status', {})).rejects.toThrow('Tu cuenta no tiene permiso para hacer este cambio.')
+    })
 })

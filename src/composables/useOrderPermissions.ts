@@ -2,14 +2,19 @@
 import { useAuthStore } from '@/store/auth'
 import { defaultBusinessCalendar } from '@/utils/datetime'
 import { hasOrderDelivery } from '@/helpers/orderDeliveryFee'
-import type { OrderListItem, OrderStatus, OrderType } from '@/types/order'
+import type { OrderListItem, OrderStatus } from '@/types/order'
 import type { OrderDetailView } from '@/types/order'
+
 /**
  * Composable para manejar permisos de pedidos basados en rol y fecha
  */
 export function useOrderPermissions() {
     const authStore = useAuthStore()
-    const canGrantManualGift = () => ['Admin', 'Superadmin', 'Cashier'].includes(authStore.userRole ?? '')
+    const isManagementRole = () => authStore.isAdmin || authStore.isSuperadmin || authStore.isCashier
+    const canGrantManualGift = isManagementRole
+    const canTransferBranch = (order: OrderListItem | OrderDetailView): boolean =>
+        isManagementRole() && order.status !== 'delivered' && order.status !== 'cancelled'
+        && !(order.status === 'on_the_way' && order.externalFulfillmentProvider === 'rappi')
 
     /**
      * Verifica si el pedido fue creado el mismo día (hora local de Colombia)
@@ -179,193 +184,23 @@ export function useOrderPermissions() {
         return order.status === 'cancelled' && (role === 'Admin' || role === 'Superadmin')
     }
 
-    /**
-     * Obtiene el siguiente estado permitido según el estado actual y tipo de pedido
-     * Devuelve null si no hay siguiente estado o si el usuario no tiene permisos
-     */
-    const getNextAllowedStatus = (
-        currentStatus: OrderStatus,
-        orderType: OrderType
-    ): OrderStatus | null => {
-        const role = authStore.userRole
+    const canChangeStatus = (order: OrderListItem, status: OrderStatus): boolean =>
+        order.allowedStatusTransitions?.includes(status) ?? false
 
-        // Pedidos cancelados o entregados no pueden avanzar
-        if (currentStatus === 'cancelled' || currentStatus === 'delivered') {
-            return null
-        }
-
-        // Mapeo de transiciones según tipo de pedido
-        const transitions: Record<OrderStatus, OrderStatus | null> = {
-            awaiting_payment: null,
+    const getNextAllowedStatus = (order: OrderListItem): OrderStatus | null => {
+        const nextByStatus: Partial<Record<OrderStatus, OrderStatus>> = {
             taken: 'in_preparation',
             in_preparation: 'ready',
-            ready: orderType === 'onsite' ? 'delivered' : 'on_the_way', // onsite salta on_the_way
+            ready: order.type === 'onsite' ? 'delivered' : 'on_the_way',
             on_the_way: 'delivered',
-            delivered: null,
-            cancelled: null,
         }
-
-        const nextStatus = transitions[currentStatus]
-        if (!nextStatus) return null
-
-        // Kitchen solo puede avanzar hasta ready
-        if (role === 'Kitchen') {
-            if (currentStatus === 'in_preparation') {
-                return 'ready' // Kitchen solo: in_preparation -> ready
-            }
-            return null // Kitchen no puede cambiar otros estados
-        }
-
-        // Deliveryman solo puede cambiar ready->on_the_way y on_the_way->delivered
-        if (role === 'Deliveryman') {
-            if (currentStatus === 'ready' && nextStatus === 'on_the_way') {
-                return 'on_the_way'
-            }
-            if (currentStatus === 'on_the_way' && nextStatus === 'delivered') {
-                return 'delivered'
-            }
-            return null
-        }
-
-        // Cashier puede avanzar hacia adelante pero no retroceder
-        // (esto se maneja en canChangeStatus)
-
-        return nextStatus
-    }
-
-    /**
-     * Verifica si el usuario puede cambiar el pedido a un nuevo estado
-     */
-    const canChangeStatus = (order: OrderListItem | OrderDetailView, newStatus: OrderStatus): boolean => {
-        if (order.status === 'awaiting_payment' || newStatus === 'awaiting_payment') return false
-        const role = authStore.userRole
-        const currentStatus = order.status
-
-        if (order.externalFulfillmentProvider === 'rappi' && newStatus === 'cancelled') return false
-
-        // Admin y Superadmin pueden corregir libremente el estado, incluso si el
-        // pedido ya fue entregado, cancelado o proviene de una integración externa.
-        if (role === 'Superadmin' || role === 'Admin') return true
-
-        if (order.externalFulfillmentProvider === 'rappi') {
-            const canPrepare = role !== null
-                && ['Cashier', 'Kitchen'].includes(role)
-            return canPrepare
-                && ((currentStatus === 'taken' && newStatus === 'in_preparation')
-                    || (currentStatus === 'in_preparation' && newStatus === 'ready'))
-        }
-
-        if (currentStatus === 'cancelled') {
-            return false
-        }
-
-        // Solo Admin/Superadmin pueden corregir libremente un pedido entregado.
-        // Cajero puede reabrirlo a En camino para corregir una entrega registrada por error.
-        if (currentStatus === 'delivered' && role !== 'Cashier') {
-            return false
-        }
-
-        if (role === 'Cashier' && currentStatus === 'delivered') {
-            return newStatus === 'on_the_way'
-        }
-
-        // Kitchen solo puede cambiar entre taken, in_preparation y ready
-        if (role === 'Kitchen') {
-            const allowedTransitions = [
-                ['taken', 'in_preparation'],
-                ['in_preparation', 'ready'],
-            ]
-            return allowedTransitions.some(
-                ([from, to]) => from === currentStatus && to === newStatus
-            )
-        }
-
-        // Deliveryman solo puede cambiar ready->on_the_way y on_the_way->delivered
-        if (role === 'Deliveryman') {
-            const allowedTransitions = [
-                ['ready', 'on_the_way'],
-                ['on_the_way', 'delivered'],
-            ]
-            return allowedTransitions.some(
-                ([from, to]) => from === currentStatus && to === newStatus
-            )
-        }
-
-        // Cashier solo puede avanzar hacia adelante (no retroceder)
-        if (role === 'Cashier') {
-            const statusOrder: OrderStatus[] = [
-                'taken',
-                'in_preparation',
-                'ready',
-                'on_the_way',
-                'delivered',
-            ]
-            const currentIndex = statusOrder.indexOf(currentStatus)
-            const newIndex = statusOrder.indexOf(newStatus)
-
-            // Solo puede avanzar, no retroceder
-            return newIndex > currentIndex
-        }
-
-        return false
-    }
-
-    /**
-     * Obtiene todos los estados a los que se puede transicionar desde el estado actual
-     */
-    const getAllowedStatusTransitions = (currentStatus: OrderStatus): OrderStatus[] => {
-        const role = authStore.userRole
-        const allStatuses: OrderStatus[] = [
-            'taken',
-            'in_preparation',
-            'ready',
-            'on_the_way',
-            'delivered',
-            'cancelled',
-        ]
-
-        // Admin y Superadmin pueden ir a cualquier estado desde cualquier estado.
-        if (role === 'Superadmin' || role === 'Admin') {
-            return allStatuses.filter((s) => s !== currentStatus)
-        }
-
-        if (currentStatus === 'cancelled') return []
-
-        // Cajero puede reabrir un pedido entregado a En camino.
-        if (currentStatus === 'delivered' && role === 'Cashier') {
-            return ['on_the_way']
-        }
-
-        // Pedidos entregados no pueden cambiar para los demás roles
-        if (currentStatus === 'delivered') {
-            return []
-        }
-
-        // Kitchen solo puede ir a in_preparation y ready
-        if (role === 'Kitchen') {
-            if (currentStatus === 'taken') return ['in_preparation']
-            if (currentStatus === 'in_preparation') return ['ready']
-            return []
-        }
-
-        // Cashier solo puede avanzar hacia adelante
-        if (role === 'Cashier') {
-            const statusOrder: OrderStatus[] = [
-                'taken',
-                'in_preparation',
-                'ready',
-                'on_the_way',
-                'delivered',
-            ]
-            const currentIndex = statusOrder.indexOf(currentStatus)
-            return statusOrder.filter((_, index) => index > currentIndex)
-        }
-
-        return []
+        const next = nextByStatus[order.status]
+        return next && canChangeStatus(order, next) ? next : null
     }
 
     return {
         canGrantManualGift,
+        canTransferBranch,
         isSameDay,
         canEditOrder,
         canEditDeliveryFee,
@@ -380,7 +215,6 @@ export function useOrderPermissions() {
         canChangeStatus,
         canCancel,
         getNextAllowedStatus,
-        getAllowedStatusTransitions,
     }
 }
 

@@ -31,11 +31,6 @@
 			<div class="fixed inset-0 bg-gray-600 bg-opacity-75"></div>
 		</div>
 
-		<!-- Toast Container -->
-		<div class="fixed top-4 right-4 z-50 space-y-2 w-80 max-w-full">
-			<Toast v-for="toast in toasts" :key="toast.id" :toast="toast" @close="removeToast(toast.id)" />
-		</div>
-
 		<!-- Floating Action Button (FAB) for Quick Order -->
 		<button v-if="canTakeOrders && !isOrdersPage && !hideQuickOrder" @click="navigateToNewOrder"
 			class="fixed bottom-6 right-6 z-40 w-14 h-14 bg-emerald-600 hover:bg-emerald-700 text-white rounded-full shadow-lg hover:shadow-xl transition-all duration-200 flex items-center justify-center group"
@@ -62,7 +57,6 @@ import { bootstrapOrderCatalog } from '@/utils/orderCatalogBootstrap';
 import { UserRole } from '@/types/auth';
 import Sidebar from '@/components/layout/Sidebar.vue';
 import TopNavigation from '@/components/layout/TopNavigation.vue';
-import Toast from '@/components/ui/Toast.vue';
 import { PlusIcon } from '@heroicons/vue/24/outline';
 import { createTrackingAlertDeduplicator, type TrackingAlertNotification } from '@/utils/trackingEvidence';
 import { useToast } from '@/composables/useToast';
@@ -87,7 +81,7 @@ const router = useRouter();
 const authStore = useAuthStore();
 const whatsappStore = useWhatsAppStore();
 const branchContext = useBranchContextStore();
-const { toasts, removeToast, addToast } = useToast();
+const { addToast } = useToast();
 const { permission, requestPermission, notify } = useNotifications();
 const { playWhatsAppMessageSound } = useNotificationSound();
 const { on: onWhatsAppSignalR, off: offWhatsAppSignalR, connectionState: whatsAppConnectionState } = useSignalR(WHATSAPP_SIGNALR_HUB_URL);

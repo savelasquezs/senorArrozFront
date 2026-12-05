@@ -9,17 +9,22 @@
             <label for="transfer-target-branch" class="block font-medium text-gray-900">Nueva sucursal</label>
             <select id="transfer-target-branch" v-model.number="targetBranchId"
                 class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2"
-                :disabled="saving">
+                :disabled="saving || branchesLoading">
                 <option :value="null">Selecciona una sucursal</option>
                 <option v-for="branch in availableBranches" :key="branch.id" :value="branch.id">
                     {{ branch.name }}
                 </option>
             </select>
-            <p v-if="!availableBranches.length" class="text-amber-700">
+            <p v-if="branchesLoading" role="status">Consultando sucursales…</p>
+            <div v-else-if="branchesError" class="space-y-2">
+                <p role="alert" class="text-red-700">{{ branchesError }}</p>
+                <BaseButton size="sm" variant="secondary" @click="loadBranches">Reintentar</BaseButton>
+            </div>
+            <p v-else-if="!availableBranches.length" class="text-amber-700">
                 No hay otra sucursal disponible.
             </p>
 
-            <div v-if="order.bankPayments.length && targetBranchId" class="space-y-3">
+            <div v-if="canReassignBankPayments && order.bankPayments.length && targetBranchId" class="space-y-3">
                 <p class="font-medium text-gray-900">Bancos de los pagos existentes (opcional)</p>
                 <p>Si no eliges un banco nuevo, cada pago seguirá asociado a su banco original.</p>
                 <p v-if="banksLoading" class="text-gray-500">Consultando bancos de la sucursal destino…</p>
@@ -55,10 +60,8 @@
                 </p>
             </div>
 
-            <p class="rounded-lg bg-gray-50 p-3">
-                Solo se trasladan pedidos hasta el estado «Listo». Se conservan el número, productos,
-                estado, pagos por apps, domiciliario, rutas e historial; no se modifica el inventario.
-                Los bancos se cambian únicamente cuando los seleccionas.
+            <p v-if="order.status === 'on_the_way'" class="rounded-lg bg-amber-50 p-3 text-amber-900">
+                El pedido quedará Listo en la nueva sucursal. Se retirará de la ruta actual y quedará pendiente de asignar.
             </p>
             <p v-if="failure" role="alert" class="text-red-700">{{ failure }}</p>
         </div>
@@ -71,18 +74,25 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
 import { orderApi } from '@/services/MainAPI/orderApi'
 import { bankApi } from '@/services/MainAPI/bankApi'
-import { useBranchContextStore } from '@/store/branchContext'
+import { branchApi } from '@/services/MainAPI/branchApi'
+import { useAuthStore } from '@/store/auth'
+import type { BranchOption } from '@/store/branchContext'
+import { useOrderPermissions } from '@/composables/useOrderPermissions'
 import type { OrderDetailView, OrderBankPaymentDetail } from '@/types/order'
 import type { Bank } from '@/types/bank'
 
 const props = defineProps<{ open: boolean; order: OrderDetailView }>()
 const emit = defineEmits<{ close: []; transferred: [targetBranchId: number] }>()
-const branchContext = useBranchContextStore()
+const authStore = useAuthStore()
+const { canTransferBranch } = useOrderPermissions()
+const branches = ref<BranchOption[]>([])
+const branchesLoading = ref(false)
+const branchesError = ref('')
 const targetBranchId = ref<number | null>(null)
 const paymentTargets = ref<Record<number, number>>({})
 const destinationBanks = ref<Bank[]>([])
@@ -92,20 +102,34 @@ const saving = ref(false)
 const failure = ref('')
 let latestBanksRequest = 0
 
-const allowedStatuses = ['awaiting_payment', 'taken', 'in_preparation', 'ready']
-const isTransferAllowed = computed(() => allowedStatuses.includes(props.order.status))
+const canReassignBankPayments = computed(() => authStore.isSuperadmin)
 const availableBranches = computed(() =>
-    branchContext.options.filter(branch => branch.id !== props.order.branchId))
-const bankPaymentChanges = computed(() => props.order.bankPayments
+    branches.value.filter(branch => branch.id !== props.order.branchId))
+const bankPaymentChanges = computed(() => !canReassignBankPayments.value ? [] : props.order.bankPayments
     .filter(payment => (paymentTargets.value[payment.id] ?? 0) > 0 && !isLinkedPayment(payment))
     .map(payment => ({ paymentId: payment.id, targetBankId: paymentTargets.value[payment.id]! })))
-const canSubmit = computed(() => isTransferAllowed.value && !saving.value && targetBranchId.value != null &&
+const canSubmit = computed(() => canTransferBranch(props.order) && !saving.value && !branchesLoading.value && targetBranchId.value != null &&
     availableBranches.value.some(branch => branch.id === targetBranchId.value) &&
     bankPaymentChanges.value.every(change => destinationBanks.value.some(bank => bank.id === change.targetBankId)))
 
 function isLinkedPayment(payment: OrderBankPaymentDetail) {
     return payment.isAppSettlement === true || payment.sourceReservationDepositId != null
 }
+
+async function loadBranches() {
+    branchesLoading.value = true
+    branchesError.value = ''
+    try {
+        const response = await branchApi.getBranchOptions()
+        branches.value = response.data ?? []
+    } catch (err: unknown) {
+        branchesError.value = err instanceof Error ? err.message : 'No fue posible consultar las sucursales.'
+    } finally {
+        branchesLoading.value = false
+    }
+}
+
+onMounted(loadBranches)
 
 watch(() => props.open, open => {
     if (open) {
@@ -120,7 +144,7 @@ watch(targetBranchId, async (id) => {
     paymentTargets.value = Object.fromEntries(props.order.bankPayments.map(payment => [payment.id, 0]))
     destinationBanks.value = []
     banksError.value = ''
-    banksLoading.value = !!id && !!props.order.bankPayments.length
+    banksLoading.value = canReassignBankPayments.value && !!id && !!props.order.bankPayments.length
     if (!banksLoading.value || !id) return
     try {
         const response = await bankApi.getBanks({

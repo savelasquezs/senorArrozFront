@@ -16,6 +16,11 @@
     </router-view>
     <DialogHost />
     <InvoiceActivity />
+    <Teleport to="body">
+      <div v-if="toasts.length" class="pointer-events-none fixed inset-x-3 top-3 z-[13000] flex max-h-[calc(100dvh-1.5rem)] flex-col gap-2 overflow-y-auto sm:left-auto sm:w-96">
+        <Toast v-for="toast in toasts" :key="toast.id" :toast="toast" @close="removeToast(toast.id)" />
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -25,11 +30,14 @@ import { useAuthStore } from '@/store/auth'
 import { useBranchContextStore } from '@/store/branchContext'
 import DialogHost from '@/components/ui/DialogHost.vue'
 import InvoiceActivity from '@/components/orders/InvoiceActivity.vue'
+import Toast from '@/components/ui/Toast.vue'
+import { useToast } from '@/composables/useToast'
 import { CHUNK_RECOVERY_EVENT } from '@/utils/chunkRecovery'
 import { safeReturnPath } from '@/helpers/employeeAccountAccess'
 
 const authStore = useAuthStore()
 const branchContext = useBranchContextStore()
+const { toasts, removeToast } = useToast()
 const recoveryTarget = ref('')
 const online = ref(navigator.onLine)
 function offerRecovery(event: Event) {

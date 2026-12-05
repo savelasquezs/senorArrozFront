@@ -1,12 +1,14 @@
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import { reactive } from 'vue'
+import { routerKey } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { OrderDetailView } from '@/types/order'
+import type { Order, OrderDetailView } from '@/types/order'
 import OrderDetailContent from '../OrderDetailContent.vue'
 import { useOrderManagementUpdates } from '@/composables/useOrderManagementUpdates'
 import { orderApi } from '@/services/MainAPI/orderApi'
+import { branchApi } from '@/services/MainAPI/branchApi'
 
-const deps = vi.hoisted(() => ({ store: {} as Record<string, any>, update: vi.fn(), options: vi.fn(), catalog: [] as any[], role: 'Admin' }))
+const deps = vi.hoisted(() => ({ store: {} as Record<string, any>, update: vi.fn(), options: vi.fn(), push: vi.fn(), catalog: [] as any[], role: 'Admin' }))
 vi.mock('@/store/ordersData', () => ({ useOrdersDataStore: () => deps.store }))
 vi.mock('@/store/auth', () => ({ useAuthStore: () => ({ get userRole() { return deps.role }, get isAdmin() { return deps.role === 'Admin' }, get isCashier() { return deps.role === 'Cashier' }, branchId: 1 }) }))
 vi.mock('@/store/products', () => ({ useProductsStore: () => ({ currentProducts: [], get catalogProducts() { return deps.catalog }, ensureCatalogLoaded: vi.fn().mockResolvedValue(undefined) }) }))
@@ -32,7 +34,11 @@ function fixture(overrides = {}): OrderDetailView {
 function mountDetail(flatOrder: OrderDetailView = deps.store.current) {
     return shallowMount(OrderDetailContent, {
         props: { flatOrder },
-        global: { stubs: { OrderNoteDialog: false, OrderDetailProductsList: false, OrderDeliveryFeeEditor: false, BaseButton: false, BaseInput: false, BaseDialog: false, teleport: true } },
+        global: {
+            provide: { [routerKey as symbol]: { push: deps.push } },
+            stubs: { OrderNoteDialog: false, OrderDetailProductsList: false, OrderDeliveryFeeEditor: false,
+                TransferOrderBranchDialog: false, OrderProgressBar: false, BaseButton: false, BaseInput: false, BaseDialog: false, teleport: true },
+        },
     })
 }
 
@@ -45,10 +51,55 @@ describe('OrderDetailContent presentation and reservation delivery fee', () => {
             deps.store.current = { ...deps.store.current, ...payload, total: payload.deliveryFee === undefined ? deps.store.current.total : 85400 + payload.deliveryFee }
             return deps.store.current
         })
-        deps.store = reactive({ current: fixture(), update: deps.update })
+        deps.store = reactive({
+            current: fixture(), update: deps.update,
+            updateCurrent: (patch: Partial<OrderDetailView>) => { Object.assign(deps.store.current, patch) },
+        })
         vi.spyOn(orderApi, 'fetchDetail').mockResolvedValue(fixture())
     })
     afterEach(() => vi.restoreAllMocks())
+
+    it('lets a cashier transfer an active order using the tenant branch options', async () => {
+        deps.role = 'Cashier'
+        const branches = vi.spyOn(branchApi, 'getBranchOptions').mockResolvedValue({
+            isSuccess: true, message: '', errors: [], data: [{ id: 1, name: 'Santander' }, { id: 2, name: 'Castilla' }],
+        })
+        const transfer = vi.spyOn(orderApi, 'transferBranch').mockResolvedValue(fixture({ branchId: 2 }) as unknown as Order)
+        const wrapper = mountDetail()
+        await wrapper.findAll('button').find(button => button.text() === 'Cambiar sucursal')!.trigger('click')
+        await flushPromises()
+        expect(branches).toHaveBeenCalledOnce()
+        await wrapper.get('#transfer-target-branch').setValue('2')
+        const confirm = wrapper.findAll('button').find(button => button.text() === 'Confirmar traslado')!
+        expect(confirm.attributes('disabled')).toBeUndefined()
+        await confirm.trigger('click')
+        await flushPromises()
+        expect(transfer).toHaveBeenCalledWith(81, 2, expect.objectContaining({ managementVersion: 1 }), [])
+        expect(deps.push).toHaveBeenCalledWith({ name: 'OrdersList' })
+        wrapper.unmount()
+    })
+
+    it('enables earlier steps for a cashier until delivery', async () => {
+        deps.role = 'Cashier'
+        deps.store.current = fixture({ status: 'on_the_way', deliveryManId: 44, deliveryRouteId: 7,
+            allowedStatusTransitions: ['taken', 'in_preparation', 'ready', 'delivered'] })
+        const statusApi = vi.spyOn(orderApi, 'updateStatus').mockResolvedValue(
+            fixture({ status: 'in_preparation', deliveryManId: null, deliveryRouteId: null,
+                allowedStatusTransitions: ['taken', 'ready'] }) as unknown as Order)
+        const wrapper = mountDetail()
+        const statusButtons = () => wrapper.findAll('[aria-label="Estados del pedido"] button')
+        await statusButtons().find(button => button.text().includes('En preparación'))!.trigger('click')
+        await flushPromises()
+        expect(statusApi).toHaveBeenCalledWith(81, 'in_preparation', undefined, expect.objectContaining({ managementVersion: 1 }))
+        expect(deps.store.current).toMatchObject({ status: 'in_preparation', deliveryManId: null, deliveryRouteId: null })
+        expect(statusButtons().filter(button => !button.element.hasAttribute('disabled')).map(button => button.text()))
+            .toEqual([expect.stringContaining('Tomado'), expect.stringContaining('Listo')])
+        deps.store.current = fixture({ status: 'delivered', allowedStatusTransitions: [] })
+        await flushPromises()
+        expect(statusButtons().every(button => button.element.hasAttribute('disabled'))).toBe(true)
+        expect(wrapper.findAll('button').some(button => button.text() === 'Cambiar sucursal')).toBe(false)
+        wrapper.unmount()
+    })
 
     it('only renders the order requested by the container', async () => {
         const requested = fixture()

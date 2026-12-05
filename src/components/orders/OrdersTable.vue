@@ -191,7 +191,7 @@
                     <!-- Estado (clickeable para cambiar) -->
                     <td class="min-w-0 px-3 py-2 whitespace-nowrap">
                         <OrderStatusBadge :status="order.status" :display-name="order.statusDisplayName"
-                            :status-time="getStatusTime(order)" :clickable="order.status !== 'cancelled'"
+                            :status-time="getStatusTime(order)" :clickable="permissions.getNextAllowedStatus(order) !== null"
                             @click="$emit('change-status', order)" />
                         <span
                             v-if="order.status === 'delivered' && order.wasAutomaticallyDelivered"

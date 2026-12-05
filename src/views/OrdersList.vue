@@ -1918,15 +1918,10 @@ const handleEditAddress = (order: OrderListItem) => {
 }
 
 const handleChangeStatus = async (order: OrderListItem) => {
-    const nextStatus = getNextAllowedStatus(order.status, order.type)
+    const nextStatus = getNextAllowedStatus(order)
 
     if (!nextStatus) {
         error('No se puede cambiar el estado', 'Este pedido ya no puede avanzar más')
-        return
-    }
-
-    if (!canChangeStatus(order, nextStatus)) {
-        error('Sin permisos', 'No tienes permiso para cambiar el estado de este pedido')
         return
     }
 
@@ -1948,6 +1943,7 @@ const handleChangeStatus = async (order: OrderListItem) => {
             orders.value[index] = {
                 ...orders.value[index],
                 status: updatedOrder.status,
+                allowedStatusTransitions: updatedOrder.allowedStatusTransitions,
                 statusDisplayName: getOrderStatusDisplayName(updatedOrder.status),
                 updatedAt: updatedOrder.updatedAt
             }
@@ -1972,6 +1968,7 @@ const handleReturnToPreparation = async (order: OrderListItem) => {
             orders.value[index] = {
                 ...orders.value[index],
                 status: updatedOrder.status,
+                allowedStatusTransitions: updatedOrder.allowedStatusTransitions,
                 statusDisplayName: getOrderStatusDisplayName(updatedOrder.status),
                 updatedAt: updatedOrder.updatedAt
             }

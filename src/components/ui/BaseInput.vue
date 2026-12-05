@@ -12,6 +12,7 @@
 				:input-id="inputId" :label="ariaLabel || label" :placeholder="placeholder" :required="required" :disabled="disabled"
 				:invalid="!!error" :with-date="type === 'datetime-local'" :compact="size === 'sm'" />
 			<input v-else :id="inputId" :type="type" v-model="inputValue" :placeholder="placeholder" :required="required" :aria-label="ariaLabel"
+				:aria-invalid="!!error" :aria-describedby="error || hint ? inputId + '-description' : undefined"
 				:disabled="disabled" :class="inputClasses" @blur="onBlur" @focus="onFocus" :minlength="minlength"
 				:maxlength="maxlength" :min="min" :max="max" :step="step" :inputmode="inputmode" @keyup.enter="onEnter" />
 			<div v-if="$slots.icon"
@@ -29,8 +30,8 @@
 		</div>
 
 		<!-- Error & Hint -->
-		<p v-if="error" class="text-sm text-red-600" :class="{ 'col-start-2': labelPosition === 'left' && label }">{{ error }}</p>
-		<p v-else-if="hint" class="text-sm text-gray-500" :class="{ 'col-start-2': labelPosition === 'left' && label }">{{ hint }}</p>
+		<p v-if="error" :id="inputId + '-description'" class="text-sm text-red-700" :class="{ 'col-start-2': labelPosition === 'left' && label }">{{ error }}</p>
+		<p v-else-if="hint" :id="inputId + '-description'" class="text-sm text-gray-500" :class="{ 'col-start-2': labelPosition === 'left' && label }">{{ hint }}</p>
 	</div>
 </template>
 

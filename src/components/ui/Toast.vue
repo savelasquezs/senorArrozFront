@@ -1,24 +1,26 @@
 <template>
     <transition name="toast-slide">
         <div v-if="isVisible" :class="toastClasses"
-            class="max-w-sm w-full bg-white shadow-lg rounded-lg pointer-events-auto ring-1 ring-black ring-opacity-5 overflow-hidden">
+            class="max-w-sm w-full shrink-0 bg-white shadow-lg rounded-lg pointer-events-auto ring-1 ring-black ring-opacity-5 overflow-hidden">
             <div class="p-4">
                 <div class="flex items-start">
                     <div class="flex-shrink-0">
-                        <component :is="iconComponent" :class="iconClasses" class="h-5 w-5" />
+                        <component :is="iconComponent" :class="iconClasses" class="h-5 w-5" aria-hidden="true" />
                     </div>
                     <div class="ml-3 w-0 flex-1 pt-0.5">
-                        <p class="text-sm font-medium text-gray-900">{{ toast.title }}</p>
-                        <p v-if="toast.message" class="mt-1 text-sm text-gray-500">{{ toast.message }}</p>
+                        <div :role="toast.variant === 'error' ? 'alert' : 'status'">
+                            <p class="text-sm font-semibold text-gray-900">{{ toast.title }}</p>
+                            <p v-if="toast.message" class="mt-1 whitespace-pre-line wrap-anywhere text-sm text-gray-700">{{ toast.message }}</p>
+                        </div>
                         <div v-if="toast.actions" class="mt-3 flex space-x-2">
-                            <button v-for="action in toast.actions" :key="action.label" @click="action.action"
+                            <button v-for="action in toast.actions" :key="action.label" type="button" @click="action.action"
                                 class="text-sm font-medium text-indigo-600 hover:text-indigo-500">
                                 {{ action.label }}
                             </button>
                         </div>
                     </div>
                     <div class="ml-4 flex-shrink-0 flex">
-                        <button @click="$emit('close')"
+                        <button type="button" @click="$emit('close')"
                             class="bg-white rounded-md inline-flex text-gray-400 hover:text-gray-500 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500">
                             <span class="sr-only">Cerrar</span>
                             <svg class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
@@ -36,6 +38,7 @@
 
 <script setup lang="ts">
 import { computed, ref, onMounted } from 'vue'
+import { CheckCircleIcon, ExclamationCircleIcon, ExclamationTriangleIcon, InformationCircleIcon } from '@heroicons/vue/24/outline'
 import type { Toast } from '@/composables/useToast'
 
 interface Props {
@@ -86,15 +89,13 @@ const iconClasses = computed(() => {
 const iconComponent = computed(() => {
     switch (props.toast.variant) {
         case 'success':
-            return 'svg'
+            return CheckCircleIcon
         case 'error':
-            return 'svg'
+            return ExclamationCircleIcon
         case 'warning':
-            return 'svg'
-        case 'info':
-            return 'svg'
+            return ExclamationTriangleIcon
         default:
-            return 'svg'
+            return InformationCircleIcon
     }
 })
 </script>

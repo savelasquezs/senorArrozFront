@@ -3,7 +3,7 @@
         <div v-if="compact" class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <ol class="flex flex-wrap items-center gap-x-2 gap-y-1" aria-label="Estados del pedido">
             <li v-for="(step, index) in steps" :key="step.status">
-                <button type="button" :disabled="!clickable" :aria-current="isCurrentStep(step.status) ? 'step' : undefined"
+                <button type="button" :disabled="!isStepClickable(step.status)" :aria-current="isCurrentStep(step.status) ? 'step' : undefined"
                     :title="getTooltipText(step)" class="inline-flex min-h-8 items-center gap-1.5 rounded-md px-2 py-1 text-xs disabled:cursor-default"
                     :class="isStepCompleted(index) || isCurrentStep(step.status) ? 'bg-emerald-50 text-emerald-800' : 'text-gray-500 hover:bg-gray-50'"
                     @click="handleStepClick(step.status)">
@@ -60,10 +60,9 @@
                 <button :class="[
                     'relative z-10 flex items-center justify-center w-12 h-12 rounded-full border-2 transition-all',
                     getStepClasses(step.status),
-                    clickable && 'cursor-pointer hover:scale-110',
-                    !clickable && 'cursor-default',
+                    isStepClickable(step.status) ? 'cursor-pointer hover:scale-110' : 'cursor-default',
                     isCurrentStep(step.status) && 'animate-pulse'
-                ]" :title="getTooltipText(step)" :disabled="!clickable" @click="handleStepClick(step.status)">
+                ]" :title="getTooltipText(step)" :disabled="!isStepClickable(step.status)" @click="handleStepClick(step.status)">
                     <component :is="getStepIcon(step.status)" :class="[
                         'w-6 h-6',
                         isStepCompleted(index) || isCurrentStep(step.status)
@@ -120,6 +119,7 @@ interface Props {
     currentStatus: OrderStatus
     statusTimes: Record<string, string>
     clickable?: boolean
+    canSelectStatus?: (status: OrderStatus) => boolean
     orderType?: 'onsite' | 'delivery' | 'reservation'
     compact?: boolean
     prepareAt?: string | Date | null
@@ -227,8 +227,11 @@ const getTooltipText = (step: Step): string => {
     return step.label
 }
 
+const isStepClickable = (status: OrderStatus): boolean =>
+    props.clickable && (props.canSelectStatus?.(status) ?? true)
+
 const handleStepClick = (status: OrderStatus) => {
-    if (props.clickable) {
+    if (isStepClickable(status)) {
         emit('status-click', status)
     }
 }

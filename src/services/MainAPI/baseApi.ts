@@ -135,28 +135,31 @@ export class BaseApi {
 
 		if (error.response) {
 			const data = error.response.data;
-			if (Array.isArray(data?.errors) && data.errors.length > 0) {
+			if (data?.errors && typeof data.errors === 'object') {
 				const validationMessages = Object.values(data.errors)
 					.flat()
-					.filter((value) => String(value).trim().length > 0)
-					.join(' | ');
-				if (validationMessages) {
-					return new Error(validationMessages);
+					.filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+					.map(value => value.trim());
+				if (validationMessages.length) {
+					return new Error([...new Set(validationMessages)].join('\n'));
 				}
 			}
-			if (data?.message || data?.error) {
-				const base = (data.message || data.error) as string;
-				if (data?.detail) {
-					return new Error(`${base} - ${String(data.detail)}`);
-				}
-				return new Error(base);
-			}
-			return new Error(
-				`Error ${error.response.status}: ${error.response.statusText}`
-			);
+			const status: number = error.response.status;
+			const message = [data?.message, data?.error, status < 500 ? data?.detail : undefined]
+				.find((value): value is string => typeof value === 'string' && value.trim().length > 0);
+			const fallback: Record<number, string> = {
+				400: 'Revisa los datos del formulario e inténtalo de nuevo.',
+				401: 'Vuelve a iniciar sesión para continuar.',
+				403: 'Tu cuenta no tiene permiso para hacer este cambio.',
+				404: 'El registro ya no está disponible. Actualiza la pantalla.',
+				409: 'Los datos cambiaron. Actualiza la pantalla antes de guardar.',
+				422: 'Revisa los datos del formulario e inténtalo de nuevo.',
+				429: 'Se hicieron demasiados intentos. Espera un momento y vuelve a intentar.',
+			};
+			return new Error(message ?? fallback[status] ?? 'No se pudo completar la solicitud. Intenta de nuevo.');
 		} else if (error.request) {
 			return new Error(
-				'No se pudo conectar con el servidor. Verifica tu conexion.'
+				'No se pudo conectar con el servidor. Verifica tu conexión.'
 			);
 		} else {
 			return new Error(error.message || 'Error inesperado');

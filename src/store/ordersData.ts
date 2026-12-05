@@ -108,6 +108,7 @@ export const useOrdersDataStore = defineStore('ordersData', () => {
                     const merged = {
                         ...list.value.items[index],
                         status,
+                        allowedStatusTransitions: response.allowedStatusTransitions,
                         statusDisplayName: getOrderStatusDisplayName(status),
                         ...(response.subtotal !== undefined && { subtotal: response.subtotal }),
                         ...(response.discountTotal !== undefined && { discountTotal: response.discountTotal }),
@@ -122,6 +123,7 @@ export const useOrdersDataStore = defineStore('ordersData', () => {
                 current.value = {
                     ...current.value,
                     status,
+                    allowedStatusTransitions: response.allowedStatusTransitions,
                     ...(response.subtotal !== undefined && { subtotal: response.subtotal }),
                     ...(response.discountTotal !== undefined && { discountTotal: response.discountTotal }),
                     ...(response.total !== undefined && { total: response.total }),

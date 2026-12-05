@@ -71,7 +71,7 @@
                     <summary class="cursor-pointer rounded-lg px-3 py-2 text-sm hover:bg-gray-50">Más acciones</summary>
                     <div class="absolute right-0 z-20 mt-1 flex flex-col items-stretch whitespace-nowrap rounded-lg border border-gray-200 bg-white p-1 shadow-lg">
                         <OrderElectronicInvoicing v-if="canManageInvoices" :order-id="order.id" :customer-id="order.customerId" :status="order.status" :order="order" :stale="staleSnapshot" />
-                        <button v-if="canTransferBranch" type="button" @click="showTransferBranchDialog = true"
+                        <button v-if="canTransferBranch" type="button" :disabled="staleSnapshot" @click="showTransferBranchDialog = true"
                             class="flex w-full items-center justify-end gap-3 rounded-lg px-3 py-2 text-right text-sm font-normal text-gray-700 transition-colors hover:bg-gray-100 hover:text-gray-900 focus-visible:bg-gray-100 focus-visible:outline-emerald-600">
                             <span>Cambiar sucursal</span><span class="w-4 shrink-0" aria-hidden="true"></span>
                         </button>
@@ -110,7 +110,8 @@
         <details v-if="!isDeliveryman" class="rounded-xl border border-gray-200 bg-white px-3 py-2 sm:px-4" :open="!['delivered', 'cancelled'].includes(order.status)">
             <summary class="cursor-pointer text-sm font-medium">Seguimiento · {{ getOrderStatusDisplayName(order.status) }}</summary>
             <OrderProgressBar class="mt-2" compact :current-status="order.status" :status-times="order.statusTimes"
-                :order-type="order.type" :prepare-at="order.prepareAt" :clickable="order.status !== 'cancelled' || canSelectAnyOrderStatus"
+                :order-type="order.type" :prepare-at="order.prepareAt" :clickable="!staleSnapshot"
+                :can-select-status="canSelectStatus"
                 @status-click="handleStatusChange" />
         </details>
         <nav aria-label="Secciones del pedido" class="flex gap-1 lg:hidden">
@@ -488,7 +489,6 @@
 		:pending-status-change="pendingStatusChange || undefined"
 		@close="handleAssignDeliveryModalClose"
 		@updated="handleDeliverymanUpdated"
-		@status-changed="handleStatusChanged"
 	/>
 
 	<CancelOrderModal
@@ -779,7 +779,9 @@ import {
     MapPinIcon,
 } from '@heroicons/vue/24/outline';
 import { ref, computed, watch, onMounted, nextTick, useId } from 'vue';
+import { useRouter } from 'vue-router';
 const detailId = useId();
+const router = useRouter();
 const permissions = useOrderPermissions();
 const authStore = useAuthStore();
 const productsStore = useProductsStore();
@@ -822,7 +824,6 @@ const detailManualDiscountPercentage = ref<number>(10);
 const detailBenefitChoice = ref<'GiftProduct' | 'PercentageDiscount' | 'FreeDelivery' | 'DiscountCode'>('DiscountCode');
 const canGrantManualGift = computed(() => permissions.canGrantManualGift());
 const canGrantManualBenefit = computed(() => authStore.isAdmin || authStore.isSuperadmin);
-const canSelectAnyOrderStatus = computed(() => authStore.isAdmin || authStore.isSuperadmin);
 const detailGiftProducts = computed(() => productsStore.catalogProducts.filter((p) => p.active && p.categoryName.trim().toLocaleLowerCase() === 'regalos'));
 const canGiftDetailDelivery = computed(() => order.value?.type === 'delivery' || (order.value?.type === 'reservation' && order.value?.addressId != null));
 const showRemovePaidInStoreDetailDialog = ref(false);
@@ -859,7 +860,9 @@ const emit = defineEmits<{
 
 const order = ref<OrderDetailView | null>(null);
 const { staleSnapshot, checkForChanges, markRefreshed } = useOrderSnapshotUpdates(order);
-const canTransferBranch = computed(() => authStore.isSuperadmin && order.value != null && ['awaiting_payment', 'taken', 'in_preparation', 'ready'].includes(order.value.status));
+const canTransferBranch = computed(() => order.value != null && permissions.canTransferBranch(order.value));
+const canSelectStatus = (status: OrderStatus) =>
+    order.value != null && order.value.status !== status && permissions.canChangeStatus(order.value, status);
 const canViewTracking = computed(() => !isDeliveryman.value && order.value?.type === 'delivery' && order.value.status === 'on_the_way');
 const appliedBenefitLabel = computed(() =>
 	order.value?.appliedBenefitLabel || order.value?.loyaltyRuleName || (order.value?.freeDeliveryRequested ? 'Domicilio gratis aplicado' : ''),
@@ -1251,7 +1254,6 @@ const {
 	pendingStatusChange,
 	showAssignDeliveryModal,
 	handleStatusChange: handleStatusChangeComposable,
-	executeStatusChange,
 	clearPendingStatusChange,
 } = useOrderStatusChange();
 
@@ -1560,12 +1562,15 @@ const orderReturnQuery = computed<Record<string, string>>((): Record<string, str
     ? { remoteBranchId: String(order.value.branchId) } : {});
 async function handleBranchTransferred(targetBranchId: number) {
     showTransferBranchDialog.value = false;
-    // A second transfer may leave the current workspace outside both the
-    // immutable origin and the new dispatch branch.
-    if (branchContext.selectedBranchId !== order.value?.originBranchId
-        && branchContext.selectedBranchId !== targetBranchId
-        && authStore.user) {
-        await branchContext.selectBranch(authStore.user, targetBranchId, { force: true });
+    const workspace = authStore.isSuperadmin ? branchContext.selectedBranchId : authStore.branchId;
+    if (workspace !== order.value?.originBranchId && workspace !== targetBranchId) {
+        const selected = authStore.isSuperadmin && authStore.user
+            && await branchContext.selectBranch(authStore.user, targetBranchId, { force: true });
+        if (!selected) {
+            success('Pedido trasladado', 4000, 'El pedido conserva su número e historial.');
+            await router.push({ name: 'OrdersList' });
+            return;
+        }
     }
     await reloadOrder();
     success('Pedido trasladado', 4000, 'El pedido conserva su número e historial.');
@@ -1589,12 +1594,9 @@ async function reloadOrder() {
 }
 
 const handleStatusChange = async (newStatus: OrderStatus) => {
-	if (!order.value) return;
+	if (!order.value || staleSnapshot.value) return;
 
-	await handleStatusChangeComposable(order.value, newStatus, (updatedOrder) => {
-		// ✅ Actualización optimista usando helper
-		updateOrderStatus(updatedOrder);
-	});
+	await handleStatusChangeComposable(order.value, newStatus, updateOrderDeliveryman);
 };
 
 const confirmUncancelOrder = async () => {
@@ -1606,6 +1608,7 @@ const confirmUncancelOrder = async () => {
 		const orderAny = updatedOrder as any;
 		ordersDataStore.updateCurrent({
 			status: updatedOrder.status,
+			allowedStatusTransitions: updatedOrder.allowedStatusTransitions,
 			statusDisplayName: orderAny.statusDisplayName,
 			statusTimes: orderAny.statusTimes || order.value.statusTimes,
 			type: orderAny.type ?? order.value.type,
@@ -1892,14 +1895,6 @@ const handleDeliverymanUpdated = (updatedOrder?: any) => {
 	updateOrderDeliveryman(updatedOrder);
 };
 
-const handleStatusChanged = async (newStatus: OrderStatus) => {
-	if (!order.value) return;
-
-	await executeStatusChange(order.value.id, newStatus, (updatedOrder) => {
-		updateOrderDeliveryman(updatedOrder);
-	}, order.value);
-};
-
 const handleOrderCancelled = (updatedOrder: Order) => {
 	if (!order.value || updatedOrder.id !== order.value.id) return;
 	const updated = updatedOrder as Order & {
@@ -1910,6 +1905,7 @@ const handleOrderCancelled = (updatedOrder: Order) => {
 
 	ordersDataStore.updateCurrent({
 		status: 'cancelled',
+		allowedStatusTransitions: updated.allowedStatusTransitions,
 		statusDisplayName:
 			updated.statusDisplayName || getOrderStatusDisplayName('cancelled'),
 		statusTimes: updated.statusTimes || order.value.statusTimes,
@@ -1934,6 +1930,7 @@ const handleOrderTypeUpdated = (
 	const snapshot = paymentSnapshotBefore ?? captureOrderPaymentSnapshot();
 	handleModalUpdated({
 		type: orderAny.type,
+		allowedStatusTransitions: orderAny.allowedStatusTransitions,
 		typeDisplayName:
 			orderAny.typeDisplayName ?? getOrderTypeDisplayName(orderAny.type),
 		deliveryFee: orderAny.deliveryFee ?? null,
@@ -1997,23 +1994,16 @@ const handleCustomerModalClose = () => {
 	}
 	showEditCustomerModal.value = false;
 };
-const updateOrderStatus = (updatedOrder: any) => {
-	const orderAny = updatedOrder as any;
-	ordersDataStore.updateCurrent({
-		status: updatedOrder.status,
-		statusDisplayName: orderAny.statusDisplayName,
-		statusTimes: orderAny.statusTimes || order.value!.statusTimes,
-		updatedAt: orderAny.updatedAt,
-        managementVersion: orderAny.managementVersion ?? order.value?.managementVersion,
-	});
-};
-
 const updateOrderDeliveryman = (updatedOrder: any) => {
 	const orderAny = updatedOrder as any;
 	ordersDataStore.updateCurrent({
 		deliveryManId: orderAny.deliveryManId || null,
 		deliveryManName: orderAny.deliveryManName || null,
+        deliveryRouteId: orderAny.deliveryRouteId ?? null,
 		status: orderAny.status,
+		allowedStatusTransitions: orderAny.allowedStatusTransitions,
+		type: orderAny.type ?? order.value!.type,
+		typeDisplayName: orderAny.typeDisplayName ?? order.value!.typeDisplayName,
 		statusDisplayName: orderAny.statusDisplayName,
 		statusTimes: orderAny.statusTimes || order.value!.statusTimes,
 		updatedAt: orderAny.updatedAt,
@@ -2088,6 +2078,7 @@ const updateOrderCustomer = (updatedOrder: any) => {
 	const orderAny = updatedOrder as any;
 	ordersDataStore.updateCurrent({
 		type: orderAny.type,
+		allowedStatusTransitions: orderAny.allowedStatusTransitions,
 		typeDisplayName: getOrderTypeDisplayName(orderAny.type),
 		customerId: orderAny.customerId || null,
 		customerName: orderAny.customerName || null,

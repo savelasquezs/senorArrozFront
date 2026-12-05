@@ -52,4 +52,16 @@ describe('OrderProgressBar durations', () => {
         expect(wrapper.emitted('status-click')).toEqual([['delivered']])
         wrapper.unmount()
     })
+
+    it('only enables permitted state steps', async () => {
+        const wrapper = mount(OrderProgressBar, { props: {
+            compact: true, clickable: true, currentStatus: 'ready', statusTimes,
+            canSelectStatus: status => status === 'in_preparation',
+        } })
+        const buttons = wrapper.findAll('button')
+        expect(buttons.filter(button => !button.element.disabled).map(button => button.text()))
+            .toEqual([expect.stringContaining('En preparación')])
+        await buttons.find(button => !button.element.disabled)!.trigger('click')
+        expect(wrapper.emitted('status-click')).toEqual([['in_preparation']])
+    })
 })

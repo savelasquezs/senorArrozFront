@@ -1,6 +1,6 @@
 <template>
     <div class="relative inline-block">
-        <span :class="[
+        <component :is="clickable ? 'button' : 'span'" :type="clickable ? 'button' : undefined" :class="[
             'inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border',
             colorClasses,
             clickable && 'cursor-pointer hover:opacity-80 transition-opacity',
@@ -8,7 +8,7 @@
         ]" :title="tooltipText" @click="handleClick">
             <component :is="statusIcon" v-if="statusIcon" class="w-3.5 h-3.5 mr-1" />
             {{ displayName }}
-        </span>
+        </component>
     </div>
 </template>
 

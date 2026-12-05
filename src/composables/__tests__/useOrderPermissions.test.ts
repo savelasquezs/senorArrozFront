@@ -258,104 +258,28 @@ describe('useOrderPermissions - canUncancel', () => {
         expect(canUncancel(baseOrder({ status: 'ready' }))).toBe(false)
     })
 
-    it('permite cambiar de cancelado a cualquier otro estado', () => {
-        const { canChangeStatus, getAllowedStatusTransitions } = useOrderPermissions()
-        const order = baseOrder({ status: 'cancelled' })
-
-        expect(canChangeStatus(order, 'ready')).toBe(true)
-        expect(canChangeStatus(order, 'taken')).toBe(true)
-        expect(canChangeStatus(order, 'delivered')).toBe(true)
-        expect(getAllowedStatusTransitions('cancelled')).toEqual([
-            'taken',
-            'in_preparation',
-            'ready',
-            'on_the_way',
-            'delivered',
-        ])
-    })
 })
 
-describe.each([UserRole.ADMIN, UserRole.SUPERADMIN])(
-    'useOrderPermissions - %s puede cambiar a cualquier estado',
-    (role) => {
-        beforeEach(() => {
-            setActivePinia(createPinia())
-            const auth = useAuthStore()
-            auth.user = {
-                id: 2,
-                name: 'A',
-                email: 'a@test.com',
-                phone: '',
-                active: true,
-                role,
-                branchId: 1,
-                branchName: 'B',
-            }
-        })
+describe('useOrderPermissions — transiciones publicadas por la API', () => {
+    beforeEach(() => setActivePinia(createPinia()))
 
-        it('permite correcciones de estado excepto cancelar manualmente pedidos Rappi', () => {
-            const { canChangeStatus, getAllowedStatusTransitions } = useOrderPermissions()
-            const statuses = [
-                'taken',
-                'in_preparation',
-                'ready',
-                'on_the_way',
-                'delivered',
-                'cancelled',
-            ] as const
-
-            for (const current of statuses) {
-                const order = baseOrder({
-                    status: current,
-                    externalFulfillmentProvider: 'rappi',
-                })
-                for (const target of statuses) {
-                    expect(canChangeStatus(order, target)).toBe(target !== 'cancelled')
-                }
-                expect(getAllowedStatusTransitions(current)).toEqual(
-                    statuses.filter((status) => status !== current)
-                )
-            }
-        })
-    }
-)
-
-describe('useOrderPermissions - ready a in_preparation', () => {
-    beforeEach(() => {
-        setActivePinia(createPinia())
-        const auth = useAuthStore()
-        auth.user = {
-            id: 2,
-            name: 'A',
-            email: 'a@test.com',
-            phone: '',
-            active: true,
-            role: UserRole.ADMIN,
-            branchId: 1,
-            branchName: 'B',
-        }
-    })
-
-    it('permite a Admin devolver un pedido listo a preparación', () => {
-        const { canChangeStatus, getAllowedStatusTransitions } = useOrderPermissions()
-        const order = baseOrder({ status: 'ready' })
+    it('usa las transiciones de la respuesta aunque haya varias opciones', () => {
+        const { canChangeStatus, getNextAllowedStatus } = useOrderPermissions()
+        const order = baseOrder({ status: 'ready', type: 'onsite', allowedStatusTransitions: ['in_preparation', 'delivered'] })
 
         expect(canChangeStatus(order, 'in_preparation')).toBe(true)
-        expect(getAllowedStatusTransitions('ready')).toContain('in_preparation')
+        expect(canChangeStatus(order, 'on_the_way')).toBe(false)
+        expect(getNextAllowedStatus(order)).toBe('delivered')
     })
 
-    it.each([UserRole.KITCHEN, UserRole.DELIVERYMAN])(
-        'no permite el retroceso al rol %s',
-        (role) => {
-            const auth = useAuthStore()
-            const u = auth.user
-            if (!u) throw new Error('expected user')
-            auth.user = { ...u, role }
+    it('solo habilita avanzar si la API autoriza el siguiente paso', () => {
+        const { canChangeStatus, getNextAllowedStatus } = useOrderPermissions()
+        const order = baseOrder({ status: 'ready', type: 'delivery', allowedStatusTransitions: ['in_preparation'] })
 
-            const { canChangeStatus } = useOrderPermissions()
-            expect(canChangeStatus(baseOrder({ status: 'ready' }), 'in_preparation')).toBe(false)
-        }
-    )
+        expect(canChangeStatus(order, 'in_preparation')).toBe(true)
+        expect(getNextAllowedStatus(order)).toBeNull()
+        expect(canChangeStatus(baseOrder({ status: 'ready' }), 'in_preparation')).toBe(false)
+    })
 })
 
 describe('useOrderPermissions — canCancel', () => {
@@ -426,7 +350,7 @@ describe('useOrderPermissions — canCancel', () => {
     })
 })
 
-describe('useOrderPermissions — cajero con pedido entregado', () => {
+describe('useOrderPermissions — cajero', () => {
     beforeEach(() => {
         vi.useFakeTimers()
         vi.setSystemTime(new Date('2026-04-15T15:00:00.000Z'))
@@ -459,11 +383,19 @@ describe('useOrderPermissions — cajero con pedido entregado', () => {
         expect(canEditProducts(order)).toBe(true)
     })
 
-    it('puede reabrir un pedido entregado a En camino', () => {
-        const { canChangeStatus, getAllowedStatusTransitions } = useOrderPermissions()
-        const order = baseOrder({ status: 'delivered' })
+    it('bloquea retrocesos y traslados cuando el pedido está entregado', () => {
+        const { canChangeStatus, canTransferBranch } = useOrderPermissions()
+        const order = baseOrder({ status: 'delivered', allowedStatusTransitions: [] })
 
-        expect(canChangeStatus(order, 'on_the_way')).toBe(true)
-        expect(getAllowedStatusTransitions('delivered')).toEqual(['on_the_way'])
+        expect(canChangeStatus(order, 'on_the_way')).toBe(false)
+        expect(canTransferBranch(order)).toBe(false)
+    })
+
+    it('puede trasladar pedidos activos con despacho propio', () => {
+        const { canTransferBranch } = useOrderPermissions()
+        expect(canTransferBranch(baseOrder({ status: 'awaiting_payment' }))).toBe(true)
+        expect(canTransferBranch(baseOrder({ status: 'on_the_way' }))).toBe(true)
+        expect(canTransferBranch(baseOrder({ status: 'cancelled' }))).toBe(false)
+        expect(canTransferBranch(baseOrder({ status: 'on_the_way', externalFulfillmentProvider: 'rappi' }))).toBe(false)
     })
 })

@@ -184,6 +184,7 @@ export interface DraftOrder {
 
 // ===== TIPOS DE PEDIDOS COMPLETADOS =====
 export interface Order {
+    allowedStatusTransitions?: OrderStatus[]
     originBranchId?: number | null
     managementVersion?: number
     id: number
@@ -310,6 +311,7 @@ export interface DeliverymanHistoryNeighborhood {
 }
 
 export interface OrderListItem {
+    allowedStatusTransitions?: OrderStatus[]
     /** Complete lines supplied only by kitchen list, legacy backend omits field. */
     kitchenDetails?: OrderDetailItem[] | null
     originBranchId?: number | null
