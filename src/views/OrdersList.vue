@@ -128,8 +128,14 @@
                                     <span v-if="!reconciliationRun.scanned || reconciliationRun.reading" role="status">Procesando…</span>
                                     <BaseButton v-if="reconciliationFilter === 'ready' && reconciliationRun.ready > 0"
                                         variant="outline" size="sm" :disabled="!reconciliationRun.scanned"
-                                        @click="openConfirmMatches">
+                                        @click="openConfirmMatches()">
                                         Confirmar coincidencias
+                                    </BaseButton>
+                                    <BaseButton
+                                        v-if="reconciliationFilter === 'ready' && canUnverifyPayments() && reconciliationRun.reopenedExactIds?.length"
+                                        variant="outline" size="sm" :disabled="!reconciliationRun.scanned"
+                                        @click="openConfirmMatches(true)">
+                                        Reprocesar {{ reconciliationRun.reopenedExactIds.length }} exactas
                                     </BaseButton>
                                 </div>
                                 <BaseButton v-if="reconciliationRunError" variant="ghost" size="sm" @click="refreshReconciliationRun">
@@ -497,12 +503,18 @@
             </template>
         </BaseDialog>
 
-        <BaseDialog v-if="confirmMatchesSelection" :model-value="true" title="Confirmar coincidencias" size="sm"
+        <BaseDialog v-if="confirmMatchesSelection" :model-value="true"
+            :title="confirmMatchesSelection.exactReprocess ? 'Reprocesar coincidencias exactas' : 'Confirmar coincidencias'" size="sm"
             :dismissible="!confirmingMatches" @update:model-value="value => { if (!value) confirmMatchesSelection = null }">
             <p class="text-sm">El POS volverá a cotejar {{ confirmMatchesSelection.ids.length }} pagos con Outlook antes de verificarlos.</p>
+            <p v-if="confirmMatchesSelection.exactReprocess" class="mt-2 text-sm">
+                Cada pago debe conservar una coincidencia única en valor, destino, fecha y minuto de operación.
+            </p>
             <template #footer>
                 <BaseButton variant="secondary" :disabled="confirmingMatches" @click="confirmMatchesSelection = null">Cancelar</BaseButton>
-                <BaseButton :loading="confirmingMatches" @click="confirmMatches">Confirmar pagos</BaseButton>
+                <BaseButton :loading="confirmingMatches" @click="confirmMatches">
+                    {{ confirmMatchesSelection.exactReprocess ? 'Reprocesar exactas' : 'Confirmar pagos' }}
+                </BaseButton>
             </template>
         </BaseDialog>
 
@@ -960,7 +972,7 @@ const reconciliationStates = computed<Record<number, BankReconciliationBucket>>(
 })
 const filteredTransferIds = computed(() => reconciliationFilter.value
     ? reconciliationRun.value?.paymentIds?.[reconciliationFilter.value] ?? [] : undefined)
-const confirmMatchesSelection = ref<{ key: string; bankId: number; date: string; ids: number[] } | null>(null)
+const confirmMatchesSelection = ref<{ key: string; bankId: number; date: string; ids: number[]; exactReprocess: boolean } | null>(null)
 const confirmingMatches = ref(false)
 const reconciliationRunError = ref(false)
 const requestingRun = ref(false)
@@ -1064,11 +1076,12 @@ watch(() => filteredTransferIds.value?.join(','), () => {
     if (isTransferVerificationMode.value) void fetchOrders()
 })
 
-function openConfirmMatches() {
+function openConfirmMatches(exactReprocess = false) {
     const run = reconciliationRun.value
     const key = reconciliationRunKey.value
-    if (!key || !run?.scanned || !run.paymentIds?.ready.length) return
-    confirmMatchesSelection.value = { key, bankId: run.bankId, date: run.date, ids: [...run.paymentIds.ready] }
+    const ids = exactReprocess ? run?.reopenedExactIds : run?.paymentIds?.ready
+    if (!key || !run?.scanned || !ids?.length) return
+    confirmMatchesSelection.value = { key, bankId: run.bankId, date: run.date, ids: [...ids], exactReprocess }
 }
 
 async function confirmMatches() {
@@ -1076,7 +1089,8 @@ async function confirmMatches() {
     if (!selection || selection.key !== reconciliationRunKey.value || confirmingMatches.value) return
     confirmingMatches.value = true
     try {
-        const result = await bankPaymentApi.confirmReconciliationRun(selection.bankId, selection.date, selection.ids)
+        const result = await bankPaymentApi.confirmReconciliationRun(selection.bankId, selection.date, selection.ids,
+            selection.exactReprocess)
         if (selection.key !== reconciliationRunKey.value) return
         stopRunRefresh()
         reconciliationRun.value = result.run

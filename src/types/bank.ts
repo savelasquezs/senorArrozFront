@@ -296,6 +296,7 @@ export interface BankReconciliationRunStatus {
     reading: number
     verified: number
     paymentIds: Record<BankReconciliationBucket, number[]>
+    reopenedExactIds?: number[]
 }
 
 export type BankReconciliationBucket = 'ready' | 'verified' | 'pending' | 'review'

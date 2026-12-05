@@ -120,7 +120,9 @@ const ruleLabels: Record<string, string> = {
 }
 const receiptDestination = computed(() => {
   const receipt = detail.value?.receipt
-  if (receipt?.destinationKey) return `Llave @${receipt.destinationKey.replace(/^@/, '')}`
+  if (receipt?.destinationKey) {
+    return /^\d+$/.test(receipt.destinationKey) ? `Código ${receipt.destinationKey}` : `Llave @${receipt.destinationKey.replace(/^@/, '')}`
+  }
   const digits = receipt?.destinationLastFour
   return digits && digits !== '?' ? `••${digits}` : 'Sin lectura'
 })
