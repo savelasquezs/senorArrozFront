@@ -111,7 +111,7 @@
 
                         <div class="px-4 py-3 bg-gray-50 flex flex-wrap items-center justify-between gap-3">
                             <div v-if="isTransferVerificationMode"
-                                class="w-full flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/80 px-3 py-1.5 text-sm text-emerald-950 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-100">
+                                class="w-full flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/80 px-3 py-1.5 text-sm text-emerald-950">
                                 <span>
                                     Verificando transferencias de
                                     <strong>{{ activeTransferBankName }}</strong>
@@ -120,7 +120,7 @@
                                     <div v-if="reconciliationRun" class="flex items-center gap-1" role="group"
                                         aria-label="Filtrar transferencias por estado">
                                         <button v-for="item in reconciliationFilters" :key="item.key" type="button"
-                                            class="rounded-md px-2.5 py-1.5 font-semibold tabular-nums transition-colors hover:bg-emerald-100 aria-pressed:bg-emerald-200 focus-visible:outline-2 focus-visible:outline-emerald-600 dark:hover:bg-emerald-900 dark:aria-pressed:bg-emerald-800"
+                                            class="rounded-md px-2.5 py-1.5 font-semibold tabular-nums transition-colors hover:bg-emerald-100 aria-pressed:bg-emerald-200 focus-visible:outline-2 focus-visible:outline-emerald-600"
                                             :aria-pressed="reconciliationFilter === item.key"
                                             @click="setReconciliationFilter(item.key)">
                                             {{ item.count }} {{ item.label }}
@@ -133,7 +133,7 @@
                                     <span v-if="reconciliationRun && (!reconciliationRun.scanned || reconciliationRun.confirming)"
                                         class="px-1 text-xs" role="status">Procesando…</span>
                                 </div>
-                                <BaseButton v-if="reconciliationRunError" variant="ghost" size="sm" @click="refreshReconciliationRun">
+                                <BaseButton v-if="reconciliationRunError" variant="ghost" size="sm" @click="refreshReconciliationRun()">
                                     Reintentar consulta del lote
                                 </BaseButton>
                                 <BaseButton type="button" variant="ghost" size="sm" @click="exitTransferVerificationMode">
@@ -945,6 +945,14 @@ const filteredTransferIds = computed(() => reconciliationFilter.value === 'verif
     : reconciliationFilter.value === 'pending' ? pendingTransferIds.value : undefined)
 const reconciliationRunError = ref(false)
 const requestingRun = ref(false)
+const refreshReconciliationOrders = useDebouncedCallback(() => {
+    void fetchOrders({ background: true })
+}, 180)
+const refreshReconciliationAfterChange = useDebouncedCallback(() => {
+    reconciliationRevision.value++
+    if (reconciliationRunKey.value) void refreshReconciliationRun(true)
+    else refreshReconciliationOrders.schedule()
+}, 180)
 let runRequest: AbortController | undefined
 let runTimer: ReturnType<typeof setTimeout> | undefined
 const outlookStatus = ref<OutlookReconciliationStatus | null>(null)
@@ -981,9 +989,7 @@ function refreshBankVerification(paymentId?: number) {
         const payment = orders.value.flatMap(order => order.bankPayments).find(item => item.id === paymentId)
         if (payment) payment.isVerified = true
     }
-    reconciliationRevision.value++
-    debouncedRefetchOrders.schedule()
-    if (isTransferVerificationMode.value) void refreshReconciliationRun()
+    refreshReconciliationAfterChange.schedule()
 }
 
 const ordersRealtime = useSignalR(ORDERS_SIGNALR_HUB_URL)
@@ -1007,27 +1013,35 @@ function stopRunRefresh() {
     runTimer = undefined
 }
 
-async function refreshReconciliationRun() {
-    if (!reconciliationRunKey.value || bankFilterId.value == null || runRequest) return
+async function refreshReconciliationRun(syncOrders = false) {
+    if (!reconciliationRunKey.value || bankFilterId.value == null) return
+    if (runRequest) {
+        if (!syncOrders) return
+        stopRunRefresh()
+    }
     if (runTimer) clearTimeout(runTimer)
     const request = new AbortController()
     runRequest = request
     try {
         const run = await bankPaymentApi.getReconciliationRun(bankFilterId.value, dateFilters.value.fromDate, request.signal)
         if (request.signal.aborted) return
+        const previousSelection = filteredTransferIds.value?.join(',')
+        const previousVerified = reconciliationRun.value?.paymentIds.verified.join(',')
         const verifiedIds = new Set(run?.paymentIds.verified)
-        if ((reconciliationRun.value && reconciliationRun.value.verified !== run?.verified) ||
-            orders.value.some(order => order.bankPayments.some(payment => !payment.isVerified && verifiedIds.has(payment.id)))) {
-            reconciliationRevision.value++
-            debouncedRefetchOrders.schedule()
-        }
+        const verificationChanged = previousVerified != null && previousVerified !== run?.paymentIds.verified.join(',')
         reconciliationRun.value = run || null
+        const selectionChanged = previousSelection !== filteredTransferIds.value?.join(',')
+        const hasStaleRows = orders.value.some(order => order.bankPayments.some(payment => !payment.isVerified && verifiedIds.has(payment.id)))
+        if (!syncOrders && verificationChanged) reconciliationRevision.value++
+        if (syncOrders || verificationChanged || selectionChanged || hasStaleRows)
+            refreshReconciliationOrders.schedule()
         reconciliationRunError.value = false
         if (run && (!run.scanned || run.confirming))
             runTimer = setTimeout(() => { void refreshReconciliationRun() }, 5000)
     } catch {
         if (!request.signal.aborted) {
             reconciliationRunError.value = true
+            if (syncOrders) refreshReconciliationOrders.schedule()
             if (reconciliationRun.value?.confirming)
                 runTimer = setTimeout(() => { void refreshReconciliationRun() }, 5000)
         }
@@ -1038,6 +1052,8 @@ async function refreshReconciliationRun() {
 
 watch(reconciliationRunKey, () => {
     stopRunRefresh()
+    refreshReconciliationAfterChange.cancel()
+    refreshReconciliationOrders.cancel()
     reconciliationRun.value = null
     reconciliationRunError.value = false
     reconciliationFilter.value = null
@@ -1047,11 +1063,9 @@ watch(reconciliationRunKey, () => {
 function setReconciliationFilter(key: 'verified' | 'pending') {
     currentPage.value = 1
     reconciliationFilter.value = reconciliationFilter.value === key ? null : key
+    refreshReconciliationOrders.cancel()
+    void fetchOrders()
 }
-
-watch(() => filteredTransferIds.value?.join(','), () => {
-    if (isTransferVerificationMode.value) void fetchOrders()
-})
 
 const hasTransferVerificationSelection = computed(() =>
     transferVerificationBankId.value != null
@@ -1210,7 +1224,9 @@ const displayedOrders = computed<OrderListItem[]>(() => {
         .map((order) => ({
             ...order,
             bankPayments: order.bankPayments
-                .filter(payment => selected ? selected.has(payment.id) && isTransferInRange(payment) : isPendingTransferInRange(payment))
+                .filter(payment => selected
+                    ? selected.has(payment.id) && payment.isVerified === (reconciliationFilter.value === 'verified') && isTransferInRange(payment)
+                    : isPendingTransferInRange(payment))
                 .sort((a, b) => a.amount - b.amount || a.id - b.id),
         }))
         .filter((order) => order.bankPayments.length > 0)

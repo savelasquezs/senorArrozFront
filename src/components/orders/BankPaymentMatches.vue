@@ -1,26 +1,26 @@
 <template>
   <BaseHoverPanel :label="`Buscar abonos del pedido #${payment.orderId}`"
-    button-class="inline-grid size-6 shrink-0 place-items-center rounded-md bg-blue-50 text-blue-700 transition-colors hover:bg-blue-100 aria-expanded:bg-blue-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:bg-blue-950 dark:text-blue-300 dark:hover:bg-blue-900 dark:aria-expanded:bg-blue-900"
+    button-class="inline-grid size-6 shrink-0 place-items-center rounded-md bg-blue-50 text-blue-700 transition-colors hover:bg-blue-100 aria-expanded:bg-blue-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
     panel-class="w-80" @update:open="open = $event">
     <template #trigger><MagnifyingGlassIcon class="size-3.5" aria-hidden="true" /></template>
     <template #default="{ close }">
-    <div class="border-b border-slate-100 px-3.5 py-2.5 dark:border-slate-800">
+    <div class="border-b border-slate-100 bg-slate-50 px-3.5 py-2.5">
       <p class="text-xs font-semibold">Abonos del mismo valor</p>
-      <p class="mt-0.5 text-xs text-slate-600 dark:text-slate-400">Pedido #{{ payment.orderId }} · {{ formatCurrency(payment.amount) }}</p>
+      <p class="mt-0.5 text-xs text-slate-600">Pedido #{{ payment.orderId }} · {{ formatCurrency(payment.amount) }}</p>
     </div>
     <div class="p-1.5">
-      <button v-if="error" type="button" class="w-full rounded-md px-2 py-1.5 text-left text-xs text-red-700 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-950"
+      <button v-if="error" type="button" class="w-full rounded-md px-2 py-1.5 text-left text-xs text-red-700 hover:bg-red-50"
         @click="load">Reintentar consulta</button>
-      <p v-else-if="loading" role="status" class="px-2 py-2 text-xs text-slate-600 dark:text-slate-400">Buscando abonos…</p>
-      <p v-else-if="!candidates.length" role="status" class="px-2 py-2 text-xs text-slate-600 dark:text-slate-400">Sin abonos libres de este valor.</p>
+      <p v-else-if="loading" role="status" class="px-2 py-2 text-xs text-slate-600">Buscando abonos…</p>
+      <p v-else-if="!candidates.length" role="status" class="px-2 py-2 text-xs text-slate-600">Sin abonos libres de este valor.</p>
       <button v-for="candidate in candidates" :key="candidate.id" type="button" :disabled="savingId != null || loading"
-        class="group flex w-full items-center justify-between gap-2 rounded-lg px-2 py-2 text-left text-xs hover:bg-emerald-50 focus-visible:outline-2 focus-visible:outline-emerald-600 disabled:opacity-65 dark:hover:bg-emerald-950"
+        class="group flex w-full items-center justify-between gap-2 rounded-lg px-2 py-2 text-left text-xs hover:bg-emerald-50 focus-visible:outline-2 focus-visible:outline-emerald-600 disabled:opacity-65"
         @click="assign(candidate.id, close)">
         <span class="min-w-0">
           <span class="block font-medium tabular-nums">{{ candidate.date.split('-').reverse().join('/') }} · {{ candidate.time }}</span>
-          <span v-if="candidate.payer" class="block truncate text-slate-600 dark:text-slate-400">{{ candidate.payer }}</span>
+          <span v-if="candidate.payer" class="block truncate text-slate-600">{{ candidate.payer }}</span>
         </span>
-        <span class="inline-flex shrink-0 items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-300">
+        <span class="inline-flex shrink-0 items-center gap-1 font-semibold text-emerald-700">
           <CheckIcon class="size-3.5" aria-hidden="true" />
           {{ savingId === candidate.id ? 'Verificando…' : 'Asignar y verificar' }}
         </span>

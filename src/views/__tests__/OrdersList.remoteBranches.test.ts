@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
     search: vi.fn(), deliverymen: vi.fn(), branches: vi.fn(), options: vi.fn(), payment: vi.fn(), toast: vi.fn(), replace: vi.fn(),
     changes: {
         changed: null as null | ((event: any) => void),
+        reconciled: null as null | ((orderId: number) => void),
         resume: null as null | (() => void),
     },
     banksLoaded: vi.fn().mockResolvedValue(undefined),
@@ -54,7 +55,11 @@ vi.mock('@/services/MainAPI/bankPaymentApi', () => ({ bankPaymentApi: {
     getUnassignedAlerts: mocks.getUnassignedAlerts,
     unverifyBankPaymentsByDate: mocks.unverifyByDate,
 } }))
-vi.mock('@/composables/useSignalR', () => ({ useSignalR: () => ({ on: vi.fn() }) }))
+vi.mock('@/composables/useSignalR', () => ({ useSignalR: () => ({
+    on: (event: string, callback: (orderId: number) => void) => {
+        if (event === 'BankReconciliationChanged') mocks.changes.reconciled = callback
+    },
+}) }))
 vi.mock('@/composables/useToast', () => ({ useToast: () => ({ success: vi.fn(), error: mocks.toast }) }))
 vi.mock('@/composables/useOrderPermissions', () => ({ useOrderPermissions: () => ({
     getNextAllowedStatus: vi.fn(), canChangeStatus: () => true, canVerifyPayments: () => true, canUnverifyPayments: () => true,
@@ -532,6 +537,55 @@ it('programs pending transfers by Colombian date and displays the persisted run 
     expect(mocks.search).toHaveBeenLastCalledWith(
         expect.objectContaining({ transferPaymentIds: [7], page: 1 }), expect.any(AbortSignal),
     )
+})
+
+it('refreshes the pending filter once in the background after assignment and the realtime notification', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const date = '2026-10-12'
+    const orderWithPending = { ...local, bankPayments: [
+        { id: 8, bankId: 101, amount: 10000, isVerified: false, createdAt: `${date}T15:00:00Z` },
+        { id: 9, bankId: 101, amount: 20000, isVerified: false, createdAt: `${date}T15:00:00Z` },
+    ] }
+    const run = { bankId: 101, date, scanned: true, ready: 0, pending: 2, review: 0, reading: 0,
+        verified: 0, paymentIds: { ready: [], pending: [8, 9], review: [], verified: [] } }
+    mocks.search.mockResolvedValue(paged([orderWithPending]))
+    mocks.reconciliationBanks.mockResolvedValue([101])
+    mocks.getReconciliationRun.mockResolvedValue(run)
+    mountView()
+    await flushPromises()
+    await clickTab('Verificar transferencias')
+    wrapper.findAllComponents(BaseSelect).find(select => select.props('label') === 'Banco')!
+        .vm.$emit('update:modelValue', 101)
+    wrapper.findAllComponents(BaseInput).find(input => input.props('type') === 'date')!
+        .vm.$emit('update:modelValue', date)
+    await flushPromises()
+    await clickTab('Revisar manualmente')
+    await clickTab('2 pendientes')
+    const table = wrapper.findComponent(OrdersTable)
+    expect(table.props('orders')[0].bankPayments.map(payment => payment.id)).toEqual([8, 9])
+
+    mocks.search.mockClear()
+    mocks.getReconciliationRun.mockClear()
+    mocks.getReconciliationRun.mockResolvedValue({ ...run, pending: 1, verified: 1,
+        paymentIds: { ...run.paymentIds, pending: [9], verified: [8] } })
+    let completeSearch!: (result: ReturnType<typeof paged>) => void
+    mocks.search.mockImplementationOnce(() => new Promise(resolve => { completeSearch = resolve }))
+    mocks.changes.reconciled?.(local.id)
+    table.vm.$emit('bank-reconciliation-confirmed', 8)
+    await flushPromises()
+    expect(table.props('orders')[0].bankPayments.map(payment => payment.id)).toEqual([9])
+    await vi.advanceTimersByTimeAsync(400)
+
+    expect(mocks.getReconciliationRun).toHaveBeenCalledOnce()
+    expect(mocks.search).toHaveBeenCalledOnce()
+    expect(mocks.search).toHaveBeenLastCalledWith(
+        expect.objectContaining({ transferPaymentIds: [9] }), expect.any(AbortSignal),
+    )
+    expect(table.props('loading')).toBe(false)
+    completeSearch(paged([{ ...orderWithPending, bankPayments: [orderWithPending.bankPayments[1]] }]))
+    await flushPromises()
+    expect(wrapper.text()).toContain('1 verificados')
+    expect(wrapper.text()).toContain('1 pendientes')
 })
 
 it('loads only on hover and assigns a free payment of the same amount in one click', async () => {

@@ -6,7 +6,7 @@
   </button>
   <Teleport to="body">
     <div v-if="open" :id="id" ref="panel" role="region" :aria-label="label" tabindex="-1"
-      class="fixed z-[100] max-h-[min(22rem,50dvh)] max-w-[calc(100vw-1rem)] overflow-y-auto overscroll-contain rounded-xl border border-slate-200 bg-white text-slate-900 shadow-lg dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+      class="fixed z-[100] max-h-[min(22rem,50dvh)] max-w-[calc(100vw-1rem)] overflow-y-auto overscroll-contain rounded-xl border border-slate-200 bg-white text-slate-900 shadow-lg"
       :class="panelClass" :style="position" @pointerenter="enter" @pointerleave="leave" @focusout="leave"
       @keydown.tab="tabFromPanel">
       <slot :close="hide" />
