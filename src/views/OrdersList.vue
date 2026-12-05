@@ -129,7 +129,7 @@
                                     <BaseButton v-if="reconciliationFilter === 'ready' && reconciliationRun.ready > 0"
                                         variant="outline" size="sm" :disabled="!reconciliationRun.scanned"
                                         @click="openConfirmMatches">
-                                        Confirmar coincidencias exactas
+                                        Confirmar coincidencias
                                     </BaseButton>
                                 </div>
                                 <BaseButton v-if="reconciliationRunError" variant="ghost" size="sm" @click="refreshReconciliationRun">
@@ -497,7 +497,7 @@
             </template>
         </BaseDialog>
 
-        <BaseDialog v-if="confirmMatchesSelection" :model-value="true" title="Confirmar coincidencias exactas" size="sm"
+        <BaseDialog v-if="confirmMatchesSelection" :model-value="true" title="Confirmar coincidencias" size="sm"
             :dismissible="!confirmingMatches" @update:model-value="value => { if (!value) confirmMatchesSelection = null }">
             <p class="text-sm">El POS volverá a cotejar {{ confirmMatchesSelection.ids.length }} pagos con Outlook antes de verificarlos.</p>
             <template #footer>

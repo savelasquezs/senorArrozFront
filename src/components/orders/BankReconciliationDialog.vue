@@ -27,7 +27,7 @@
           <div><dt>Valor del comprobante</dt><dd>{{ detail.receipt.amount != null ? formatCurrency(detail.receipt.amount) : 'Sin lectura' }}</dd></div>
           <div><dt>Fecha y hora</dt><dd>{{ [detail.receipt.date, detail.receipt.time].filter(Boolean).join(' · ') || 'Sin lectura' }}</dd></div>
           <div><dt>Referencia</dt><dd class="break-all">{{ detail.receipt.reference || 'Sin lectura' }}</dd></div>
-          <div><dt>Destino</dt><dd>{{ detail.receipt.destinationLastFour && detail.receipt.destinationLastFour !== '?' ? '••' + detail.receipt.destinationLastFour : 'Sin lectura' }}</dd></div>
+          <div><dt>Destino</dt><dd class="break-all">{{ receiptDestination }}</dd></div>
         </dl>
         <fieldset v-if="detail.candidates.length" class="space-y-2">
           <legend class="mb-1 text-sm font-semibold">Abonos con el mismo valor</legend>
@@ -103,7 +103,7 @@ const statusMessages: Record<string, string> = {
   unreadable: 'No se pudieron leer los datos del comprobante.',
   receiptReview: 'Revisa el estado de la operación que muestra el comprobante.',
   courierReview: 'Revisa el chat del domiciliario y vincula la imagen del pedido. Pide más dígitos si hay varios pedidos posibles.',
-  proposed: 'La coincidencia es exacta. Revisa y confirma el abono.',
+  proposed: 'Abono listo para confirmar.',
   review: 'Revisa los candidatos con el mismo importe.',
   conflict: 'Hay evidencia en conflicto. Requiere revisión.',
   duplicateReceipt: 'El comprobante ya se utilizó en otro pago.',
@@ -111,15 +111,26 @@ const statusMessages: Record<string, string> = {
   ineligible: 'Este pago queda en revisión manual.',
   manual: 'Verificado manualmente.',
 }
+const ruleLabels: Record<string, string> = {
+  amountMinute: 'importe y minuto exactos',
+  reference: 'referencia bancaria',
+  amountOneMinute: 'diferencia de un minuto',
+  amountPayerMinutes: 'pagador coincidente con diferencia de dos a tres minutos',
+  amountSourceMinutes: 'cuenta de origen coincidente con diferencia de cuatro a cinco minutos',
+}
+const receiptDestination = computed(() => {
+  const receipt = detail.value?.receipt
+  if (receipt?.destinationKey) return `Llave @${receipt.destinationKey.replace(/^@/, '')}`
+  const digits = receipt?.destinationLastFour
+  return digits && digits !== '?' ? `••${digits}` : 'Sin lectura'
+})
 const statusLabel = computed(() => {
   const value = detail.value
   if (value?.status === 'amountMismatch' && value.receipt?.amount != null && props.payment)
     return `El comprobante muestra ${formatCurrency(value.receipt.amount)} y el pago registrado es de ${formatCurrency(props.payment.amount)}. Revisa si vinculaste la imagen correcta.`
-  if (value?.status === 'verified') {
-    if (value.rule === 'amountMinute') return 'Verificado por valor y minuto.'
-    if (value.rule === 'reference') return 'Verificado por referencia bancaria.'
-    return 'Abono confirmado manualmente.'
-  }
+  const ruleLabel = value?.rule ? ruleLabels[value.rule] : undefined
+  if (value?.status === 'verified') return ruleLabel ? `Verificado por ${ruleLabel}.` : 'Abono confirmado manualmente.'
+  if (value?.status === 'proposed' && ruleLabel) return `Abono listo para confirmar por ${ruleLabel}.`
   return statusMessages[value?.status ?? ''] ?? ''
 })
 const addressChat = (paymentId?: number, conversationId = detail.value?.conversationId) => {

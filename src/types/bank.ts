@@ -271,6 +271,7 @@ export interface BankReconciliationDetail {
         time?: string | null
         reference?: string | null
         destinationLastFour?: string | null
+        destinationKey?: string | null
     } | null
     candidates: Array<{
         id: number
