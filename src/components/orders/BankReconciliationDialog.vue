@@ -45,6 +45,13 @@
             </span>
           </label>
         </fieldset>
+        <div v-if="canReverifyManually" class="space-y-2 rounded-md border p-3 text-sm">
+          <p>Este pago se desverificó y está pendiente de una nueva confirmación.</p>
+          <label class="flex min-h-11 items-center gap-2">
+            <input v-model="checkedInBank" type="checkbox" :disabled="confirming">
+            Revisé el abono en el banco.
+          </label>
+        </div>
       </template>
     </div>
     <template #footer>
@@ -52,6 +59,8 @@
       <BaseButton v-if="error && !detail" variant="outline" :loading="loading" @click="refresh">Reintentar</BaseButton>
       <BaseButton v-if="detail?.candidates.length && !detail.isVerified" :loading="confirming"
         :disabled="!canConfirm" @click="confirm">Confirmar abono</BaseButton>
+      <BaseButton v-if="canReverifyManually" variant="outline" :disabled="!checkedInBank || confirming"
+        @click="reverifyManually">Verificar manualmente</BaseButton>
     </template>
   </BaseDialog>
 </template>
@@ -64,10 +73,16 @@ import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
 import { useFormatting } from '@/composables/useFormatting'
 import { bankPaymentApi } from '@/services/MainAPI/bankPaymentApi'
+import type { OrderMutationSnapshot } from '@/services/MainAPI/orderMutation'
 import type { BankReconciliationDetail } from '@/types/bank'
 import type { OrderBankPaymentDetail } from '@/types/order'
 
-const props = defineProps<{ payment: OrderBankPaymentDetail | null; orderId?: number; refreshVersion: number }>()
+const props = defineProps<{
+  payment: OrderBankPaymentDetail | null
+  orderId?: number
+  orderSnapshot?: OrderMutationSnapshot
+  refreshVersion: number
+}>()
 const emit = defineEmits<{ close: []; confirmed: [] }>()
 const { formatCurrency } = useFormatting()
 const router = useRouter()
@@ -77,6 +92,7 @@ const selected = ref<number>()
 const error = ref('')
 const loading = ref(false)
 const confirming = ref(false)
+const checkedInBank = ref(false)
 let revision = 0
 
 const statusMessages: Record<string, string> = {
@@ -123,6 +139,23 @@ const courierChatUrl = computed(() => {
     ? addressChat(canLink.value ? props.payment?.id : undefined, id) : ''
 })
 const canConfirm = computed(() => detail.value?.candidates.some(x => x.id === selected.value && x.available))
+const canReverifyManually = computed(() => !!props.orderSnapshot && detail.value?.requiresManualConfirmation === true &&
+  !detail.value.isVerified && !['paymentChanged', 'ineligible'].includes(detail.value.status))
+
+async function reverifyManually() {
+  if (!props.payment || !canReverifyManually.value || !checkedInBank.value || confirming.value) return
+  confirming.value = true
+  try {
+    await bankPaymentApi.verifyBankPayment(props.payment.id, undefined, props.orderSnapshot)
+    checkedInBank.value = false
+    emit('confirmed')
+    await refresh()
+  } catch (failure) {
+    error.value = failure instanceof Error ? failure.message : 'No se pudo verificar el pago.'
+  } finally {
+    confirming.value = false
+  }
+}
 
 async function refresh() {
   const id = props.payment?.id
@@ -160,6 +193,7 @@ watch(() => props.payment?.id, id => {
   ++revision
   loading.value = false
   selected.value = undefined
+  checkedInBank.value = false
   detail.value = null
   error.value = ''
   if (id) void refresh()

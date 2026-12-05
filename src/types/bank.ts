@@ -263,6 +263,7 @@ export interface BankReconciliationDetail {
     receiptSource?: 'customer' | 'courier' | null
     messageId?: number | null
     isVerified: boolean
+    requiresManualConfirmation?: boolean
     verifiedAt?: string | null
     receipt?: {
         amount?: number | null

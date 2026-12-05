@@ -426,7 +426,8 @@
         />
 
         <BankReconciliationDialog v-if="reconciliationTarget" :payment="reconciliationTarget.payment"
-            :order-id="reconciliationTarget.orderId" :refresh-version="reconciliationRevision"
+            :order-id="reconciliationTarget.orderId" :order-snapshot="reconciliationTarget.order"
+            :refresh-version="reconciliationRevision"
             @close="reconciliationTarget = null" @confirmed="refreshBankVerification" />
 
         <BaseDialog v-model="showTransferVerificationDialog" title="Verificar transferencias" size="sm">
@@ -465,6 +466,7 @@
                     <strong class="text-gray-900">{{ transferVerificationDate.split('-').reverse().join('/') }}</strong>
                     en <strong class="text-gray-900">{{ transferVerificationBankName }}</strong>.
                 </p>
+                <p>Los pagos quedarán pendientes de una nueva confirmación.</p>
                 <p v-if="bulkUnverifyCountLoading" class="text-gray-500">Consultando cantidad...</p>
                 <p v-else-if="bulkUnverifyCount !== null" class="font-medium text-amber-700">
                     Transferencias que serán afectadas: {{ bulkUnverifyCount }}
@@ -919,7 +921,7 @@ const dateFilters = useSessionViewState('orders:dates', {
 
 const isTransferVerificationMode = ref(false)
 const reconciliationBanks = ref<number[]>([])
-const reconciliationTarget = ref<{ orderId: number; payment: OrderBankPaymentDetail } | null>(null)
+const reconciliationTarget = ref<{ orderId: number; order: OrderListItem; payment: OrderBankPaymentDetail } | null>(null)
 const reconciliationRevision = ref(0)
 const reconciliationRun = ref<BankReconciliationRunStatus | null>(null)
 const reconciliationRunError = ref(false)
@@ -944,7 +946,7 @@ async function connectOutlook() {
 }
 
 function openBankReconciliation(order: OrderListItem, payment: OrderBankPaymentDetail) {
-    reconciliationTarget.value = { orderId: order.id, payment }
+    reconciliationTarget.value = { orderId: order.id, order, payment }
 }
 
 async function loadReconciliationBanks() {

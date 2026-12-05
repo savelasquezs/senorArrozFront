@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
     listBankPayments: vi.fn(), unverifyByDate: vi.fn(), reconciliationBanks: vi.fn(),
     outlookStatus: vi.fn(),
     requestReconciliationRun: vi.fn(), getReconciliationRun: vi.fn(),
+    getReconciliation: vi.fn(), verifyBankPayment: vi.fn(),
     search: vi.fn(), deliverymen: vi.fn(), branches: vi.fn(), options: vi.fn(), payment: vi.fn(), toast: vi.fn(), replace: vi.fn(),
     changes: {
         changed: null as null | ((event: any) => void),
@@ -25,7 +26,10 @@ const mocks = vi.hoisted(() => ({
 const state = reactive({ role: 'Cashier', branchId: 1, query: {} as Record<string, string> })
 const localBanks = [{ id: 101, name: 'Banco Origen', branchId: 1, active: true }]
 const localApps = [{ id: 301, name: 'App Origen', branchId: 1, active: true }]
-vi.mock('vue-router', () => ({ useRoute: () => ({ get query() { return state.query } }), useRouter: () => ({ replace: mocks.replace }) }))
+vi.mock('vue-router', () => ({
+    useRoute: () => ({ get query() { return state.query } }),
+    useRouter: () => ({ replace: mocks.replace, resolve: () => ({ href: '/whatsapp' }) }),
+}))
 vi.mock('@/store/auth', () => ({ useAuthStore: () => ({
     get userRole() { return state.role },
     get branchId() { return state.branchId },
@@ -44,6 +48,8 @@ vi.mock('@/services/MainAPI/bankPaymentApi', () => ({ bankPaymentApi: {
     getOutlookStatus: mocks.outlookStatus,
     requestReconciliationRun: mocks.requestReconciliationRun,
     getReconciliationRun: mocks.getReconciliationRun,
+    getReconciliation: mocks.getReconciliation,
+    verifyBankPayment: mocks.verifyBankPayment,
     unverifyBankPaymentsByDate: mocks.unverifyByDate,
 } }))
 vi.mock('@/composables/useSignalR', () => ({ useSignalR: () => ({ on: vi.fn() }) }))
@@ -515,4 +521,29 @@ it('programs pending transfers by Colombian date and displays the persisted run 
     expect(mocks.requestReconciliationRun).toHaveBeenCalledWith(101, run.date)
     expect(wrapper.text()).toContain('2 listos')
     expect(wrapper.text()).toContain('3 en revisión')
+})
+
+it('offers manual confirmation of a reopened payment after the cashier checks the bank', async () => {
+    const payment = { id: 8, bankId: 101, amount: 10000, isVerified: false } as import('@/types/order').OrderBankPaymentDetail
+    const orderSnapshot = { id: 10, managementVersion: 7 }
+    const detail = { enabled: true, status: 'waitingAlert', isVerified: false, requiresManualConfirmation: true, candidates: [] }
+    mocks.getReconciliation.mockResolvedValue(detail)
+    mocks.verifyBankPayment.mockResolvedValue(undefined)
+    wrapper = shallowMount(BankReconciliationDialog, {
+        props: { payment, orderId: 10, orderSnapshot, refreshVersion: 0 },
+        global: { stubs: {
+            BaseDialog: { template: '<div><slot /><slot name="footer" /></div>' },
+            BaseButton: { props: ['disabled'], template: '<button :disabled="disabled"><slot /></button>' },
+        } },
+    })
+    await flushPromises()
+
+    const button = wrapper.findAll('button').find(b => b.text() === 'Verificar manualmente')!
+    expect(button.attributes('disabled')).toBeDefined()
+    await wrapper.get('input[type=checkbox]').setValue(true)
+    mocks.getReconciliation.mockResolvedValue({ ...detail, isVerified: true, requiresManualConfirmation: false })
+    await button.trigger('click')
+    await flushPromises()
+    expect(mocks.verifyBankPayment).toHaveBeenCalledWith(8, undefined, orderSnapshot)
+    expect(wrapper.emitted('confirmed')).toHaveLength(1)
 })
