@@ -264,7 +264,7 @@
                                     <BankPaymentMatches v-if="!payment.isVerified && props.reconciliationBanks?.includes(payment.bankId) &&
                                         showVerifyBankAction(order)" :payment="payment"
                                         :refresh-version="props.reconciliationRevision ?? 0"
-                                        @confirmed="emit('bank-reconciliation-confirmed', payment.id)" />
+                                        @confirmed="emit('bank-reconciliation-confirmed', payment.id, $event)" />
                                 </div>
                             </div>
 
@@ -424,7 +424,7 @@ const emit = defineEmits<{
     'assign-delivery': [order: OrderListItem]
     'edit-type': [order: OrderListItem]
     'verify-bank-payment': [order: OrderListItem, payment: OrderBankPaymentDetail]
-    'bank-reconciliation-confirmed': [paymentId: number]
+    'bank-reconciliation-confirmed': [paymentId: number, alertId: number]
     'settle-app-payment': [order: OrderListItem, payment: OrderAppPaymentDetail]
     'edit-bank-payment': [order: OrderListItem, payment: OrderBankPaymentDetail]
     'remove-bank-payment': [order: OrderListItem, payment: OrderBankPaymentDetail]

@@ -5,6 +5,7 @@
     <template #trigger>
       <BanknotesIcon class="size-4" aria-hidden="true" /> Transf. sin asignar
     </template>
+    <template #default="{ close }">
     <div>
       <header class="sticky top-0 border-b border-slate-100 bg-slate-50 px-4 py-3">
         <div class="flex items-center justify-between gap-2">
@@ -22,14 +23,20 @@
       <p v-else-if="loading && !result" role="status" class="px-4 py-4 text-xs text-slate-600">Consultando abonos…</p>
       <p v-else-if="!result?.items.length" role="status" class="px-4 py-4 text-xs text-slate-600">No quedan abonos sin asignar en esta fecha.</p>
       <template v-else>
-        <ul class="divide-y divide-slate-100 px-4" :aria-busy="loading">
-          <li v-for="item in result.items" :key="item.id" class="flex items-center gap-2.5 py-2.5">
-            <time :datetime="item.time" class="rounded-md bg-slate-100 px-1.5 py-1 text-xs font-medium tabular-nums text-slate-700">{{ item.time }}</time>
-            <div class="min-w-0 flex-1">
-              <p class="truncate text-xs font-medium">{{ item.payer || 'Pagador sin identificar' }}</p>
-              <p class="text-xs text-slate-600">{{ formats[item.format] ?? 'Transferencia' }}</p>
-            </div>
-            <span class="shrink-0 text-xs font-semibold tabular-nums">{{ formatCurrency(item.amount) }}</span>
+        <ul class="divide-y divide-slate-100 px-2 py-1" :aria-busy="loading">
+          <li v-for="item in result.items" :key="item.id">
+            <button type="button" class="flex w-full items-center gap-2.5 rounded-md px-2 py-2.5 text-left transition-colors hover:bg-emerald-50 aria-pressed:bg-emerald-100 focus-visible:outline-2 focus-visible:outline-emerald-600"
+              :aria-pressed="selectedId === item.id"
+              :aria-label="'Buscar pedidos pendientes de ' + formatCurrency(item.amount) + ', abono de ' + (item.payer || 'pagador sin identificar') + ' a las ' + item.time"
+              @click="emit('select', item); close()">
+              <time :datetime="item.time" class="rounded-md bg-slate-100 px-1.5 py-1 text-xs font-medium tabular-nums text-slate-700">{{ item.time }}</time>
+              <span class="min-w-0 flex-1">
+                <span class="block truncate text-xs font-medium">{{ item.payer || 'Pagador sin identificar' }}</span>
+                <span class="block text-xs text-slate-600">{{ formats[item.format] ?? 'Transferencia' }}</span>
+              </span>
+              <span class="shrink-0 text-xs font-semibold tabular-nums">{{ formatCurrency(item.amount) }}</span>
+              <MagnifyingGlassIcon class="size-3.5 shrink-0 text-emerald-700" aria-hidden="true" />
+            </button>
           </li>
         </ul>
         <div v-if="result.totalPages > 1" class="sticky bottom-0 flex items-center justify-between gap-2 border-t border-slate-100 bg-white px-3 py-2 text-xs">
@@ -41,19 +48,21 @@
         </div>
       </template>
     </div>
+    </template>
   </BaseHoverPanel>
 </template>
 
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { BanknotesIcon } from '@heroicons/vue/24/outline'
+import { BanknotesIcon, MagnifyingGlassIcon } from '@heroicons/vue/24/outline'
 import BaseHoverPanel from '@/components/ui/BaseHoverPanel.vue'
 import { useFormatting } from '@/composables/useFormatting'
 import { bankPaymentApi } from '@/services/MainAPI/bankPaymentApi'
 import type { UnassignedBankAlert } from '@/types/bank'
 import type { PagedResult } from '@/types/common'
 
-const props = defineProps<{ bankId: number; bankName: string; date: string; refreshVersion: number }>()
+const props = defineProps<{ bankId: number; bankName: string; date: string; refreshVersion: number; selectedId?: number }>()
+const emit = defineEmits<{ select: [alert: UnassignedBankAlert] }>()
 const { formatCurrency } = useFormatting()
 const formats: Record<string, string> = { direct: 'Directa', key: 'Por llave', qr: 'QR' }
 const result = ref<PagedResult<UnassignedBankAlert> | null>(null)

@@ -480,6 +480,7 @@ it('uses the selected Colombian day for pending transfers and bulk unverificatio
     mocks.search.mockResolvedValue(paged([{ ...local, bankPayments: [previousDay, selectedDay, nextDay] }]))
     mocks.listBankPayments.mockResolvedValue({ totalCount: 2 })
     mocks.unverifyByDate.mockResolvedValue({ count: 2 })
+    mocks.reconciliationBanks.mockResolvedValue([101])
     mountView(); await flushPromises()
 
     const click = async (label: string) => {
@@ -505,8 +506,10 @@ it('uses the selected Colombian day for pending transfers and bulk unverificatio
     expect(mocks.listBankPayments).toHaveBeenCalledWith({ ...dates, verified: true, page: 1, pageSize: 1 })
     expect(wrapper.text()).toContain('12/10/2026')
     expect(mocks.unverifyByDate).not.toHaveBeenCalled()
+    mocks.getReconciliationRun.mockClear()
     await click('Confirmar')
     expect(mocks.unverifyByDate).toHaveBeenCalledWith(101, '2026-10-12')
+    expect(mocks.getReconciliationRun).toHaveBeenCalledWith(101, '2026-10-12', expect.any(AbortSignal))
 })
 
 it('programs pending transfers by Colombian date and displays the persisted run summary', async () => {
@@ -703,4 +706,34 @@ it('opens the list of unassigned deposits on hover within the selected bank and 
     await flushPromises()
     expect(mocks.getUnassignedAlerts).toHaveBeenCalledWith(101, '2026-10-12', 1, expect.any(AbortSignal))
     expect(wrapper.get('time').text()).toBe('13:57')
+    await wrapper.get('button[aria-pressed]').trigger('click')
+    expect(wrapper.emitted('select')).toEqual([[{ id: 1, amount: 48000, time: '13:57', format: 'direct' }]])
+    expect(wrapper.get('[aria-label="Transferencias sin asignar"]').attributes('aria-expanded')).toBe('false')
+})
+
+it('filters the verification workspace by exact amount and includes orders without a registered transfer', async () => {
+    const date = '2026-10-12'
+    const alert = { id: 7, amount: 30000, time: '13:57', format: 'direct' }
+    mocks.reconciliationBanks.mockResolvedValue([101])
+    mocks.search.mockImplementation(async body => paged(body.transferMatchAmount === alert.amount ? [local] : []))
+    mountView()
+    await flushPromises()
+    await clickTab('Verificar transferencias')
+    wrapper.findAllComponents(BaseSelect).find(select => select.props('label') === 'Banco')!
+        .vm.$emit('update:modelValue', 101)
+    wrapper.findAllComponents(BaseInput).find(input => input.props('type') === 'date')!
+        .vm.$emit('update:modelValue', date)
+    await flushPromises()
+    await clickTab('Revisar manualmente')
+
+    wrapper.getComponent(UnassignedBankAlerts).vm.$emit('select', alert)
+    await flushPromises()
+    expect(mocks.search).toHaveBeenLastCalledWith(expect.objectContaining({
+        transferMatchAmount: 30000, transferVerificationMode: true, bankId: 101, fromDate: date, toDate: date,
+    }), expect.any(AbortSignal))
+    expect(wrapper.getComponent(OrdersTable).props('orders')).toEqual([local])
+    expect(wrapper.text()).toContain('Salir de verificación')
+    await wrapper.get('button[aria-label^="Quitar filtro de"]').trigger('click')
+    await flushPromises()
+    expect(mocks.search.mock.lastCall?.[0]).not.toHaveProperty('transferMatchAmount')
 })
