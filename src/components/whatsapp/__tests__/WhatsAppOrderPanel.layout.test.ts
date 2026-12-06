@@ -44,7 +44,7 @@ it('keeps conversation controls in the chat header and gives the editor its comp
   expect(saveTarget.querySelector('[role="status"]')?.textContent).toContain('No se pudo guardar')
   expect(wrapper.text()).not.toContain('Línea:')
   expect(wrapper.text()).not.toContain('Prepara:')
-  expect(wrapper.text()).toContain('Pedidos anteriores')
+  expect(wrapper.find('[aria-label="Pedidos de hoy"]').exists()).toBe(false)
   expect(wrapper.text()).toContain('Descartar borrador')
   expect(wrapper.find('[data-test="existing-order-editor"]').exists()).toBe(true)
   const select = target.querySelector('select')!
