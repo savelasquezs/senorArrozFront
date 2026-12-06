@@ -129,7 +129,15 @@
                                     <UnassignedBankAlerts v-if="reconciliationRunKey && bankFilterId != null"
                                         :key="reconciliationRunKey" :bank-id="bankFilterId"
                                         :bank-name="activeTransferBankName ?? 'Banco'" :date="dateFilters.fromDate"
-                                        :refresh-version="reconciliationRevision" />
+                                        :refresh-version="reconciliationRevision" :selected-id="selectedUnassignedAlert?.id"
+                                        @select="filterByUnassignedAlert" />
+                                    <button v-if="selectedUnassignedAlert" type="button"
+                                        class="inline-flex min-h-8 items-center gap-1.5 rounded-md bg-emerald-100 px-2.5 text-xs font-semibold text-emerald-950 hover:bg-emerald-200 focus-visible:outline-2 focus-visible:outline-emerald-600"
+                                        :aria-label="'Quitar filtro de ' + formatCurrency(selectedUnassignedAlert.amount)"
+                                        @click="filterByUnassignedAlert(null)">
+                                        {{ formatCurrency(selectedUnassignedAlert.amount) }} · {{ selectedUnassignedAlert.time }}
+                                        <XMarkIcon class="size-3.5" aria-hidden="true" />
+                                    </button>
                                     <span v-if="!reconciliationProgress && reconciliationRun && (!reconciliationRun.scanned || reconciliationRun.confirming)"
                                         class="px-1 text-xs" role="status">Procesando…</span>
                                 </div>
@@ -705,7 +713,7 @@ import { bankPaymentApi, type OutlookReconciliationStatus } from '@/services/Mai
 import { appPaymentApi } from '@/services/MainAPI/appPaymentApi'
 import { requestActualSettlementAmount } from '@/helpers/appPaymentSettlement'
 import { appPaymentIsSettled } from '@/utils/orderListPayments'
-import type { BankPayment, BankReconciliationRunStatus } from '@/types/bank'
+import type { BankPayment, BankReconciliationRunStatus, UnassignedBankAlert } from '@/types/bank'
 import BankReconciliationProgressDialog from '@/components/orders/BankReconciliationProgressDialog.vue'
 import { useBanksStore } from '@/store/banks'
 import { useAppsStore } from '@/store/apps'
@@ -944,6 +952,7 @@ const reconciliationBanks = ref<number[]>([])
 const reconciliationRevision = ref(0)
 const reconciliationRun = ref<BankReconciliationRunStatus | null>(null)
 const reconciliationFilter = ref<'verified' | 'pending' | null>(null)
+const selectedUnassignedAlert = ref<UnassignedBankAlert | null>(null)
 const pendingTransferIds = computed(() => {
     const ids = reconciliationRun.value?.paymentIds
     return ids ? [...ids.pending, ...ids.review, ...ids.ready].sort((a, b) => a - b) : []
@@ -952,7 +961,7 @@ const reconciliationFilters = computed(() => [
     { key: 'verified' as const, label: 'verificados', count: reconciliationRun.value?.verified ?? 0 },
     { key: 'pending' as const, label: 'pendientes', count: pendingTransferIds.value.length },
 ])
-const filteredTransferIds = computed(() => reconciliationFilter.value === 'verified'
+const filteredTransferIds = computed(() => selectedUnassignedAlert.value ? undefined : reconciliationFilter.value === 'verified'
     ? reconciliationRun.value?.paymentIds?.verified ?? []
     : reconciliationFilter.value === 'pending' ? pendingTransferIds.value : undefined)
 const reconciliationRunError = ref(false)
@@ -1007,7 +1016,9 @@ async function loadReconciliationBanks() {
     }
 }
 
-function refreshBankVerification(paymentId?: number) {
+function refreshBankVerification(paymentId?: number, alertId?: number) {
+    if (alertId != null && selectedUnassignedAlert.value?.id === alertId)
+        selectedUnassignedAlert.value = null
     if (paymentId != null) {
         const payment = orders.value.flatMap(order => order.bankPayments).find(item => item.id === paymentId)
         if (payment) payment.isVerified = true
@@ -1124,6 +1135,7 @@ watch(reconciliationRunKey, key => {
     reconciliationRun.value = null
     reconciliationRunError.value = false
     reconciliationFilter.value = null
+    selectedUnassignedAlert.value = null
     if (reconciliationProgress.value && reconciliationProgress.value.key !== key)
         reconciliationProgress.value = null
     void refreshReconciliationRun()
@@ -1131,7 +1143,18 @@ watch(reconciliationRunKey, key => {
 
 function setReconciliationFilter(key: 'verified' | 'pending') {
     currentPage.value = 1
-    reconciliationFilter.value = reconciliationFilter.value === key ? null : key
+    const alreadySelected = !selectedUnassignedAlert.value && reconciliationFilter.value === key
+    selectedUnassignedAlert.value = null
+    reconciliationFilter.value = alreadySelected ? null : key
+    refreshReconciliationOrders.cancel()
+    void fetchOrders()
+}
+
+function filterByUnassignedAlert(alert: UnassignedBankAlert | null) {
+    selectedUnassignedAlert.value = alert
+    if (alert) filters.value.totalQuery = ''
+    reconciliationFilter.value = 'pending'
+    currentPage.value = 1
     refreshReconciliationOrders.cancel()
     void fetchOrders()
 }
@@ -1284,7 +1307,7 @@ const isTransferInRange = (payment: OrderBankPaymentDetail) => {
 const isPendingTransferInRange = (payment: OrderBankPaymentDetail) => !payment.isVerified && isTransferInRange(payment)
 
 const displayedOrders = computed<OrderListItem[]>(() => {
-    if (!isTransferVerificationMode.value) {
+    if (!isTransferVerificationMode.value || selectedUnassignedAlert.value) {
         return orders.value
     }
 
@@ -1571,6 +1594,7 @@ const fetchOrders = async (options: { background?: boolean } = {}): Promise<Orde
             bankId: bankFilterId.value,
             transferVerificationMode: isTransferVerificationMode.value,
             transferPaymentIds: isTransferVerificationMode.value ? filteredTransferIds.value : undefined,
+            transferMatchAmount: isTransferVerificationMode.value ? selectedUnassignedAlert.value?.amount : undefined,
             appId: appFilterId.value,
             appPaymentsUnsettledOnly: appUnsettledOnly.value,
             search: combinedSearch,
@@ -1764,6 +1788,7 @@ const startTransferVerification = async (loadOrders = true) => {
     showTransferVerificationDialog.value = false
     isTransferVerificationMode.value = true
     reconciliationFilter.value = null
+    selectedUnassignedAlert.value = null
     bankFilterId.value = bankId
     filters.value = {
         totalQuery: '',
@@ -1806,7 +1831,8 @@ async function requestReconciliationRun() {
         }
         reconciliationProgress.value.requestedAt = run.requestedAt ?? null
         await startTransferVerification(false)
-        if (!reconciliationRun.value) reconciliationRun.value = run
+        stopRunRefresh()
+        reconciliationRun.value = run
         observeReconciliationProgress(run, key)
         void refreshReconciliationRun()
     } catch {
@@ -1855,9 +1881,12 @@ const confirmBulkUnverify = async () => {
     bulkUnverifyLoading.value = true
     try {
         const result = await bankPaymentApi.unverifyBankPaymentsByDate(bankId, transferVerificationDate.value)
-        success('Transferencias desverificadas', 4000, `${result.count} transferencia(s) fueron desverificadas`)
+        success('Transferencias desverificadas', 6000, `${result.count} transferencia(s) fueron desverificadas. Usa Procesar pendientes para iniciar otro lote.`)
         showBulkUnverifyDialog.value = false
-        await startTransferVerification()
+        await startTransferVerification(false)
+        stopRunRefresh()
+        reconciliationRevision.value++
+        await Promise.all([refreshReconciliationRun(), fetchOrders({ background: true })])
     } catch (err: any) {
         error('Error al desverificar transferencias', err.message || 'No se pudieron desverificar las transferencias')
     } finally {

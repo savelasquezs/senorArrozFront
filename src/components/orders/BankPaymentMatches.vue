@@ -41,7 +41,7 @@ import type { BankReconciliationDetail } from '@/types/bank'
 import type { OrderBankPaymentDetail } from '@/types/order'
 
 const props = defineProps<{ payment: OrderBankPaymentDetail; refreshVersion: number }>()
-const emit = defineEmits<{ confirmed: [] }>()
+const emit = defineEmits<{ confirmed: [alertId: number] }>()
 const { formatCurrency } = useFormatting()
 const toast = useToast()
 const detail = ref<BankReconciliationDetail | null>(null)
@@ -78,7 +78,7 @@ async function assign(alertId: number, close: () => void) {
     await bankPaymentApi.confirmReconciliation(props.payment.id, alertId)
     close()
     toast.success('Pago verificado', 5000)
-    emit('confirmed')
+    emit('confirmed', alertId)
   } catch (failure) {
     toast.error(failure instanceof Error ? failure.message : 'No se pudo asignar el abono.')
     await load()
