@@ -811,24 +811,15 @@ async function sendWhatsAppConfirmation() {
     }
 }
 
-function resolveDraftAnchorDate(order: DraftOrder): Date | null {
-    const source = order?.prepareAt ?? order?.createdAt ?? null
-    if (!source) return null
-    const date = source instanceof Date ? source : new Date(source)
-    return Number.isNaN(date.getTime()) ? null : date
-}
-
 async function loadDuplicateCustomerOrderDateConflicts(order: DraftOrder): Promise<CustomerOrderDateConflictItem[]> {
     if (!order?.customerId) return []
-    const anchorDate = resolveDraftAnchorDate(order)
-    if (!anchorDate) return []
-    const compareByPrepareAt = !!order?.prepareAt
+    const targetDate = order.prepareAt ? new Date(order.prepareAt) : new Date()
+    if (Number.isNaN(targetDate.getTime())) return []
     isCheckingDuplicateOrderDate.value = true
     try {
         return await findCustomerOrdersOnSameBusinessDate({
             customerId: Number(order.customerId),
-            targetDate: anchorDate,
-            compareByPrepareAt,
+            targetDate,
         })
     } finally {
         isCheckingDuplicateOrderDate.value = false

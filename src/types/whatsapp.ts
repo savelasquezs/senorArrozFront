@@ -317,6 +317,7 @@ export interface WhatsAppConversation {
   labels?: string[]
   commercialStatus?: string
   commercialOrderId?: number | null
+  commercialOrderDate?: string | null
   senderLine?: string | null
   attentionRevision?: number
   needsHumanResponse?: boolean
@@ -543,11 +544,10 @@ export interface WhatsAppInboxLabel {
 export type WhatsAppInboxSummary = Record<WhatsAppInboxKey, { pendingOrders: number; unreadConversations: number }>
 export type WhatsAppAttentionAction = 'take' | 'takeover' | 'force-take' | 'release' | 'transfer' | 'return-to-ai' | 'pause-ai' | 'request-human' | 'close' | 'reopen'
 
-export interface WhatsAppCommercialHistoryEntry {
-  id: number
-  orderId: number | null
-  createdAt: string
-  completedAt: string | null
+export interface WhatsAppCommercialOrder {
+  orderId: number
+  orderDate: string
+  status: import('./order').OrderStatus
 }
 
 export interface WhatsAppCommercialDraft {
@@ -560,6 +560,7 @@ export interface WhatsAppCommercialDraft {
   order: import('./order').CreateOrderDto
   editor: import('./order').DraftOrder | null
   orderId: number | null
+  orderDate?: string | null
   checkoutId: string | null
   confirmationStatus: string | null
   confirmationError: string | null

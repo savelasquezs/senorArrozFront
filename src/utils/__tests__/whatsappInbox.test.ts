@@ -20,12 +20,15 @@ function conversation(overrides: Partial<WhatsAppConversation>): WhatsAppConvers
 
 describe('WhatsApp inbox sections', () => {
   it('sorts by activity while keeping the commercial status available', () => {
-    const managed = conversation({ id: 1, commercialStatus: 'order_taken', commercialOrderId: 91, lastMessageAt: '2026-11-05T15:00:00Z' })
+    const managed = conversation({ id: 1, commercialStatus: 'order_taken', commercialOrderId: 91,
+      commercialOrderDate: new Date().toISOString(), lastMessageAt: '2026-11-05T15:00:00Z' })
     const pending = conversation({ id: 2, commercialStatus: 'in_progress', lastMessageAt: '2026-11-01T15:00:00Z' })
     const waiting = conversation({ id: 3, commercialStatus: 'waiting_customer', lastMessageAt: '2026-11-02T15:00:00Z' })
     expect(buildWhatsAppInboxSections([managed, waiting, pending], 7, 1, false)[0].conversations.map(c => c.id)).toEqual([1, 3, 2])
     expect(commercialGroup(waiting)).toBe('Esperando cliente')
     expect(commercialLabel(managed)).toBe('Pedido tomado · #91')
+    managed.commercialOrderDate = '2020-11-05T15:00:00Z'
+    expect(commercialLabel(managed)).toBe('Sin iniciar')
     managed.needsHumanResponse = true
     expect(commercialGroup(managed)).toBe('Requieren acción')
     expect(managed.commercialOrderId).toBe(91)

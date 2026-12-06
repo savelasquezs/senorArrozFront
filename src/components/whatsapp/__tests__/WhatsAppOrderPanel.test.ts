@@ -15,7 +15,7 @@ import { UserRole } from '@/types/auth'
 
 const api = vi.hoisted(() => ({
   getCommercialDraft: vi.fn(), startCommercialDraft: vi.fn(), saveCommercialDraft: vi.fn(),
-  commercialDraftAction: vi.fn(), getCommercialHistory: vi.fn(),
+  commercialDraftAction: vi.fn(), getTodayCommercialOrders: vi.fn(),
 }))
 const details = vi.hoisted(() => ({ fetchDetail: vi.fn() }))
 const customer = vi.hoisted(() => ({ getCustomerById: vi.fn(), getCustomerAddresses: vi.fn() }))
@@ -40,6 +40,7 @@ let pinia: ReturnType<typeof createPinia>
 let editor: ReturnType<typeof useOrderEditorStore>
 let shared: WhatsAppCommercialDraft
 let wrapper: VueWrapper | undefined
+let today: string
 function session(): WhatsAppCommercialDraft {
   return {
     sessionId: 81, conversationId: 44, version: 3,
@@ -54,13 +55,14 @@ beforeEach(() => {
   pinia = createPinia()
   setActivePinia(pinia)
   vi.resetAllMocks()
+  today = new Date().toISOString()
   shared = session()
   api.getCommercialDraft.mockImplementation(async () => ({ data: shared }))
   api.saveCommercialDraft.mockResolvedValue({ data: { ...shared, version: 4 } })
-  api.getCommercialHistory.mockResolvedValue({ data: [] })
+  api.getTodayCommercialOrders.mockResolvedValue({ data: [] })
   details.fetchDetail.mockImplementation(async (id: number) => ({ id }))
   api.commercialDraftAction.mockImplementation(async (_id, action) => {
-    shared = { ...shared, status: 'completed', orderId: 501, confirmationStatus: action === 'retry-message' ? 'sent' : null }
+    shared = { ...shared, status: 'completed', orderId: 501, orderDate: today, confirmationStatus: action === 'retry-message' ? 'sent' : null }
     return { data: shared }
   })
   customer.getCustomerById.mockResolvedValue({ data: { id: 12, name: 'Cliente', addresses: [] } })
@@ -111,7 +113,7 @@ it('confirms the shared order in one click and preserves the POS draft', async (
 it('recovers an already persisted order after a confirmation timeout', async () => {
   await panel()
   api.commercialDraftAction.mockImplementationOnce(async () => {
-    shared = { ...shared, status: 'completed', orderId: 501 }
+    shared = { ...shared, status: 'completed', orderId: 501, orderDate: today }
     throw new Error('timeout')
   })
   await click('Confirmar pedido')
@@ -125,19 +127,11 @@ it('blocks the editor for an observer', async () => {
   expect(api.commercialDraftAction).not.toHaveBeenCalled()
 })
 
-it('opens a previous order and discards only the active attempt when explicitly confirmed', async () => {
-  api.getCommercialHistory.mockResolvedValue({ data: [
-    { id: 81, orderId: null, createdAt: '2026-11-19T12:00:00Z' },
-    { id: 80, orderId: 501, createdAt: '2026-11-18T12:00:00Z' },
-  ] })
+it('opens another order from today and discards only the active attempt when explicitly confirmed', async () => {
+  api.getTodayCommercialOrders.mockResolvedValue({ data: [{ orderId: 501, orderDate: today, status: 'delivered' }] })
   api.commercialDraftAction.mockResolvedValue({ data: { ...shared, status: 'cancelled', commercialStatus: 'no_sale', version: 4 } })
   const view = await panel()
-  const row = view.get('.order-history details')
-  ;(row.element as HTMLDetailsElement).open = true
-  await row.trigger('toggle')
-  await flushPromises()
-  await row.get('li button').trigger('click')
-  await flushPromises()
+  await click('Pedido #501')
   expect(details.fetchDetail).toHaveBeenCalledExactlyOnceWith(501)
   expect(useOrdersDataStore().current?.id).toBe(501)
   expect(editor.currentOrder?.orderItems[0]?.quantity).toBe(2)
@@ -178,19 +172,51 @@ it('loads the latest saved draft when taking over and locks it when reassigned',
   expect(view.get('fieldset').attributes('disabled')).toBeDefined()
 })
 
-it('starts a new versioned attempt after a confirmed order', async () => {
-  shared = { ...shared, status: 'completed', orderId: 501 }
+it('warns before starting a new attempt after a confirmed order from today', async () => {
+  shared = { ...shared, status: 'completed', orderId: 501, orderDate: today }
   api.startCommercialDraft.mockResolvedValue({ data: { ...session(), sessionId: 82,
     order: { ...session().order, orderDetails: [] } } })
   await panel()
   await click('Nuevo pedido')
+  expect(wrapper!.get('[role="dialog"]').text()).toContain('El cliente ya tiene el pedido #501 de hoy.')
   await click('Iniciar nuevo pedido')
   expect(api.startCommercialDraft).toHaveBeenCalledWith(44, { sessionId: 81, expectedVersion: 3, attentionVersion: 6 })
   expect(editor.currentOrder?.orderItems).toEqual([])
 })
 
+it('omits previous and future orders and shows the order from POS for today', async () => {
+  const old = '2020-11-18T12:00:00Z'
+  shared = { ...shared, status: 'completed', orderId: 501, orderDate: old }
+  api.startCommercialDraft.mockResolvedValue({ data: { ...session(), sessionId: 82,
+    order: { ...session().order, orderDetails: [] } } })
+  api.getTodayCommercialOrders.mockResolvedValue({ data: [
+    { orderId: 601, orderDate: today, status: 'taken' },
+    { orderId: 501, orderDate: old, status: 'delivered' },
+    { orderId: 701, orderDate: '2080-11-18T12:00:00Z', status: 'taken' },
+  ] })
+  const view = await panel({ customerId: 12 })
+  expect(api.startCommercialDraft).toHaveBeenCalledExactlyOnceWith(44, {
+    sessionId: 81, expectedVersion: 3, attentionVersion: 6,
+  })
+  expect(editor.currentOrder?.orderItems).toEqual([])
+  expect(view.get('[aria-label="Pedidos de hoy"]').text()).toContain('Pedido #601')
+  expect(view.text()).not.toContain('#501')
+  expect(view.text()).not.toContain('#701')
+  expect(view.find('[role="dialog"]').exists()).toBe(false)
+  await click('Pedido #601')
+  expect(details.fetchDetail).toHaveBeenCalledExactlyOnceWith(601)
+})
+
+it('hides an old order from an advisor who has not taken the chat', async () => {
+  shared = { ...shared, status: 'completed', orderId: 501, orderDate: '2020-11-18T12:00:00Z' }
+  const view = await panel({ assignedUserId: null })
+  expect(view.text()).not.toContain('#501')
+  expect(view.text()).not.toContain('Nuevo pedido')
+  expect(api.startCommercialDraft).not.toHaveBeenCalled()
+})
+
 it('opens the confirmed order even after another order was loaded', async () => {
-  shared = { ...shared, status: 'completed', orderId: 501 }
+  shared = { ...shared, status: 'completed', orderId: 501, orderDate: today }
   const orders = useOrdersDataStore()
   orders.setCurrent({ id: 502 } as OrderDetailView)
   await panel()
@@ -214,7 +240,7 @@ it('restores the preparation branch when the older editor snapshot has no branch
 })
 
 it('retries an eligible message without recreating the confirmed order', async () => {
-  shared = { ...shared, status: 'completed', orderId: 501,
+  shared = { ...shared, status: 'completed', orderId: 501, orderDate: today,
     confirmationStatus: 'failed', confirmationError: 'provider_rejected_retryable' }
   await panel()
   expect(wrapper!.text()).toContain('El pedido ya existe')

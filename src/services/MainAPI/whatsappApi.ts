@@ -1,5 +1,5 @@
 import { generatePosCreationKey } from '@/utils/posCreationKey'
-import type { WhatsAppConversationPage, WhatsAppCommercialDraft, WhatsAppCommercialHistoryEntry, WhatsAppDraftWrite } from '@/types/whatsapp'
+import type { WhatsAppConversationPage, WhatsAppCommercialDraft, WhatsAppCommercialOrder, WhatsAppDraftWrite } from '@/types/whatsapp'
 import { BaseApi } from './baseApi'
 import type { CoexistenceStatus } from '@/composables/useWhatsAppCoexistence'
 import { formatWhatsAppOperationError, resolveWhatsAppOperation } from '@/helpers/whatsappOperation'
@@ -107,8 +107,8 @@ class WhatsAppApi extends BaseApi {
   getCommercialDraft(id: number) {
     return this.get<ApiResponse<WhatsAppCommercialDraft | null>>(`/whatsapp/conversations/${id}/commercial-draft`)
   }
-  getCommercialHistory(id: number) {
-    return this.get<ApiResponse<WhatsAppCommercialHistoryEntry[]>>(`/whatsapp/conversations/${id}/commercial-history`)
+  getTodayCommercialOrders(id: number) {
+    return this.get<ApiResponse<WhatsAppCommercialOrder[]>>(`/whatsapp/conversations/${id}/commercial-orders/today`)
   }
   startCommercialDraft(id: number, request: WhatsAppDraftWrite) {
     return this.post<ApiResponse<WhatsAppCommercialDraft>>(`/whatsapp/conversations/${id}/commercial-draft`, request)

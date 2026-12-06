@@ -1,4 +1,5 @@
 import { generatePosCreationKey } from '@/utils/posCreationKey'
+import { isCommercialOrderToday } from '@/utils/whatsappInbox'
 import { getActivePinia } from 'pinia'
 import { computed, onBeforeUnmount, ref, watch, type Ref } from 'vue'
 import { whatsappApi } from '@/services/MainAPI/whatsappApi'
@@ -188,10 +189,14 @@ export function useWhatsAppCommercialDraft(conversation: Ref<WhatsAppConversatio
       commercialStatus: commercialStatus.value, error: error.value, pendingSave })
   }
 
-  async function ensureFirstDraft(value: WhatsAppCommercialDraft | null, attentionVersion: number) {
-    if (value || !owned.value || disposed || auth.user?.id !== userId
+  async function ensureCurrentDraft(value: WhatsAppCommercialDraft | null, attentionVersion: number) {
+    const outsideToday = value?.status === 'completed' && value.orderId && value.orderDate
+      && !isCommercialOrderToday(value.orderDate)
+    if ((value && !outsideToday) || !owned.value || disposed || auth.user?.id !== userId
       || attentionVersion !== (conversation.value.attentionRevision ?? 0)) return value
-    const result = await whatsappApi.startCommercialDraft(conversationId, { sessionId: 0, expectedVersion: 0, attentionVersion })
+    const result = await whatsappApi.startCommercialDraft(conversationId, {
+      sessionId: value?.sessionId ?? 0, expectedVersion: value?.version ?? 0, attentionVersion,
+    })
     return result.data ?? null
   }
 
@@ -220,7 +225,7 @@ export function useWhatsAppCommercialDraft(conversation: Ref<WhatsAppConversatio
       const prefetched = await preload?.catch(() => undefined)
       const result = prefetched === undefined ? await whatsappApi.getCommercialDraft(conversationId) : { data: prefetched }
       if (epoch !== generation || disposed || auth.user?.id !== userId) return
-      const latest = await ensureFirstDraft(result.data ?? null, attention)
+      const latest = await ensureCurrentDraft(result.data ?? null, attention)
       if (epoch !== generation || disposed || auth.user?.id !== userId) return
       await apply(latest)
       reconciledAt = Date.now(); reconciledAttention = attention
@@ -410,13 +415,14 @@ export function useWhatsAppCommercialDraft(conversation: Ref<WhatsAppConversatio
           if (force && saveState.value === 'pending') mergeCustomerChoice(result.data)
           return
         }
-        const latest = await ensureFirstDraft(result.data ?? null, attention)
+        const latest = await ensureCurrentDraft(result.data ?? null, attention)
         if (disposed || auth.user?.id !== userId || epoch !== generation || attention !== (conversation.value.attentionRevision ?? 0)) return
         if (latest?.sessionId !== current?.sessionId || latest?.version !== current?.version) {
           loading.value = true
           try { await apply(latest) } finally { loading.value = false }
         }
-        else if (latest && current && (latest.confirmationStatus !== current.confirmationStatus || latest.confirmationError !== current.confirmationError))
+        else if (latest && current && (latest.confirmationStatus !== current.confirmationStatus || latest.confirmationError !== current.confirmationError
+          || latest.orderDate !== current.orderDate))
           session.value = latest
         reconciledAt = Date.now(); reconciledAttention = attention
       } finally {

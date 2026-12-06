@@ -680,7 +680,7 @@
             :expected-deliveryman-id="operationalContact.isSharedPhone ? operationalContact.deliverymanId ?? 0 : undefined"
             @manage="manageDeliveryOrder" @contact-customer="openOrderConversation" />
           <KeepAlive :key="editorScope" :max="8">
-            <WhatsAppOrderPanel v-show="!operationalContact || showingCustomerOrder" ref="commercialPanel" :key="`${authStore.user?.id}:${selectedConversation.id}`" :conversation="selectedConversation" :initial-draft="prefetchedDraft"
+            <WhatsAppOrderPanel v-show="!operationalContact || showingCustomerOrder" ref="commercialPanel" :key="`${authStore.user?.id}:${selectedConversation.id}`" :conversation="selectedConversation" :business-day="todayInChat" :initial-draft="prefetchedDraft"
               :controls-target="!operationalContact || showingCustomerOrder ? commercialControlsTarget : null" :save-target="!operationalContact || showingCustomerOrder ? commercialSaveTarget : null"
               :can-send-choices="canSend" :finishing-attention="finishingAttention" @change="commercialChanged" @draft-message="draftOrderMessage" @addresses-sent="addressesSent"
               @link-address-customer="linkAddressCustomer"
@@ -3260,7 +3260,7 @@ function onSearchInput() {
 }
 
 function commercialChanged(draft: WhatsAppCommercialDraft) {
-  const patch = { commercialStatus: draft.commercialStatus, commercialOrderId: draft.orderId }
+  const patch = { commercialStatus: draft.commercialStatus, commercialOrderId: draft.orderId, commercialOrderDate: draft.orderDate }
   const conversation = whatsappStore.conversations.find(conversation => conversation.id === draft.conversationId)
   if (conversation) Object.assign(conversation, patch)
   if (selectedConversation.value?.id === draft.conversationId) Object.assign(selectedConversation.value, patch)
