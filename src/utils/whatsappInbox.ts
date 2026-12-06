@@ -1,4 +1,5 @@
 import type { WhatsAppConversation, WhatsAppInboxKey, WhatsAppInboxLabel, WhatsAppInboxLabelColor, WhatsAppMessage } from '@/types/whatsapp'
+import { defaultBusinessCalendar } from '@/utils/datetime'
 
 export const inboxLabelPalette = {
   violet: { name: 'Morado', style: 'bg-violet-700 text-white' },
@@ -112,8 +113,15 @@ export function commercialGroup(conversation: WhatsAppConversation): string {
   return ['Requieren acción', 'Esperando cliente', 'Gestionados'][commercialPriority(conversation)]!
 }
 export function commercialLabel(conversation: WhatsAppConversation): string {
-  const labels: Record<string, string> = { not_started: 'Sin iniciar', in_progress: 'En proceso', waiting_customer: 'Esperando cliente', order_taken: 'Pedido tomado', no_sale: 'Sin venta / Cancelado' }
+  if (conversation.commercialStatus === 'order_taken' && !isCommercialOrderToday(conversation.commercialOrderDate))
+    return 'Sin iniciar'
+  const labels: Record<string, string> = { not_started: 'Sin iniciar', in_progress: 'En proceso', waiting_customer: 'Esperando cliente',
+    order_taken: 'Pedido tomado', no_sale: 'Sin venta / Cancelado' }
   return `${labels[conversation.commercialStatus || 'not_started'] || 'Sin iniciar'}${conversation.commercialOrderId ? ` · #${conversation.commercialOrderId}` : ''}`
+}
+
+export function isCommercialOrderToday(date?: string | null, today = defaultBusinessCalendar.todayYmd()): boolean {
+  return !!date && defaultBusinessCalendar.formatYmd(date) === today
 }
 
 export function whatsappTemplateBody(componentsJson: string) {

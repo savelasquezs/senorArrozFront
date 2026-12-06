@@ -25,29 +25,29 @@
         <BaseButton v-if="saveState === 'error'" size="sm" variant="outline" @click="run(flush)">Reintentar guardado</BaseButton>
       </div>
     </div>
-    <div v-if="session" class="order-history flex shrink-0 flex-wrap items-start gap-1.5 border-b border-gray-200 px-2 py-1">
-      <details ref="historyDetails" class="min-w-0 flex-1" @toggle="onHistoryToggle">
-        <summary class="cursor-pointer rounded px-1.5 py-1 text-xs font-semibold text-gray-700 focus-visible:outline-2">Pedidos anteriores</summary>
-        <p v-if="loadingHistory" role="status" class="px-1.5 py-1 text-xs text-gray-500">Cargando pedidos…</p>
-        <p v-else-if="historyError" role="alert" class="px-1.5 py-1 text-xs text-red-700">{{ historyError }}</p>
-        <ul v-else-if="previousOrders.length" class="max-h-28 overflow-y-auto">
-          <li v-for="entry in previousOrders" :key="entry.id">
-            <button type="button" class="flex w-full items-center justify-between gap-2 rounded px-1.5 py-1 text-left text-xs text-gray-700 hover:bg-gray-100"
-              @click="openOrder(entry.orderId)">
-              <span class="font-semibold">Pedido #{{ entry.orderId }}</span>
-              <time :datetime="entry.completedAt || entry.createdAt">{{ historyDate.format(new Date(entry.completedAt || entry.createdAt)) }}</time>
-            </button>
-          </li>
-        </ul>
-        <p v-else class="px-1.5 py-1 text-xs text-gray-500">Aún no hay pedidos confirmados en esta conversación.</p>
-      </details>
-      <BaseButton v-if="session.status === 'active'" size="xs" variant="ghost" :disabled="!editable || finishingAttention || !!session.checkoutId"
+    <section v-if="todayOrders.length" aria-label="Pedidos de hoy" class="shrink-0 border-b border-gray-200 px-3 py-2">
+      <p class="text-xs font-semibold text-gray-700">Pedidos de hoy</p>
+      <ul class="flex max-h-24 flex-wrap gap-x-3 overflow-y-auto">
+        <li v-for="entry in todayOrders" :key="entry.orderId">
+          <button type="button" class="rounded py-1 text-xs font-semibold text-emerald-800 hover:underline" @click="openOrder(entry.orderId)">
+            Pedido #{{ entry.orderId }}<span v-if="entry.status === 'cancelled'"> · Cancelado</span><span v-else-if="entry.status === 'awaiting_payment'"> · Pendiente de pago</span>
+          </button>
+        </li>
+      </ul>
+    </section>
+    <div v-if="ordersError" class="shrink-0 border-b px-3 py-2 text-xs text-red-700">
+      <p role="alert">{{ ordersError }}</p>
+      <BaseButton size="xs" variant="ghost" @click="loadTodayOrders">Reintentar</BaseButton>
+    </div>
+    <div v-if="session?.status === 'active'" class="flex shrink-0 justify-end border-b border-gray-200 px-2 py-1">
+      <BaseButton size="xs" variant="ghost" :disabled="!editable || finishingAttention || !!session.checkoutId"
         @click="showCancel = true">Descartar borrador</BaseButton>
     </div>
     <BaseLoading v-if="loading || !session && syncing" text="Cargando pedido…" />
-    <div v-else-if="!session" class="space-y-3 p-4">
+    <div v-else-if="!session || session.orderId && !hasOrderToday" class="space-y-3 p-4">
       <p v-if="!owned" class="text-sm text-gray-500">Toma la conversación para preparar el pedido.</p>
       <BaseButton v-else-if="error" size="sm" variant="outline" @click="run(() => load(true))">Reintentar carga</BaseButton>
+      <BaseButton v-else-if="session" :disabled="syncing" @click="run(start)">Nuevo pedido</BaseButton>
     </div>
     <div v-else-if="session.status !== 'active'" class="space-y-3 overflow-y-auto p-4">
       <p class="font-semibold text-emerald-800">{{ session.orderId ? `Pedido tomado · #${session.orderId}` : session.checkoutId && session.commercialStatus !== 'no_sale' ? 'Pago en línea pendiente' : 'Sin venta / Cancelado' }}</p>
@@ -59,7 +59,7 @@
           @manage="openOrder()" @contact-deliveryman="emit('contact-deliveryman', session.orderId, $event)" />
         <BaseButton v-if="session.confirmationStatus === 'failed' && session.confirmationError === 'provider_rejected_retryable'" :disabled="!owned || syncing" variant="outline" @click="run(() => action('retry-message'))">Reintentar mensaje</BaseButton>
       </template>
-      <BaseButton :disabled="!owned || syncing || !!session.checkoutId && !session.orderId && session.commercialStatus !== 'no_sale'" @click="showNew = true">Nuevo pedido</BaseButton>
+      <BaseButton :disabled="!owned || syncing || !!session.checkoutId && !session.orderId && session.commercialStatus !== 'no_sale'" @click="hasOrderToday ? showNew = true : run(start)">Nuevo pedido</BaseButton>
     </div>
     <template v-else>
       <fieldset :disabled="!editable || finishingAttention || discarding" class="min-h-0 min-w-0 w-full flex-1 overflow-hidden border-0 p-0 disabled:opacity-65">
@@ -84,7 +84,7 @@
         <BaseButton variant="danger" :loading="discarding" @click="discardDraft">Descartar borrador</BaseButton>
       </div>
     </BaseDialog>
-    <BaseDialog v-model="showNew" title="Nuevo pedido" size="sm"><p>Se conservará el intento anterior y se creará una nueva clave de pedido.</p><BaseButton class="mt-3" @click="showNew = false; run(start)">Iniciar nuevo pedido</BaseButton></BaseDialog>
+    <BaseDialog v-model="showNew" title="Nuevo pedido" size="sm"><p>El cliente ya tiene el pedido #{{ session?.orderId }} de hoy. ¿Quieres iniciar otro?</p><BaseButton class="mt-3" @click="showNew = false; run(start)">Iniciar nuevo pedido</BaseButton></BaseDialog>
     <BaseDialog v-model="showOrder" :title="`Pedido #${persistedOrder?.id}`" size="6xl">
       <OrderDetailContent v-if="persistedOrder" :flat-order="persistedOrder" nested />
     </BaseDialog>
@@ -103,11 +103,13 @@ import { useWhatsAppCommercialDraft } from '@/composables/useWhatsAppCommercialD
 import { orderApi } from '@/services/MainAPI/orderApi'
 import { whatsappApi } from '@/services/MainAPI/whatsappApi'
 import { useOrdersDataStore } from '@/store/ordersData'
+import { defaultBusinessCalendar } from '@/utils/datetime'
+import { isCommercialOrderToday } from '@/utils/whatsappInbox'
 import type { OrderDetailView } from '@/types/order'
 import type { Customer } from '@/types/customer'
-import type { WhatsAppCommercialDraft, WhatsAppCommercialHistoryEntry, WhatsAppConversation, WhatsAppMessage, WhatsAppProductSuggestion, WhatsAppProductSuggestionState } from '@/types/whatsapp'
+import type { WhatsAppCommercialDraft, WhatsAppCommercialOrder, WhatsAppConversation, WhatsAppMessage, WhatsAppProductSuggestion, WhatsAppProductSuggestionState } from '@/types/whatsapp'
 
-const props = defineProps<{ conversation: WhatsAppConversation; initialDraft?: Promise<WhatsAppCommercialDraft | null | undefined>; controlsTarget?: HTMLElement | null; saveTarget?: HTMLElement | null; canSendChoices?: boolean; finishingAttention?: boolean }>()
+const props = defineProps<{ conversation: WhatsAppConversation; businessDay?: string; initialDraft?: Promise<WhatsAppCommercialDraft | null | undefined>; controlsTarget?: HTMLElement | null; saveTarget?: HTMLElement | null; canSendChoices?: boolean; finishingAttention?: boolean }>()
 const OrderDetailContent = defineAsyncComponent(() => import('@/components/orders/OrderDetailContent.vue'))
 const ordersDataStore = useOrdersDataStore()
 const emit = defineEmits<{
@@ -144,11 +146,13 @@ watch(productSuggestionState, value => emit('product-suggestion-state', value), 
 const noteText = ref(''), showReload = ref(false), showNew = ref(false), showCancel = ref(false), showOrder = ref(false), showNotes = ref(false)
 const persistedOrder = ref<OrderDetailView | null>(null)
 let orderDetailRequest = 0
-const history = ref<WhatsAppCommercialHistoryEntry[]>([])
-const historyDetails = ref<HTMLDetailsElement>()
-const loadingHistory = ref(false), historyError = ref(''), discarding = ref(false)
-const previousOrders = computed(() => history.value.filter(entry => entry.orderId))
-const historyDate = new Intl.DateTimeFormat('es-CO', { dateStyle: 'short', timeZone: 'America/Bogota' })
+const orders = ref<WhatsAppCommercialOrder[]>([])
+const ordersError = ref(''), discarding = ref(false)
+let ordersRequest = 0
+const businessDay = computed(() => props.businessDay ?? defaultBusinessCalendar.todayYmd())
+const hasOrderToday = computed(() => !!session.value?.orderId && isCommercialOrderToday(session.value.orderDate, businessDay.value))
+const todayOrders = computed(() => orders.value.filter(entry => entry.orderId !== session.value?.orderId
+  && isCommercialOrderToday(entry.orderDate, businessDay.value)))
 const sendingChoices = ref(false)
 const addressLinkRequired = ref(false)
 const unlinkedAddressCustomer = computed(() => addressLinkRequired.value && editable.value
@@ -189,17 +193,15 @@ async function sendChoices() {
   } finally { sendingChoices.value = false }
 }
 async function saveNote() { await run(async () => { await action('note', noteText.value); noteText.value = '' }) }
-async function onHistoryToggle(event: Event) {
-  if (!(event.currentTarget as HTMLDetailsElement).open || loadingHistory.value) return
-  loadingHistory.value = true
-  historyError.value = ''
+async function loadTodayOrders() {
+  const request = ++ordersRequest
+  ordersError.value = ''
   try {
-    const response = await whatsappApi.getCommercialHistory(props.conversation.id)
-    history.value = response.data ?? []
+    const response = await whatsappApi.getTodayCommercialOrders(props.conversation.id)
+    if (active.value && request === ordersRequest) orders.value = response.data ?? []
   } catch (cause) {
-    historyError.value = cause instanceof Error ? cause.message : 'No se pudo cargar el historial.'
-  } finally {
-    loadingHistory.value = false
+    if (active.value && request === ordersRequest)
+      ordersError.value = cause instanceof Error ? cause.message : 'No se pudieron cargar los pedidos de hoy.'
   }
 }
 async function discardDraft() {
@@ -208,7 +210,6 @@ async function discardDraft() {
   await run(async () => {
     await action('cancel')
     showCancel.value = false
-    if (historyDetails.value) historyDetails.value.open = true
   })
   discarding.value = false
   if (error.value) showCancel.value = false
@@ -238,17 +239,25 @@ watch(() => [session.value?.sessionId, session.value?.confirmationStatus, active
   }, 5000)
 })
 watch(session, value => { if (value) emit('change', value) })
-onMounted(() => { void run(() => load()) })
+watch(() => [props.conversation.customerId, session.value?.orderId] as const, ([customerId, orderId], [previousCustomer, previousOrder]) => {
+  if (active.value && (customerId !== previousCustomer || (orderId && orderId !== previousOrder))) void loadTodayOrders()
+})
+watch(businessDay, () => {
+  showNew.value = false
+  if (active.value) { void run(reconcile); void loadTodayOrders() }
+})
+onMounted(() => { void run(() => load()); void loadTodayOrders() })
 let activatedOnce = false
 onActivated(() => {
   active.value = true
   emit('product-suggestion-state', productSuggestionState.value)
-  if (activatedOnce) void run(reconcile)
+  if (activatedOnce) { void run(reconcile); void loadTodayOrders() }
   activatedOnce = true
 })
 onDeactivated(() => {
   active.value = false
   orderDetailRequest++
+  ordersRequest++
   showReload.value = false; showNew.value = false; showCancel.value = false; showOrder.value = false; showNotes.value = false
   void run(flush)
 })

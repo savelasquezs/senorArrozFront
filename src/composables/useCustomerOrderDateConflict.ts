@@ -5,7 +5,6 @@ import { defaultBusinessCalendar } from '@/utils/datetime'
 interface CustomerOrderDateConflictInput {
     customerId: number
     targetDate: Date
-    compareByPrepareAt: boolean
 }
 
 export interface CustomerOrderDateConflictItem {
@@ -54,9 +53,7 @@ export async function findCustomerOrdersOnSameBusinessDate(
         totalPages = Math.max(1, response.totalPages || 1)
 
         for (const order of response.items) {
-            const compareDate = input.compareByPrepareAt
-                ? toValidDate(order.prepareAt)
-                : toValidDate(order.createdAt)
+            const compareDate = toValidDate(order.prepareAt ?? order.createdAt)
             if (!compareDate) continue
             if (defaultBusinessCalendar.formatYmd(compareDate) === targetYmd) {
                 if (!seenIds.has(order.id)) {
