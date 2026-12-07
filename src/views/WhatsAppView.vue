@@ -161,14 +161,14 @@
                       class="wa-tag shrink-0 font-semibold">{{ operationalContactLabel(conversation) }}</span>
                   </div>
                   <div v-if="conversation.labels?.length" class="wa-conversation-tags" data-test="inbox-conversation-labels">
-                    <button v-for="key in conversation.labels.slice(0, 2)" :key="key" type="button" class="wa-tag"
+                    <button v-for="key in conversation.labels.slice(0, VISIBLE_INBOX_LABEL_LIMIT)" :key="key" type="button" class="wa-tag"
                       :class="inboxLabelColor(key, inboxLabelsByKey.get(key)?.color)"
                       :aria-label="inboxLabelName(key)" :title="inboxLabelName(key)" :aria-pressed="selectedLabel === key"
                       @click="selectedLabel = selectedLabel === key ? '' : key">{{ inboxLabelShort(key) }}</button>
-                    <details v-if="conversation.labels.length > 2" class="wa-extra-tags" name="whatsapp-extra-tags" @toggle="onDetailsToggle" @keydown.esc.stop="closeDetailsMenu">
-                      <summary class="wa-tag" :aria-label="`${conversation.labels.length - 2} etiquetas adicionales`">+{{ conversation.labels.length - 2 }}</summary>
+                    <details v-if="conversation.labels.length > VISIBLE_INBOX_LABEL_LIMIT" class="wa-extra-tags" name="whatsapp-extra-tags" @toggle="onDetailsToggle" @keydown.esc.stop="closeDetailsMenu">
+                      <summary class="wa-tag" :aria-label="`${conversation.labels.length - VISIBLE_INBOX_LABEL_LIMIT} etiquetas adicionales`">+{{ conversation.labels.length - VISIBLE_INBOX_LABEL_LIMIT }}</summary>
                       <div class="wa-tag-menu">
-                        <button v-for="key in conversation.labels.slice(2)" :key="key" type="button" class="wa-tag"
+                        <button v-for="key in conversation.labels.slice(VISIBLE_INBOX_LABEL_LIMIT)" :key="key" type="button" class="wa-tag"
                           :class="inboxLabelColor(key, inboxLabelsByKey.get(key)?.color)"
                           :aria-pressed="selectedLabel === key" @click="selectAdditionalLabel(key, $event)">{{ inboxLabelName(key) }}</button>
                       </div>
@@ -1984,6 +1984,7 @@ function inboxLabelName(key: string) {
     ?? (key.startsWith('branch:') ? `Sucursal ${key.slice('branch:'.length)}` : key)
 }
 
+const VISIBLE_INBOX_LABEL_LIMIT = 3
 const labelInitials: Record<string, string> = { supplier: 'PR', pending: 'PE', taken: 'TO', payment_pending: 'PP', reservation: 'Reserva' }
 function inboxLabelShort(key: string) {
   return labelInitials[key] ?? Array.from(inboxLabelName(key).trim()).slice(0, 2).join('').toLocaleUpperCase('es-CO')

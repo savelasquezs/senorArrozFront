@@ -855,8 +855,9 @@ describe('M38-F04 view + real Pinia store integration', () => {
     expect(labels.findAll('button').map(label => label.attributes('aria-label') ?? label.text())).toEqual([
       'Proveedor', 'Pendiente', 'Tomado', 'Pendiente de pago', 'Sucursal 2',
     ])
-    expect(labels.findAll('button').slice(0, 2).map(label => label.text())).toEqual(['PR', 'PE'])
-    expect(labels.get('summary').text()).toBe('+3')
+    expect(labels.findAll('button[title]').map(label => label.text())).toEqual(['PR', 'PE', 'TO'])
+    expect(labels.get('summary').text()).toBe('+2')
+    expect(labels.get('summary').attributes('aria-label')).toBe('2 etiquetas adicionales')
     expect(labels.findAll('button').map(label => label.classes().find(name => name.startsWith('bg-')))).toEqual([
       'bg-violet-700', 'bg-amber-300', 'bg-emerald-700', 'bg-rose-700', 'bg-blue-700',
     ])
