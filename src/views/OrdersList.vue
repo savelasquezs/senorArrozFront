@@ -1,6 +1,6 @@
 <template>
     <div class="contents">
-        <div class="w-full space-y-6">
+        <div class="orders-workspace flex h-full min-h-0 w-full flex-col gap-6">
             <BaseAlert v-if="authStore.isSuperadmin && outlookCredentialWarning" role="alert"
                 :type="outlookCredentialWarning.expired ? 'error' : 'warning'">
                 <div class="min-w-0">
@@ -31,7 +31,7 @@
             <p v-if="ordersLoadError" role="alert" class="text-sm text-red-700">{{ ordersLoadError }}</p>
                 <!-- ===== TAB: PEDIDOS DEL DÍA ===== -->
                 <template v-if="activeTab !== 'reservations'">
-                    <div class="bg-white rounded-lg shadow mb-6">
+                    <div class="bg-white rounded-lg shadow shrink-0">
                         <div class="p-4 border-b border-gray-200">
 	                            <div class="flex flex-wrap items-end gap-3">
 	                                <div class="w-[8.5rem] shrink-0">
@@ -191,8 +191,8 @@
                         </div>
                     </div>
 
-                    <div class="bg-white rounded-lg shadow overflow-hidden min-w-0 flex flex-col max-h-[min(75vh,42rem)]">
-                        <div class="overflow-y-auto overflow-x-auto min-h-0 min-w-0 flex-1">
+                    <div class="orders-table-panel bg-white rounded-lg shadow overflow-hidden min-h-0 min-w-0 flex flex-col max-h-[min(75vh,42rem)]">
+                        <div class="overflow-y-auto overflow-x-auto overscroll-contain min-h-0 min-w-0 flex-1">
                             <template v-if="!groupByRoute">
                                 <OrdersTable :orders="displayedOrders" :loading="loading" :sort-by="sortBy"
                                     :sort-order="sortOrder" :quick-banks="quickBanks" :reconciliation-banks="reconciliationBanks"
@@ -252,7 +252,7 @@
                             </template>
                         </div>
 
-                        <div v-if="!loading" class="bg-gray-50 px-4 py-3 border-t border-gray-200 sm:px-6 space-y-3">
+                        <div v-if="!loading" class="shrink-0 bg-gray-50 px-4 py-3 border-t border-gray-200 sm:px-6 space-y-3">
                             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                                 <p class="text-sm text-gray-700">
                                     <span class="hidden sm:inline">Mostrando
@@ -314,7 +314,7 @@
 
                 <!-- ===== TAB: RESERVAS ===== -->
                 <template v-if="activeTab === 'reservations'">
-                    <div class="bg-white rounded-lg shadow mb-6">
+                    <div class="bg-white rounded-lg shadow shrink-0">
                         <div class="p-4 border-b border-gray-200">
                             <div class="flex flex-wrap items-end gap-3">
                                 <div class="flex-1 min-w-[200px]">
@@ -378,7 +378,7 @@
                         </div>
                     </div>
 
-                    <div class="bg-white rounded-lg shadow overflow-hidden min-w-0 flex flex-col max-h-[calc(100vh-15rem)]">
+                    <div class="orders-table-panel bg-white rounded-lg shadow overflow-hidden min-h-0 min-w-0 flex flex-col max-h-[calc(100vh-15rem)]">
                         <div class="overflow-y-auto overflow-x-auto overscroll-contain min-h-0 min-w-0 flex-1">
                             <ReservationsTable :reservations="resFilteredItems" :loading="resLoading"
                                 :sort-by="resSortBy" :sort-order="resSortOrder" @edit-customer="handleEditCustomer"
@@ -389,7 +389,7 @@
                         </div>
 
                         <div v-if="!resLoading && resTotalPages > 1"
-                            class="bg-gray-50 px-4 py-3 border-t border-gray-200 sm:px-6">
+                            class="shrink-0 bg-gray-50 px-4 py-3 border-t border-gray-200 sm:px-6">
                             <div class="hidden sm:flex-1 sm:flex sm:items-center sm:justify-between">
                                 <p class="text-sm text-gray-700">
                                     Página <span class="font-medium">{{ resCurrentPage }}</span> de
@@ -682,6 +682,20 @@
         </BaseDialog>
     </div>
 </template>
+
+<style scoped>
+@media (max-height: 600px), (max-width: 639px) {
+    .orders-workspace {
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+
+    .orders-table-panel {
+        flex-shrink: 0;
+        max-height: none;
+    }
+}
+</style>
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'

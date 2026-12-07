@@ -10,7 +10,7 @@
         </div>
         <div class="flex items-center shrink-0 gap-0.5">
             <span v-if="payment.isVerified && (showVerifyAction || showUnverifyAction || reconciliationMode)"
-                class="shrink-0 text-green-600 dark:text-green-400" title="Verificado">
+                class="relative shrink-0 text-green-600 dark:text-green-400" title="Verificado">
                 <CheckCircleIcon class="w-3.5 h-3.5" aria-hidden="true" />
                 <span class="sr-only">Verificado</span>
             </span>
