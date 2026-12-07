@@ -1031,7 +1031,7 @@ import { useWhatsAppComposer, type WhatsAppComposerDraft } from '@/composables/u
 import { useWhatsAppSavedStickers, whatsappStickerKey, type WhatsAppSavedSticker } from '@/composables/useWhatsAppSavedStickers'
 import { useWhatsAppProductSuggestions } from '@/composables/useWhatsAppProductSuggestions'
 import { useDebouncedCallback } from '@/composables/useDebouncedCallback'
-import { useOrderManagementUpdates } from '@/composables/useOrderManagementUpdates'
+import { useOrderManagementUpdates, type OrderManagementChange } from '@/composables/useOrderManagementUpdates'
 import { formatMessageTime as formatTime } from '@/composables/useFormatting'
 import type { WhatsAppAttentionAction, WhatsAppInboxKey } from '@/types/whatsapp'
 import { whatsappApi } from '@/services/MainAPI/whatsappApi'
@@ -2168,8 +2168,19 @@ const inboxTotalsRefresh = useDebouncedCallback(() => {
   if (whatsappStore.enabled) void refreshInboxTotals().catch(() => {})
 }, 350)
 const inboxLabelsRefresh = useDebouncedCallback(() => {
-  if (whatsappStore.enabled) void refreshOrderWorkspace()
+  if (whatsappStore.enabled) void reloadConversations()
 }, 350)
+let ordersRefreshConversationId: number | undefined
+const chatOrdersRefresh = useDebouncedCallback(() => {
+  if (whatsappStore.enabled && ordersRefreshConversationId === selectedConversation.value?.id)
+    void commercialPanel.value?.loadOrders()
+}, 350)
+
+function scheduleChatOrdersRefresh(conversationId = selectedConversation.value?.id) {
+  if (!conversationId || conversationId !== selectedConversation.value?.id) return
+  ordersRefreshConversationId = conversationId
+  chatOrdersRefresh.schedule()
+}
 
 function scheduleInboxLabelsRefresh() {
   inboxTotalsRefresh.cancel()
@@ -2177,10 +2188,32 @@ function scheduleInboxLabelsRefresh() {
 }
 
 async function refreshOrderWorkspace() {
+  inboxLabelsRefresh.cancel()
+  inboxTotalsRefresh.cancel()
+  chatOrdersRefresh.cancel()
   await Promise.all([reloadConversations(), commercialPanel.value?.loadOrders()])
 }
 
-useOrderManagementUpdates(scheduleInboxLabelsRefresh, scheduleInboxLabelsRefresh, scheduleInboxLabelsRefresh)
+function handleInboxChanged(event?: { conversationId?: number }) {
+  scheduleInboxLabelsRefresh()
+  if (event?.conversationId) scheduleChatOrdersRefresh(event.conversationId)
+}
+
+function handleOrderManagementChanged({ orderId, conversationId, customerId, isReservation }:
+  Pick<OrderManagementChange, 'orderId' | 'conversationId' | 'customerId' | 'isReservation'>) {
+  const matchesChat = (chat: WhatsAppConversation) => chat.commercialOrderId === orderId
+    || chat.id === conversationId || (customerId != null && chat.customerId === customerId)
+  if (quickContactFilter.value || isReservation === true || whatsappStore.conversations.some(matchesChat)
+    || (selectedLabel.value === 'reservation' && isReservation == null)) scheduleInboxLabelsRefresh()
+  const chat = selectedConversation.value
+  if (chat && (matchesChat(chat) || commercialPanel.value?.hasRelatedOrder(orderId, customerId)
+    || (chat.customerId == null && isReservation === true))) scheduleChatOrdersRefresh(chat.id)
+}
+
+useOrderManagementUpdates(handleOrderManagementChanged, () => {
+  scheduleInboxLabelsRefresh()
+  scheduleChatOrdersRefresh()
+}, orderId => handleOrderManagementChanged({ orderId }))
 
 async function setInboxLabel(key: string, event: Event) {
   const input = event.target as HTMLInputElement
@@ -3473,7 +3506,7 @@ onMounted(async () => {
   onSignalR('WhatsAppMessageCreated', handleRealtimeMessage)
   onSignalR('WhatsAppAttentionChanged', handleAttentionChanged)
   onSignalR('WhatsAppConversationRoutingChanged', handleConversationRoutingChanged)
-  onSignalR('WhatsAppInboxChanged', scheduleInboxLabelsRefresh)
+  onSignalR('WhatsAppInboxChanged', handleInboxChanged)
   onSignalR('WhatsAppInboxLabelCatalogChanged', refreshInboxLabelCatalog)
   onSignalR('WhatsAppAiProcessingChanged', handleAiProcessingChanged)
   await retryWhatsAppStatus()
@@ -3490,12 +3523,13 @@ onBeforeUnmount(() => {
   routingRefresh.dispose()
   inboxTotalsRefresh.cancel()
   inboxLabelsRefresh.cancel()
+  chatOrdersRefresh.cancel()
   window.clearInterval(windowTimer)
   conversationsGeneration++; conversationSelection++
   offSignalR('WhatsAppMessageCreated', handleRealtimeMessage)
   offSignalR('WhatsAppAttentionChanged', handleAttentionChanged)
   offSignalR('WhatsAppConversationRoutingChanged', handleConversationRoutingChanged)
-  offSignalR('WhatsAppInboxChanged', scheduleInboxLabelsRefresh)
+  offSignalR('WhatsAppInboxChanged', handleInboxChanged)
   offSignalR('WhatsAppInboxLabelCatalogChanged', refreshInboxLabelCatalog)
   offSignalR('WhatsAppAiProcessingChanged', handleAiProcessingChanged)
   stopAiDiagnosticsPolling()
@@ -3543,6 +3577,7 @@ watch(sessionKey, () => {
   changingInboxLabel.value = false
   inboxTotalsRefresh.cancel()
   inboxLabelsRefresh.cancel()
+  chatOrdersRefresh.cancel()
   inboxCounts.value = null
   inboxLabels.value = []
   productChoicesRequest?.controller.abort()
