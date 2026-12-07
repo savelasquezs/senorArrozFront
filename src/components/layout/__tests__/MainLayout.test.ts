@@ -25,7 +25,7 @@ vi.mock('@/utils/orderCatalogBootstrap', () => ({ bootstrapOrderCatalog: vi.fn()
 describe('MainLayout route presentation', () => {
     beforeEach(() => {
         setActivePinia(createPinia())
-        harness.route = reactive({ path: '/orders/new', fullPath: '/orders/new', meta: { noCard: true } })
+        harness.route = reactive({ name: 'OrdersNew', path: '/orders/new', fullPath: '/orders/new', meta: { noCard: true } })
     })
 
     it('uses route settings when optional Boolean props are absent and updates on navigation', async () => {
@@ -40,6 +40,13 @@ describe('MainLayout route presentation', () => {
         expect(wrapper.get('main').classes()).toContain('overflow-y-auto')
         expect(wrapper.find('.rounded-2xl').exists()).toBe(true)
 
+        harness.route.name = 'OrdersList'
+        harness.route.path = harness.route.fullPath = '/orders'
+        await nextTick()
+        expect(wrapper.get('main').classes()).toContain('overflow-hidden')
+        expect(wrapper.get('.rounded-2xl').classes()).toContain('min-h-0')
+
+        harness.route.name = 'OrdersNew'
         harness.route.path = harness.route.fullPath = '/orders/new'
         harness.route.meta.noCard = true
         await nextTick()

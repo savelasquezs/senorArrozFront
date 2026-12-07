@@ -11,13 +11,14 @@
 
 			<!-- Page content -->
 			<main ref="contentElement" class="flex-1 min-h-0 overflow-x-hidden bg-gray-50"
-				:class="[{ 'px-6': !noCard }, noCard ? 'overflow-hidden' : 'overflow-y-auto']">
+				:class="[{ 'px-6': !noCard }, noCard || ordersListOwnsScroll ? 'overflow-hidden' : 'overflow-y-auto']">
 				<div :class="noCard ? 'h-full min-h-0 overflow-hidden' : ' mx-auto h-full flex flex-col'">
 					<!-- Page header -->
 
 
 					<!-- Page content wrapper -->
-					<div :class="noCard ? 'contents' : 'bg-white shadow-sm rounded-2xl p-6 border border-gray-200 flex-1'">
+					<div :class="[noCard ? 'contents' : 'bg-white shadow-sm rounded-2xl p-6 border border-gray-200 flex-1',
+						{ 'min-h-0': ordersListOwnsScroll }]">
 						<RouterView v-slot="{ Component, route: childRoute }">
 							<component :is="Component" :key="getRouteViewKey(childRoute.path, childRoute.fullPath, branchContext.revision)" />
 						</RouterView>
@@ -76,6 +77,7 @@ interface Props {
 const props = withDefaults(defineProps<Props>(), { noCard: undefined, hideQuickOrder: undefined });
 const route = useRoute();
 const noCard = computed(() => props.noCard ?? route.meta.noCard === true);
+const ordersListOwnsScroll = computed(() => route.name === 'OrdersList');
 const hideQuickOrder = computed(() => props.hideQuickOrder ?? route.meta.hideQuickOrder === true);
 const router = useRouter();
 const authStore = useAuthStore();
