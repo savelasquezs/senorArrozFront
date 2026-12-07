@@ -16,7 +16,7 @@
         <span class="chat-save-label max-w-28 truncate">{{ saveStatusLabel }}</span>
       </p>
     </Teleport>
-    <div v-if="error || saveState === 'conflict' || saveState === 'error'" class="shrink-0 space-y-2 border-b p-3 text-xs">
+    <div v-if="error || saveState === 'conflict' || saveState === 'error'" v-show="!sidebarForm" class="shrink-0 space-y-2 border-b p-3 text-xs">
       <p v-if="error" role="alert" class="text-red-700">{{ error }}</p>
       <BaseButton v-if="unlinkedAddressCustomer" size="sm" variant="outline"
         @click="emit('link-address-customer', unlinkedAddressCustomer)">Vincular cliente al chat</BaseButton>
@@ -25,7 +25,7 @@
         <BaseButton v-if="saveState === 'error'" size="sm" variant="outline" @click="run(flush)">Reintentar guardado</BaseButton>
       </div>
     </div>
-    <section v-for="section in orderSections" :key="section.title" :aria-label="section.title" class="shrink-0 border-b border-gray-200 px-3 py-2">
+    <section v-for="section in orderSections" v-show="!sidebarForm" :key="section.title" :aria-label="section.title" class="shrink-0 border-b border-gray-200 px-3 py-2">
       <p class="text-xs font-semibold text-gray-700">{{ section.title }}</p>
       <ul class="flex max-h-24 flex-wrap gap-x-3 overflow-y-auto">
         <li v-for="entry in section.orders" :key="entry.orderId">
@@ -35,11 +35,11 @@
         </li>
       </ul>
     </section>
-    <div v-if="ordersError" class="shrink-0 border-b px-3 py-2 text-xs text-red-700">
+    <div v-if="ordersError" v-show="!sidebarForm" class="shrink-0 border-b px-3 py-2 text-xs text-red-700">
       <p role="alert">{{ ordersError }}</p>
       <BaseButton size="xs" variant="ghost" @click="loadOrders">Reintentar</BaseButton>
     </div>
-    <div v-if="session?.status === 'active'" class="flex shrink-0 justify-end border-b border-gray-200 px-2 py-1">
+    <div v-if="session?.status === 'active'" v-show="!sidebarForm" class="flex shrink-0 justify-end border-b border-gray-200 px-2 py-1">
       <BaseButton size="xs" variant="ghost" :disabled="!editable || finishingAttention || !!session.checkoutId"
         @click="showCancel = true">Descartar borrador</BaseButton>
     </div>
@@ -63,7 +63,8 @@
       <BaseButton :disabled="!owned || syncing || !!session.checkoutId && !session.orderId && session.commercialStatus !== 'no_sale'" @click="hasOrderToday ? showNew = true : run(start)">Nuevo pedido</BaseButton>
     </div>
     <template v-else>
-      <fieldset :disabled="!editable || finishingAttention || discarding" class="min-h-0 min-w-0 w-full flex-1 overflow-hidden border-0 p-0 disabled:opacity-65">
+      <div v-show="sidebarForm" ref="sidebarFormTarget" class="min-h-0 min-w-0 flex-1" />
+      <fieldset v-show="!sidebarForm" :disabled="orderEditorDisabled" class="min-h-0 min-w-0 w-full flex-1 overflow-hidden border-0 p-0 disabled:opacity-65">
         <OrderSidebar chat-actions :whatsapp-contact="conversation" :can-send-address-choices="canSendChoices && !sendingChoices"
           @send-address-choices="sendChoices" @draft-message="text => emit('draft-message', conversation.id, text)" />
       </fieldset>
@@ -93,7 +94,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, toRef, watch } from 'vue'
+import { computed, defineAsyncComponent, onActivated, onBeforeUnmount, onDeactivated, onMounted, provide, reactive, ref, toRef, watch } from 'vue'
 import { ArrowPathIcon, CheckCircleIcon, ClockIcon, ExclamationCircleIcon } from '@heroicons/vue/24/outline'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
@@ -102,6 +103,7 @@ import OrderSidebar from '@/components/orders/OrderSidebar.vue'
 import WhatsAppOrderQuickActions from '@/components/whatsapp/WhatsAppOrderQuickActions.vue'
 import { useWhatsAppCommercialDraft } from '@/composables/useWhatsAppCommercialDraft'
 import { formatDateTimeCompact } from '@/composables/useFormatting'
+import { createOrderSidebarDrafts, orderSidebarFormKey, type OrderSidebarDrafts, type OrderSidebarFormKind } from '@/composables/useOrderEditor'
 import { orderApi } from '@/services/MainAPI/orderApi'
 import { whatsappApi } from '@/services/MainAPI/whatsappApi'
 import { useOrdersDataStore } from '@/store/ordersData'
@@ -111,7 +113,7 @@ import type { OrderDetailView } from '@/types/order'
 import type { Customer } from '@/types/customer'
 import type { WhatsAppCommercialDraft, WhatsAppCommercialOrder, WhatsAppConversation, WhatsAppMessage, WhatsAppProductSuggestion, WhatsAppProductSuggestionState } from '@/types/whatsapp'
 
-const props = defineProps<{ conversation: WhatsAppConversation; businessDay?: string; initialDraft?: Promise<WhatsAppCommercialDraft | null | undefined>; controlsTarget?: HTMLElement | null; saveTarget?: HTMLElement | null; canSendChoices?: boolean; finishingAttention?: boolean }>()
+const props = defineProps<{ conversation: WhatsAppConversation; businessDay?: string; initialDraft?: Promise<WhatsAppCommercialDraft | null | undefined>; controlsTarget?: HTMLElement | null; saveTarget?: HTMLElement | null; canSendChoices?: boolean; finishingAttention?: boolean; sidebarDrafts?: OrderSidebarDrafts }>()
 const OrderDetailContent = defineAsyncComponent(() => import('@/components/orders/OrderDetailContent.vue'))
 const ordersDataStore = useOrdersDataStore()
 const emit = defineEmits<{
@@ -121,13 +123,30 @@ const emit = defineEmits<{
   'addresses-sent': [conversationId: number, messages: WhatsAppMessage[]]
   'link-address-customer': [customer: Customer]
   'product-suggestion-state': [state: WhatsAppProductSuggestionState]
+  'view-chat': []
 }>()
 const { editor, session, draft, loading, syncing, error, saveState, commercialStatus, editable, owned, load, start, flush, action, refreshStatus, reconcile, sendAddressChoices, sendProductChoices, canApplyProductSuggestion, addProductSuggestion } = useWhatsAppCommercialDraft(toRef(props, 'conversation'), props.initialDraft)
+const sidebarFormTarget = ref<HTMLElement | null>(null)
+const sidebarForm = ref<OrderSidebarFormKind | null>(null)
+const sidebarFormSaving = ref(false)
+const discarding = ref(false)
+const orderEditorDisabled = computed(() => !editable.value || !!props.finishingAttention || discarding.value)
+provide(orderSidebarFormKey, {
+  target: sidebarFormTarget,
+  orderId: computed(() => draft.value ? `${props.conversation.id}:${draft.value.tabId}` : null),
+  disabled: orderEditorDisabled,
+  open: sidebarForm,
+  saving: sidebarFormSaving,
+  drafts: props.sidebarDrafts ?? reactive(createOrderSidebarDrafts()),
+  viewChat: () => emit('view-chat'),
+})
 const hasDraftProducts = computed(() => session.value?.status === 'active' && !!draft.value?.orderItems.length)
 defineExpose({
+  sidebarForm,
   hasDraftProducts,
   showManagedOrder,
   async saveBeforeFinishing() {
+    if (sidebarFormSaving.value) throw new Error('Espera a que termine de guardar el cliente o la dirección.')
     if (loading.value || syncing.value) throw new Error('Espera a que termine de cargar el pedido.')
     await flush()
     if (saveState.value !== 'saved') throw new Error('Guarda o revisa los cambios del borrador antes de continuar.')
@@ -149,7 +168,7 @@ const noteText = ref(''), showReload = ref(false), showNew = ref(false), showCan
 const persistedOrder = ref<OrderDetailView | null>(null)
 let orderDetailRequest = 0
 const orders = ref<WhatsAppCommercialOrder[]>([])
-const ordersError = ref(''), discarding = ref(false)
+const ordersError = ref('')
 let ordersRequest = 0
 const businessDay = computed(() => props.businessDay ?? defaultBusinessCalendar.todayYmd())
 const hasOrderToday = computed(() => !!session.value?.orderId && isCommercialOrderToday(session.value.orderDate, businessDay.value))

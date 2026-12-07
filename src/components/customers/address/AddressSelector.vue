@@ -20,7 +20,7 @@
                 <p class="text-sm text-gray-500 mb-3">Este cliente no tiene direcciones registradas</p>
                 <BaseButton @click="showCreateAddress" variant="primary" size="sm">
                     <PlusIcon class="w-4 h-4 mr-2" />
-                    Crear Dirección
+                    {{ inlineCreateLabel || 'Crear Dirección' }}
                 </BaseButton>
             </div>
 
@@ -32,7 +32,7 @@
                             aria-label="Cambiar dirección" title="Cambiar dirección">
                             <ArrowsRightLeftIcon class="h-4 w-4 shrink-0" />
                         </BaseButton>
-                        <button type="button" class="min-w-0 flex-1 truncate text-left text-sm font-medium text-gray-900 underline-offset-2 hover:text-emerald-800 hover:underline focus-visible:outline-emerald-600"
+                        <button ref="selectedAddressButton" type="button" class="min-w-0 flex-1 truncate text-left text-sm font-medium text-gray-900 underline-offset-2 hover:text-emerald-800 hover:underline focus-visible:outline-emerald-600"
                             :title="[selectedAddress.address, selectedAddress.additionalInfo].filter(Boolean).join(' · ')" aria-label="Editar dirección"
                             @click="editAddress(selectedAddress)">{{ selectedAddress.address }}<span v-if="selectedAddress.additionalInfo"> · {{ selectedAddress.additionalInfo }}</span></button>
                         <button type="button" class="shrink-0 whitespace-nowrap rounded text-xs font-medium tabular-nums underline-offset-2 hover:underline focus-visible:outline-emerald-600"
@@ -47,6 +47,9 @@
                         </button>
                     </div>
                     <p v-if="!hasMapCoordinates(selectedAddress)" class="mt-1 text-xs text-red-600">Sin ubicación en mapa</p>
+                    <BaseButton v-if="inlineCreateLabel" @click="showCreateAddress" variant="ghost" size="xs" class="mt-1">
+                        <PlusIcon class="h-3.5 w-3.5" aria-hidden="true" />{{ inlineCreateLabel }}
+                    </BaseButton>
                 </div>
 
                 <div v-if="showAddressSelection || !selectedAddress" class="space-y-3">
@@ -99,17 +102,19 @@
 
                     <div class="pt-2 border-t border-gray-200">
                         <BaseButton @click="showCreateAddress" variant="outline" size="sm" class="w-full">
-                            <span class="flex items-center"><PlusIcon class="w-4 h-4 mr-2" />Nueva Dirección</span>
+                            <span class="flex items-center"><PlusIcon class="w-4 h-4 mr-2" />{{ inlineCreateLabel || 'Nueva Dirección' }}</span>
                         </BaseButton>
                     </div>
                 </div>
             </div>
         </div>
 
-        <BaseDialog v-model="showCreateModal" title="Agregar Nueva Dirección" size="lg">
-            <CustomerAddressForm v-model="addressFormData" :branch-id="effectiveBranchId || undefined"
-                :default-service-branch-id="effectiveBranchId || undefined" :allow-branch-selection="false"
-                :for-order-address="props.mode === 'draft'" :can-edit-delivery-fee="true" :loading="isCreating"
+        <OrderSidebarForm v-if="addressPanel && inlineFormKey && inlineFormKey === inlineDraftKey" :key="inlineFormKey"
+            kind="address" title="Nueva dirección" close-label="Cerrar nueva dirección" @close="closeInlineAddressForm()">
+            <CustomerAddressForm v-model="inlineAddressForm" v-bind="createFormProps" submit-label="Guardar dirección" @submit="createAddress" />
+        </OrderSidebarForm>
+        <BaseDialog v-if="!addressPanel" v-model="showCreateModal" title="Agregar Nueva Dirección" size="lg">
+            <CustomerAddressForm v-model="addressFormData" v-bind="createFormProps"
                 @submit="createAddress" @cancel="closeCreateModal" />
         </BaseDialog>
 
@@ -133,21 +138,23 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, defineAsyncComponent, watch } from 'vue'
+import { ref, computed, defineAsyncComponent, inject, nextTick, onBeforeUnmount, watch } from 'vue'
 import { useCustomersStore } from '@/store/customers'
-import { useOrderEditorStore as useOrdersDraftsStore } from '@/composables/useOrderEditor'
+import { orderSidebarFormKey, useOrderEditorStore as useOrdersDraftsStore } from '@/composables/useOrderEditor'
 import { useOrdersDataStore } from '@/store/ordersData'
 import { useBranchContextStore } from '@/store/branchContext'
 import { useAuthStore } from '@/store/auth'
 import { useToast } from '@/composables/useToast'
 import type { CustomerAddress, CreateCustomerAddressDto, CustomerAddressFormData, UpdateCustomerAddressDto } from '@/types/customer'
 import type { AddressBranchService } from '@/services/MainAPI/addressBranchApi'
+import { customerApi } from '@/services/MainAPI/customerApi'
 import { coveredOrderBranchOptions } from '@/helpers/orderBranchOptions'
 
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseBadge from '@/components/ui/BaseBadge.vue'
 import BaseLoading from '@/components/ui/BaseLoading.vue'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
+import OrderSidebarForm from '@/components/orders/OrderSidebarForm.vue'
 const CustomerAddressForm = defineAsyncComponent(() => import('@/components/customers/address/CustomerAddressForm.vue'))
 import AddressDeliveryFeeDialog from '@/components/customers/address/AddressDeliveryFeeDialog.vue'
 
@@ -185,6 +192,11 @@ const dataStore = useOrdersDataStore()
 const branchContext = useBranchContextStore()
 const authStore = useAuthStore()
 const { success, error: showError } = useToast()
+const addressPanel = props.mode === 'draft' ? inject(orderSidebarFormKey, null) : null
+const selectedAddressButton = ref<HTMLButtonElement | null>(null)
+const inlineFormKey = ref<string | null>(null)
+let inlineOpener: HTMLElement | null = null
+let unmounted = false
 
 const customerAddresses = ref<CustomerAddress[]>([])
 const isLoading = ref(false)
@@ -208,7 +220,7 @@ const effectiveBranchId = computed<number | null>(() => {
         ?? null
 })
 
-const addressFormData = ref<CustomerAddressFormData>({
+const emptyAddressForm = (): CustomerAddressFormData => ({
     neighborhoodId: 0,
     address: '',
     additionalInfo: '',
@@ -216,6 +228,30 @@ const addressFormData = ref<CustomerAddressFormData>({
     longitude: undefined,
     isPrimary: true,
     deliveryFee: 0
+})
+const addressFormData = ref(emptyAddressForm())
+const createFormProps = computed(() => ({
+    branchId: effectiveBranchId.value || undefined,
+    defaultServiceBranchId: effectiveBranchId.value || undefined,
+    allowBranchSelection: false,
+    forOrderAddress: props.mode === 'draft',
+    canEditDeliveryFee: true,
+    loading: isCreating.value,
+}))
+const inlineDraftKey = computed(() => addressPanel?.orderId.value && props.customerId
+    ? `${addressPanel.orderId.value}:${props.customerId}:${effectiveBranchId.value}`
+    : null)
+const inlineCreateLabel = computed(() => {
+    const key = inlineDraftKey.value
+    if (!addressPanel || !key) return ''
+    return addressPanel.drafts.addresses.has(key) ? 'Retomar dirección' : 'Nueva dirección'
+})
+const inlineAddressForm = computed<CustomerAddressFormData>({
+    get: () => addressPanel?.drafts.addresses.get(inlineDraftKey.value ?? '') ?? addressFormData.value,
+    set: value => {
+        const key = inlineFormKey.value
+        if (key && key === inlineDraftKey.value) addressPanel?.drafts.addresses.set(key, value)
+    }
 })
 
 const editFormData = ref<CustomerAddressFormData>({
@@ -346,42 +382,77 @@ const handleDeliveryFeeSaved = async (_service: AddressBranchService) => {
     success('Domicilio actualizado', 2000)
 }
 
-const showCreateAddress = () => {
-    addressFormData.value = {
-        neighborhoodId: 0,
-        address: '',
-        additionalInfo: '',
-        latitude: undefined,
-        longitude: undefined,
-        isPrimary: true,
-        deliveryFee: 0
+const showCreateAddress = (event: MouseEvent) => {
+    if (addressPanel) {
+        if (!inlineDraftKey.value || !addressPanel.target.value || isCreating.value) return
+        inlineOpener = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+        inlineFormKey.value = inlineDraftKey.value
+        addressPanel.open.value = 'address'
+        return
     }
+    addressFormData.value = emptyAddressForm()
     showCreateModal.value = true
 }
 
+const closeInlineAddressForm = (saved = false) => {
+    if (addressPanel?.open.value !== 'address') return
+    addressPanel.open.value = null
+    void nextTick(() => {
+        const target = saved ? selectedAddressButton.value : inlineOpener
+        target?.focus({ preventScroll: true })
+    })
+}
+
 const createAddress = async (addressData: CustomerAddressFormData) => {
-    if (!props.customerId || isCreating.value) return
+    const customerId = props.customerId
+    const key = inlineDraftKey.value
+    if (!customerId || isCreating.value) return
+    if (addressPanel && (!key || key !== inlineFormKey.value || addressPanel.open.value !== 'address' || addressPanel.disabled.value)) return
 
     isCreating.value = true
+    if (addressPanel) addressPanel.saving.value = true
     try {
         const { serviceBranchId: _serviceBranchId, ...createData } = addressData
-        const address = await customersStore.createAddress(props.customerId, createData as CreateCustomerAddressDto)
-        await loadCustomerAddresses()
-
-        const createdAddress = customerAddresses.value.find(item => item.id === address.id) ?? address
-        emit('addressSelected', createdAddress)
+        const address = await customersStore.createAddress(customerId, createData as CreateCustomerAddressDto)
+        if (addressPanel && key) {
+            const refreshed = await customerApi.getCustomerAddresses(customerId).then(response => response.data).catch(() => null)
+            addressPanel.drafts.addresses.delete(key)
+            if (unmounted || key !== inlineDraftKey.value) return
+            const addresses = refreshed ?? customerAddresses.value
+            const refreshedAddress = addresses.find(item => item.id === address.id)
+            customerAddresses.value = refreshedAddress ? addresses : [...addresses, address]
+            emit('addressSelected', refreshedAddress ?? address)
+            showAddressSelection.value = false
+            inlineFormKey.value = null
+            closeInlineAddressForm(true)
+        } else {
+            await loadCustomerAddresses()
+            emit('addressSelected', customerAddresses.value.find(item => item.id === address.id) ?? address)
+            showCreateModal.value = false
+        }
         success('Dirección creada', 3000, 'La dirección ha sido creada correctamente')
-        showCreateModal.value = false
     } catch (error: any) {
         showError('Error al crear dirección', error.message || 'No se pudo crear la dirección')
     } finally {
         isCreating.value = false
+        if (addressPanel) addressPanel.saving.value = false
     }
 }
 
 const closeCreateModal = () => {
     showCreateModal.value = false
 }
+
+watch(inlineDraftKey, () => {
+    if (!addressPanel || !inlineFormKey.value) return
+    if (addressPanel.open.value === 'address') addressPanel.open.value = null
+    inlineFormKey.value = null
+})
+
+onBeforeUnmount(() => {
+    unmounted = true
+    if (addressPanel?.open.value === 'address') addressPanel.open.value = null
+})
 
 const editAddress = (address: CustomerAddress) => {
     editingAddress.value = address

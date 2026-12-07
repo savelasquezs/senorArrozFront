@@ -1,10 +1,11 @@
-import { flushPromises, shallowMount, type VueWrapper } from '@vue/test-utils'
-import { nextTick } from 'vue'
+import { DOMWrapper, flushPromises, mount, shallowMount, type VueWrapper } from '@vue/test-utils'
+import { nextTick, reactive, ref } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import CustomerSelector from '../CustomerSelector.vue'
 import CustomerSection from '../CustomerSection.vue'
 import type { Customer } from '@/types/customer'
 import type { CustomerSuggestion, CustomerSuggestionPage } from '@/services/MainAPI/customerLookupApi'
+import { createOrderSidebarDrafts, orderSidebarFormKey, type OrderSidebarFormKind } from '@/composables/useOrderEditor'
 
 const mocks = vi.hoisted(() => ({
     search: vi.fn(), getCustomer: vi.fn(), findByPhone: vi.fn(), linkCustomer: vi.fn(), create: vi.fn(), showError: vi.fn(), success: vi.fn(),
@@ -114,6 +115,74 @@ describe('M06-F01 customer lookup', () => {
         expect(wrapper.emitted('customerSelected')?.[0]?.[0]).toMatchObject({ ...found, whatsAppUsername: '@ana_nueva' })
         expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
         expect(mocks.create).not.toHaveBeenCalled()
+    })
+    it('keeps an unfinished customer and initial address in the WhatsApp sidebar', async () => {
+        const target = document.createElement('div')
+        document.body.append(target)
+        const panel = {
+            target: ref(target), orderId: ref('wa:44:1'), disabled: ref(false),
+            open: ref<OrderSidebarFormKind | null>(null), saving: ref(false),
+            drafts: reactive(createOrderSidebarDrafts()), viewChat: vi.fn(),
+        }
+        const wrapper = mount(CustomerSelector, {
+            props: { branchId: 1, initialAddressBranchId: 2, whatsappContact: { id: 44, whatsAppUsername: '@ana_nueva' } },
+            global: {
+                provide: { [orderSidebarFormKey]: panel },
+                stubs: {
+                    ...stubs, teleport: false, OrderSidebarForm: false, CustomerForm: false,
+                    CustomerAddressForm: { name: 'CustomerAddressForm', props: ['modelValue'], template: '<div />' },
+                },
+            },
+        })
+        wrappers.push(wrapper)
+        try {
+            vi.advanceTimersByTime(400)
+            await flushPromises()
+            await button(wrapper, 'Crear cliente').trigger('click')
+            await vi.dynamicImportSettled()
+            await flushPromises()
+            expect(panel.open.value).toBe('customer')
+            expect(target.querySelector('h2')?.textContent).toBe('Crear cliente')
+            const form = new DOMWrapper(target.querySelector('form')!)
+            const name = form.get('input[placeholder="Ej: Liz, Juan Pérez..."]')
+            await name.setValue('Ana Nueva')
+            await form.findAll('button').find(item => item.text() === 'Agregar Dirección')!.trigger('click')
+            expect(form.isVisible()).toBe(false)
+            const addressForm = wrapper.getComponent({ name: 'CustomerAddressForm' })
+            const initialAddress = {
+                neighborhoodId: 11, address: 'Calle 105 # 68-24', additionalInfo: 'Torre 2',
+                latitude: 6.24, longitude: -75.58, isPrimary: true, deliveryFee: 2000, serviceBranchId: 2,
+            }
+            addressForm.vm.$emit('update:modelValue', initialAddress)
+            target.querySelector<HTMLButtonElement>('[aria-label="Cerrar creación de cliente"]')!.click()
+            await flushPromises()
+            expect(panel.open.value).toBeNull()
+            expect(mocks.create).not.toHaveBeenCalled()
+
+            await button(wrapper, 'Retomar cliente').trigger('click')
+            expect(form.isVisible()).toBe(false)
+            expect(addressForm.props('modelValue')).toEqual(initialAddress)
+            addressForm.vm.$emit('submit', initialAddress)
+            await nextTick()
+            expect(form.isVisible()).toBe(true)
+            expect((name.element as HTMLInputElement).value).toBe('Ana Nueva')
+            expect(form.text()).toContain(initialAddress.address)
+
+            const customer = { ...suggestion('Ana Nueva', 125), addresses: [{ ...initialAddress, id: 66 }] }
+            mocks.create.mockResolvedValue(customer)
+            await form.trigger('submit')
+            await flushPromises()
+            expect(mocks.create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+                name: 'Ana Nueva', whatsAppUsername: '@ana_nueva',
+                initialAddress: expect.objectContaining({ address: initialAddress.address }),
+            }))
+            expect(wrapper.emitted('customerSelected')?.[0]).toEqual([customer, 2, 66])
+            expect(panel.open.value).toBeNull()
+            expect(panel.drafts.customers.size).toBe(0)
+        } finally {
+            unmount(wrapper)
+            target.remove()
+        }
     })
     it('shows a recoverable error, not an invitation to create a customer', async () => {
         mocks.search.mockRejectedValueOnce(new Error('HTTP failure')).mockResolvedValueOnce(page([suggestion()]))

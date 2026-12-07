@@ -159,6 +159,12 @@ export interface CustomerAddressFormData {
     serviceBranchId?: number;
 }
 
+export interface CustomerCreationDraft {
+    customer: CustomerFormData;
+    pendingAddress: CustomerAddressFormData;
+    editingAddress: boolean;
+}
+
 export interface NeighborhoodFormData {
     name: string;
     deliveryFee: number;

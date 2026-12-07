@@ -1,8 +1,8 @@
 <!-- src/components/CustomerForm.vue -->
 <template>
-    <form @submit.prevent="handleSubmit" class="space-y-6">
+    <form v-show="!inlineAddress || !showAddressModal" @submit.prevent="handleSubmit" class="space-y-6">
         <!-- Customer Information -->
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="grid grid-cols-1 gap-4" :class="{ 'md:grid-cols-2': !inlineAddress }">
 
 
             <BaseInput v-model="form.name" label="Nombre Completo" placeholder="Ej: Liz, Juan Pérez..." required
@@ -59,7 +59,7 @@
                     <template #icon>
                         <MapPinIcon class="w-4 h-4" />
                     </template>
-                    {{ form.initialAddress?.address ? 'Editar Dirección' : 'Agregar Dirección' }}
+                    {{ inlineAddress && addressFormData.address && !form.initialAddress.address ? 'Retomar dirección inicial' : form.initialAddress.address ? 'Editar Dirección' : 'Agregar Dirección' }}
                 </BaseButton>
             </div>
 
@@ -113,19 +113,25 @@
     </form>
 
     <!-- Address Modal (Dual: Create or Edit) -->
-    <BaseDialog v-model="showAddressModal" title="Dirección Inicial" size="lg">
+    <component v-if="!inlineAddress || showAddressModal" :is="inlineAddress ? 'div' : BaseDialog"
+        v-bind="inlineAddress ? {} : { modelValue: showAddressModal, title: 'Dirección Inicial', size: 'lg' }"
+        @update:model-value="showAddressModal = $event">
+        <div v-if="inlineAddress" class="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h3 class="text-sm font-semibold text-gray-900">Dirección inicial</h3>
+            <BaseButton type="button" variant="ghost" size="sm" @click="closeAddressModal">Volver al cliente</BaseButton>
+        </div>
         <CustomerAddressForm v-model="addressFormData" :branch-id="form.branchId"
             :default-service-branch-id="initialAddressBranchId ?? form.branchId" :allow-branch-selection="allowAddressBranchSelection"
-            :for-order-address="forOrderAddress" :can-edit-delivery-fee="true"
+            :for-order-address="forOrderAddress" :can-edit-delivery-fee="true" :submit-label="inlineAddress ? 'Guardar dirección' : undefined"
             @submit="handleAddressSubmit" @cancel="closeAddressModal" />
-    </BaseDialog>
+    </component>
 </template>
 
 <script setup lang="ts">
 import { ref, reactive, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useAuthStore } from '@/store/auth'
 import { useBranchContextStore } from '@/store/branchContext'
-import type { Customer, CustomerFormData } from '@/types/customer'
+import type { Customer, CustomerCreationDraft, CustomerFormData } from '@/types/customer'
 import { normalizeWhatsAppUsername } from '@/utils/whatsappIdentity'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -152,6 +158,8 @@ interface Props {
     initialBranchId?: number
     initialAddressBranchId?: number
     forOrderAddress?: boolean
+    inlineAddress?: boolean
+    sidebarDraft?: CustomerCreationDraft
     /** Texto del botón de envío (ej. "Crear Cliente"). Si no se pasa, se usa "Actualizar"/"Crear" según haya customer. */
     submitButtonText?: string
 }
@@ -170,11 +178,13 @@ const emit = defineEmits<{
     submit: [data: CustomerFormData]
     cancel: []
     'phone-change': [value: string]
+    'update:sidebar-draft': [draft: CustomerCreationDraft]
 }>()
 
 const authStore = useAuthStore()
 const branchContext = useBranchContextStore()
 const dirtyTrackingReady = ref(false)
+const restoredDraft = props.sidebarDraft
 
 const form = reactive({
     name: props.initialName ?? '',
@@ -196,8 +206,8 @@ const form = reactive({
 })
 
 // Address modal state
-const showAddressModal = ref(false)
-const addressFormData = ref<CustomerAddressFormData>({
+const showAddressModal = ref(restoredDraft?.editingAddress ?? false)
+const addressFormData = ref<CustomerAddressFormData>(restoredDraft ? { ...restoredDraft.pendingAddress } : {
     neighborhoodId: 0,
     address: '',
     additionalInfo: '',
@@ -333,6 +343,10 @@ const validateBranch = () => {
 
 // Address modal methods
 const openAddressModal = () => {
+    if (props.inlineAddress) {
+        showAddressModal.value = true
+        return
+    }
     // Si ya existe una dirección, prellenar el formulario
     if (form.initialAddress?.address) {
         addressFormData.value = { ...form.initialAddress }
@@ -434,17 +448,25 @@ const handleSubmit = () => {
             : undefined
     }
 
-    branchContext.markDirty('customer-form', false)
+    if (!props.inlineAddress) branchContext.markDirty('customer-form', false)
     emit('submit', formData)
 }
 
 watch(
     form,
     () => {
-        if (dirtyTrackingReady.value) branchContext.markDirty('customer-form', true)
+        if (dirtyTrackingReady.value && !props.inlineAddress) branchContext.markDirty('customer-form', true)
     },
     { deep: true },
 )
+watch([form, addressFormData, showAddressModal], () => {
+    if (!props.inlineAddress || !dirtyTrackingReady.value) return
+    emit('update:sidebar-draft', {
+        customer: { ...form, initialAddress: { ...form.initialAddress } },
+        pendingAddress: { ...addressFormData.value },
+        editingAddress: showAddressModal.value,
+    })
+}, { deep: true })
 watch(() => form.phone1, phone => emit('phone-change', phone), { immediate: true })
 
 // Watch for customer prop changes to populate form
@@ -456,6 +478,15 @@ watch(() => props.customer, (newCustomer) => {
         form.whatsAppUsername = newCustomer.whatsAppUsername || ''
         form.branchId = newCustomer.branchId
         form.active = newCustomer.active
+    } else if (restoredDraft) {
+        const saved = restoredDraft.customer
+        Object.assign(form, {
+            ...saved,
+            phone1: saved.phone1 ?? '',
+            phone2: saved.phone2 ?? '',
+            whatsAppUsername: saved.whatsAppUsername ?? '',
+            initialAddress: { ...form.initialAddress, ...saved.initialAddress },
+        })
     } else {
         // Reset form for new customer
         form.name = props.initialName ?? ''
@@ -501,7 +532,9 @@ watch(
 // Load data on mount
 onMounted(async () => {
     try {
-        if (props.initialBranchId > 0) {
+        if (restoredDraft) {
+            validateForm()
+        } else if (props.initialBranchId > 0) {
             form.branchId = props.initialBranchId
         } else if (authStore.isSuperadmin) {
             form.branchId = branchContext.selectedBranchId ?? 0
@@ -510,10 +543,10 @@ onMounted(async () => {
         }
 
         // Pre-poblar teléfono si se proporciona para nuevo cliente
-        if (!props.customer && props.initialPhone) {
+        if (!restoredDraft && !props.customer && props.initialPhone) {
             form.phone1 = props.initialPhone
         }
-        if (!props.customer && props.initialUsername) {
+        if (!restoredDraft && !props.customer && props.initialUsername) {
             form.whatsAppUsername = props.initialUsername
         }
         await nextTick()
@@ -524,7 +557,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
-    branchContext.markDirty('customer-form', false)
+    if (!props.inlineAddress) branchContext.markDirty('customer-form', false)
 })
 
 

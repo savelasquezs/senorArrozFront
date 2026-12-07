@@ -51,10 +51,12 @@
         <p v-if="inboxError" role="alert" class="border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900">
           {{ inboxError }} <button type="button" class="ml-2 underline" @click="reloadConversations">Reintentar</button>
         </p>
-        <nav class="flex shrink-0 gap-2 border-b bg-white px-3 py-2 xl:hidden" aria-label="Vista de atención">
+        <nav class="flex shrink-0 flex-wrap gap-2 border-b bg-white px-3 py-2 xl:hidden" aria-label="Vista de atención">
           <BaseButton size="sm" variant="outline" @click="mobilePane = 'inbox'">Conversaciones</BaseButton>
           <BaseButton size="sm" variant="outline" :disabled="!selectedConversation" @click="mobilePane = 'chat'">Chat</BaseButton>
-          <BaseButton size="sm" variant="outline" :disabled="!selectedConversation" @click="mobilePane = 'order'; contextPanelCollapsed = false">{{ operationalContact ? 'Herramientas' : 'Pedido' }}</BaseButton>
+          <BaseButton size="sm" variant="outline" :disabled="!selectedConversation" @click="mobilePane = 'order'; contextPanelCollapsed = false">
+            {{ operationalContact && !showingCustomerOrder ? 'Herramientas' : sidebarFormLabel }}
+          </BaseButton>
         </nav>
         <div ref="columnsContainer" class="whatsapp-columns relative grid min-h-0 flex-1 grid-cols-1"
           :class="{ 'with-order': selectedConversation && !contextPanelCollapsed }"
@@ -328,7 +330,7 @@
           </div>
           <template v-else>
             <div ref="threadArea" class="wa-thread-area">
-              <div ref="messagesContainer" data-test="whatsapp-chat-messages" @scroll="trackMessageScroll" class="wa-thread flex-1 min-h-0 overflow-y-auto space-y-2 px-3 py-3">
+              <div ref="messagesContainer" tabindex="-1" data-test="whatsapp-chat-messages" @scroll="trackMessageScroll" class="wa-thread flex-1 min-h-0 overflow-y-auto space-y-2 px-3 py-3">
                 <p v-if="whatsappStore.isLoadingMessages && !currentMessages.length" role="status" class="text-center text-sm text-gray-500">Cargando mensajes…</p>
                 <BaseButton v-if="whatsappStore.messageHistory[selectedConversation.id]?.hasMoreRecent" size="sm" variant="outline" class="mx-auto" @click="showRecentMessages">Volver a los recientes</BaseButton>
                 <button v-if="whatsappStore.messageHistory[selectedConversation.id]?.hasMore" type="button"
@@ -682,7 +684,8 @@
           <KeepAlive :key="editorScope" :max="8">
             <WhatsAppOrderPanel v-show="!operationalContact || showingCustomerOrder" ref="commercialPanel" :key="`${authStore.user?.id}:${selectedConversation.id}`" :conversation="selectedConversation" :business-day="todayInChat" :initial-draft="prefetchedDraft"
               :controls-target="!operationalContact || showingCustomerOrder ? commercialControlsTarget : null" :save-target="!operationalContact || showingCustomerOrder ? commercialSaveTarget : null"
-              :can-send-choices="canSend" :finishing-attention="finishingAttention" @change="commercialChanged" @draft-message="draftOrderMessage" @addresses-sent="addressesSent"
+              :can-send-choices="canSend" :finishing-attention="finishingAttention" :sidebar-drafts="sidebarDrafts"
+              @change="commercialChanged" @draft-message="draftOrderMessage" @addresses-sent="addressesSent" @view-chat="viewSidebarChat"
               @link-address-customer="linkAddressCustomer"
               @contact-deliveryman="openOrderDeliverymanContact"
               @product-suggestion-state="setProductSuggestionState" />
@@ -954,6 +957,7 @@
 
 <script setup lang="ts">
 import { useResizableColumns } from '@/composables/useResizableColumns'
+import { createOrderSidebarDrafts } from '@/composables/useOrderEditor'
 import { commercialGroup, commercialLabel, conversationTitle, fixedInboxLabelStyles, inboxLabelColor, inboxLabelPalette, operationalContactLabel } from '@/utils/whatsappInbox'
 import { generatePosCreationKey } from '@/utils/posCreationKey'
 import { listenForWhatsAppOrders, whatsAppOrderTabScope } from '@/utils/whatsappOrderTab'
@@ -1123,9 +1127,18 @@ const statusLoadError = ref('')
 const inboxError = ref('')
 const selectedConversation = ref<WhatsAppConversation | null>(null)
 const editorScope = computed(() => `${authStore.user?.id}:${authStore.user?.role}:${workContext.selectedBranchId ?? authStore.branchId}`)
+const sidebarDrafts = ref(createOrderSidebarDrafts())
+watch(editorScope, () => { sidebarDrafts.value = createOrderSidebarDrafts() }, { flush: 'sync' })
 const initialDraft = shallowRef<{ id: number; scope: string; request: Promise<WhatsAppCommercialDraft | null | undefined> } | null>(null)
 const prefetchedDraft = computed(() => initialDraft.value?.id === selectedConversation.value?.id && initialDraft.value?.scope === editorScope.value ? initialDraft.value?.request : undefined)
 const commercialPanel = ref<InstanceType<typeof WhatsAppOrderPanel> | null>(null)
+const sidebarFormLabel = computed(() => {
+  switch (commercialPanel.value?.sidebarForm) {
+    case 'address': return 'Retomar dirección'
+    case 'customer': return 'Retomar cliente'
+    default: return 'Pedido'
+  }
+})
 const commercialControlsTarget = ref<HTMLElement | null>(null)
 const commercialSaveTarget = ref<HTMLElement | null>(null)
 const selectionRoute = useDebouncedCallback(() => {
@@ -1216,6 +1229,10 @@ watch(() => [selectedConversation.value?.id, operationalContact.value?.kind, ope
   showSupplierOrder.value = false
 }, { flush: 'sync' })
 const mobilePane = ref<'inbox' | 'chat' | 'order'>('inbox')
+function viewSidebarChat() {
+  mobilePane.value = 'chat'
+  void nextTick(() => messagesContainer.value?.focus({ preventScroll: true }))
+}
 const columnsContainer = ref<HTMLElement>()
 const { leftWidth, rightWidth, resize, step } = useResizableColumns(columnsContainer)
 const showQuickRepliesModal = ref(false)
