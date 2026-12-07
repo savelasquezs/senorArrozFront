@@ -165,7 +165,7 @@
                                     <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                                         {{ formatCurrency(payment.amount) }}
                                         <p v-if="payment.expectedNetAmount != null" class="text-xs text-gray-500">
-                                            Neto: {{ formatCurrency(payment.expectedNetAmount) }}
+                                            {{ isWompiPayment(payment) ? 'Neto estimado (solo referencia)' : 'Neto' }}: {{ formatCurrency(payment.expectedNetAmount) }}
                                         </p>
                                     </td>
                                     <td class="px-6 py-4 whitespace-nowrap">
@@ -225,7 +225,7 @@ import { useAppPaymentsStore } from '@/store/appPayments'
 import { useAuthStore } from '@/store/auth'
 import { useToast } from '@/composables/useToast'
 import { useDialog } from '@/composables/useDialog'
-import { requestActualSettlementAmount } from '@/helpers/appPaymentSettlement'
+import { requestActualSettlementAmount, isWompiPayment, wompiSettlementOptions } from '@/helpers/appPaymentSettlement'
 import type { AppPayment } from '@/types/bank'
 import { defaultBusinessCalendar } from '@/utils/datetime'
 import type { UpdateAppDto } from '@/types/bank'
@@ -373,8 +373,8 @@ const toggleAllPayments = () => {
 const settlePayment = async (paymentId: number) => {
     try {
         const payment = appPayments.value.find(item => item.id === paymentId)
-        if (payment?.expectedNetAmount != null) {
-            const actualAmount = await requestActualSettlementAmount(payment.expectedNetAmount, formatCurrency)
+        if (payment && (payment.expectedNetAmount != null || isWompiPayment(payment))) {
+            const actualAmount = await requestActualSettlementAmount(payment.expectedNetAmount ?? payment.amount, formatCurrency, wompiSettlementOptions(payment))
             if (actualAmount == null) return
             paymentsRead.invalidate()
             await appPaymentsStore.settleMultiple({ paymentIds: [paymentId], actualAmount })
@@ -397,9 +397,10 @@ const settleSelectedPayments = async () => {
     const totalAmount = selected.reduce((sum, p) => sum + (p.expectedNetAmount ?? p.amount), 0)
 
     try {
-        if (selected.some(payment => payment.expectedNetAmount != null)) {
+        if (selected.some(payment => payment.expectedNetAmount != null || isWompiPayment(payment))) {
             const actualAmount = await requestActualSettlementAmount(totalAmount, formatCurrency, {
                 description: `Vas a liquidar ${selectedPayments.value.length} pagos.`,
+                ...(selected.every(isWompiPayment) ? { grossAmount: selected.reduce((sum, p) => sum + p.amount, 0), bankName: selected[0]?.bankName } : {}),
             })
             if (actualAmount == null) return
             paymentsRead.invalidate()

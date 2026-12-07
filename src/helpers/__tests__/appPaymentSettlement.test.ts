@@ -3,6 +3,7 @@ import { __resetDialogsForTests, useDialog } from '@/composables/useDialog'
 import {
   parseSettlementAmount,
   requestActualSettlementAmount,
+  wompiSettlementOptions,
 } from '@/helpers/appPaymentSettlement'
 
 describe('appPaymentSettlement', () => {
@@ -41,5 +42,26 @@ describe('appPaymentSettlement', () => {
     dialog.cancelDialog()
 
     await expect(result).resolves.toBeNull()
+  })
+
+  it('requests the actual Wompi deposit without pre-filling the estimated net', async () => {
+    const dialog = useDialog()
+    const result = requestActualSettlementAmount(57340, value => `$${value}`,
+      wompiSettlementOptions({ appName: 'Wompi', amount: 61000, bankName: 'Bancolombia' }))
+    const options = dialog.activeDialog.value!.options
+    expect(options.defaultValue).toBe('')
+    expect(options.message).toContain('$61000')
+    expect(options.message).toContain('Bancolombia')
+    expect(options.message).toContain('gasto de Comisión Wompi')
+    expect(options.validate?.('62.000')).toContain('sin superar')
+    expect(options.validate?.('57.000,50')).toContain('pesos enteros')
+    expect(options.validate?.('0')).toContain('mayor que cero')
+    expect(options.validate?.('57.000')).toBeNull()
+    dialog.resolveDialog('57.000')
+    await expect(result).resolves.toBe(57000)
+  })
+
+  it('keeps other app settlements on their existing flow', () => {
+    expect(wompiSettlementOptions({ appName: 'Rappi', amount: 61000 })).toEqual({})
   })
 })

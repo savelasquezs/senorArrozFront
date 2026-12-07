@@ -39,7 +39,7 @@
                         </div>
                         <div class="text-sm text-blue-600">{{ formatCurrency(appPayments[0].amount) }}</div>
                         <div v-if="appPayments[0].expectedNetAmount != null" class="text-xs text-blue-600">
-                            Neto esperado: {{ formatCurrency(appPayments[0].expectedNetAmount) }}
+                            {{ isWompiPayment(appPayments[0]) ? 'Neto estimado (solo referencia)' : 'Neto esperado' }}: {{ formatCurrency(appPayments[0].expectedNetAmount) }}
                         </div>
                         <div v-if="appPayments[0].actualSettledAmount != null" class="text-xs text-emerald-700">
                             Consignado: {{ formatCurrency(appPayments[0].actualSettledAmount) }}
@@ -199,7 +199,7 @@ import { useFormatting } from '@/composables/useFormatting'
 import { usePersistedOrderPayments } from '@/composables/usePersistedOrderPayments'
 import { bankPaymentApi } from '@/services/MainAPI/bankPaymentApi'
 import { appPaymentApi } from '@/services/MainAPI/appPaymentApi'
-import { requestActualSettlementAmount } from '@/helpers/appPaymentSettlement'
+import { requestActualSettlementAmount, isWompiPayment, wompiSettlementOptions } from '@/helpers/appPaymentSettlement'
 import { useToast } from '@/composables/useToast'
 import { useOrderPermissions } from '@/composables/useOrderPermissions'
 import { useAuthStore } from '@/store/auth'
@@ -397,8 +397,8 @@ const handleUnverifyPayment = async (paymentId: number) => {
 const handleSettlePayment = async (paymentId: number) => {
     try {
         const payment = appPayments.value.find(item => item.id === paymentId)
-        if (payment?.expectedNetAmount != null) {
-            const actualAmount = await requestActualSettlementAmount(payment.expectedNetAmount, formatCurrency)
+        if (payment && (payment.expectedNetAmount != null || isWompiPayment(payment))) {
+            const actualAmount = await requestActualSettlementAmount(payment.expectedNetAmount ?? payment.amount, formatCurrency, wompiSettlementOptions(payment))
             if (actualAmount == null) return
             await appPaymentApi.settleMultipleAppPayments({ paymentIds: [paymentId], actualAmount })
         } else {

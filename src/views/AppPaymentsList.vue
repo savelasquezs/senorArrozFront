@@ -154,7 +154,7 @@ const unsettledPayments = computed(() => {
 })
 
 const unsettledAmount = computed(() => {
-    return store.list?.items?.filter(p => !p.isSetted && !p.isReversed).reduce((total, p) => total + (p.expectedNetAmount ?? p.amount), 0) || 0
+    return store.list?.items?.filter(p => !p.isSetted && !p.isReversed).reduce((total, p) => total + (p.appName?.trim().toLowerCase() === 'wompi' ? p.amount : p.expectedNetAmount ?? p.amount), 0) || 0
 })
 
 // Methods

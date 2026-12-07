@@ -711,7 +711,7 @@ import { defaultBusinessCalendar, todayYmd } from '@/utils/datetime'
 import { getDateRangeForPreset, type DashboardPeriodPresetId } from '@/utils/dashboardPeriodPresets'
 import { bankPaymentApi, type OutlookReconciliationStatus } from '@/services/MainAPI/bankPaymentApi'
 import { appPaymentApi } from '@/services/MainAPI/appPaymentApi'
-import { requestActualSettlementAmount } from '@/helpers/appPaymentSettlement'
+import { requestActualSettlementAmount, isWompiPayment, wompiSettlementOptions } from '@/helpers/appPaymentSettlement'
 import { appPaymentIsSettled } from '@/utils/orderListPayments'
 import type { BankPayment, BankReconciliationRunStatus, UnassignedBankAlert } from '@/types/bank'
 import BankReconciliationProgressDialog from '@/components/orders/BankReconciliationProgressDialog.vue'
@@ -2116,8 +2116,8 @@ const handleSettleAppPayment = async (order: OrderListItem, payment: OrderAppPay
         if (settled) {
             await appPaymentApi.unsettleAppPayment(payment.id, order)
             success('Liquidación removida', 5000, 'El pago por app quedó pendiente de liquidar')
-        } else if (payment.expectedNetAmount != null) {
-            const actualAmount = await requestActualSettlementAmount(payment.expectedNetAmount, formatCurrency)
+        } else if (payment.expectedNetAmount != null || isWompiPayment(payment)) {
+            const actualAmount = await requestActualSettlementAmount(payment.expectedNetAmount ?? payment.amount, formatCurrency, wompiSettlementOptions(payment))
             if (actualAmount == null) return
             await appPaymentApi.settleMultipleAppPayments({ paymentIds: [payment.id], actualAmount }, order)
             success('Pago liquidado', 5000, 'La consignación real fue registrada')

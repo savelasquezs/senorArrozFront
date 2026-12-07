@@ -140,17 +140,23 @@
         <BaseDialog v-model="showActualAmountDialog" title="Registrar consignación real" size="md">
             <form class="space-y-4" @submit.prevent="confirmActualSettlement">
                 <div class="rounded-lg bg-blue-50 p-4 text-sm text-blue-800">
-                    Neto esperado: <strong>{{ formatCurrency(pendingExpectedTotal) }}</strong>
+                    {{ selectedWompi ? 'Importe original Wompi' : 'Neto esperado' }}:
+                    <strong>{{ formatCurrency(pendingExpectedTotal) }}</strong>
                 </div>
                 <BaseInput
                     v-model="actualAmount"
                     type="number"
                     label="Valor real consignado"
-                    :min="0"
+                    :min="1"
+                    :max="selectedWompi ? pendingExpectedTotal : undefined"
                     :step="1"
                     required
                 />
-                <p class="text-xs text-gray-500">
+                <p v-if="selectedWompi" class="text-sm text-gray-700">
+                    Comisión Wompi: <strong>{{ formatCurrency(pendingExpectedTotal - (actualAmount ?? 0)) }}</strong>.
+                    Se registrará como gasto ligado a {{ selectedPayments[0]?.bankName }} al liquidar.
+                </p>
+                <p v-else class="text-xs text-gray-500">
                     La diferencia se distribuirá proporcionalmente y el residuo monetario se asignará a la última orden.
                 </p>
                 <div class="flex justify-end gap-2">
@@ -167,6 +173,7 @@ import { ref, computed } from 'vue'
 import { useToast } from '@/composables/useToast'
 import type { AppPayment } from '@/types/bank'
 import { defaultBusinessCalendar } from '@/utils/datetime'
+import { isWompiPayment } from '@/helpers/appPaymentSettlement'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseBadge from '@/components/ui/BaseBadge.vue'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
@@ -221,11 +228,13 @@ const selectedSettledPayments = computed(() => {
 })
 
 const selectedTotal = computed(() => {
-    return selectedPayments.value.reduce((total, payment) => total + (payment.expectedNetAmount ?? payment.amount), 0)
+    return selectedPayments.value.reduce((total, payment) => total + (isWompiPayment(payment) ? payment.amount : payment.expectedNetAmount ?? payment.amount), 0)
 })
 
+const selectedWompi = computed(() => selectedPayments.value.length > 0 && selectedPayments.value.every(isWompiPayment))
+
 const pendingExpectedTotal = computed(() =>
-    selectedPayments.value.reduce((total, payment) => total + (payment.expectedNetAmount ?? payment.amount), 0)
+    selectedTotal.value
 )
 
 // Methods
@@ -262,8 +271,8 @@ const settleSelected = async () => {
     try {
         isSettling.value = true
         const paymentIds = selectedPayments.value.map(p => p.id)
-        if (selectedPayments.value.some(payment => payment.expectedNetAmount != null)) {
-            actualAmount.value = pendingExpectedTotal.value
+        if (selectedPayments.value.some(payment => payment.expectedNetAmount != null || isWompiPayment(payment))) {
+            actualAmount.value = selectedWompi.value ? null : pendingExpectedTotal.value
             showActualAmountDialog.value = true
             return
         }
@@ -277,7 +286,8 @@ const settleSelected = async () => {
 }
 
 const confirmActualSettlement = () => {
-    if (actualAmount.value == null || actualAmount.value < 0) return
+    if (actualAmount.value == null || actualAmount.value <= 0) return
+    if (selectedWompi.value && (!Number.isInteger(actualAmount.value) || actualAmount.value > pendingExpectedTotal.value)) return
     emit('settle', {
         paymentIds: selectedPayments.value.map(payment => payment.id),
         actualAmount: actualAmount.value,
