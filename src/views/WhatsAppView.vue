@@ -12,7 +12,7 @@
             <button type="button" :aria-pressed="whatsappTheme === 'light'" @click="setWhatsAppTheme('light')"><SunIcon class="size-3" aria-hidden="true" />Claro</button>
             <button type="button" :aria-pressed="whatsappTheme === 'dark'" @click="setWhatsAppTheme('dark')"><MoonIcon class="size-3" aria-hidden="true" />Oscuro</button>
           </div>
-          <BaseButton variant="ghost" size="xs" :loading="whatsappStore.isLoadingConversations" @click="reloadConversations">Actualizar</BaseButton>
+          <BaseButton variant="ghost" size="xs" :loading="whatsappStore.isLoadingConversations" @click="refreshOrderWorkspace">Actualizar</BaseButton>
         </div>
       </header>
       <div
@@ -1178,7 +1178,7 @@ const loadedSearch = ref('')
 type QuickContactFilter = '' | 'deliverymen' | 'suppliers'
 const quickContactFilter = ref<QuickContactFilter>('')
 const loadedQuickContactFilter = ref<QuickContactFilter>('')
-const showAllInbox = computed(() => !!searchTerm.value || !!quickContactFilter.value)
+const showAllInbox = computed(() => !!searchTerm.value || !!quickContactFilter.value || selectedLabel.value === 'reservation')
 const inboxDayKey = computed(() => Math.floor((clockNow.value - 5 * 3_600_000) / 86_400_000))
 const unreadOnly = ref(false)
 const { draft, attachments, addFiles, removeAttachment, takeDraft, restoreDraft, resetComposer } =
@@ -1984,7 +1984,7 @@ function inboxLabelName(key: string) {
     ?? (key.startsWith('branch:') ? `Sucursal ${key.slice('branch:'.length)}` : key)
 }
 
-const labelInitials: Record<string, string> = { supplier: 'PR', pending: 'PE', taken: 'TO', payment_pending: 'PP' }
+const labelInitials: Record<string, string> = { supplier: 'PR', pending: 'PE', taken: 'TO', payment_pending: 'PP', reservation: 'Reserva' }
 function inboxLabelShort(key: string) {
   return labelInitials[key] ?? Array.from(inboxLabelName(key).trim()).slice(0, 2).join('').toLocaleUpperCase('es-CO')
 }
@@ -2150,7 +2150,7 @@ const inboxTotalsRefresh = useDebouncedCallback(() => {
   if (whatsappStore.enabled) void refreshInboxTotals().catch(() => {})
 }, 350)
 const inboxLabelsRefresh = useDebouncedCallback(() => {
-  if (whatsappStore.enabled) void reloadConversations()
+  if (whatsappStore.enabled) void refreshOrderWorkspace()
 }, 350)
 
 function scheduleInboxLabelsRefresh() {
@@ -2158,11 +2158,11 @@ function scheduleInboxLabelsRefresh() {
   inboxLabelsRefresh.schedule()
 }
 
-function refreshQuickContactFilter() {
-  if (quickContactFilter.value) scheduleInboxLabelsRefresh()
+async function refreshOrderWorkspace() {
+  await Promise.all([reloadConversations(), commercialPanel.value?.loadOrders()])
 }
 
-useOrderManagementUpdates(refreshQuickContactFilter, refreshQuickContactFilter, refreshQuickContactFilter)
+useOrderManagementUpdates(scheduleInboxLabelsRefresh, scheduleInboxLabelsRefresh, scheduleInboxLabelsRefresh)
 
 async function setInboxLabel(key: string, event: Event) {
   const input = event.target as HTMLInputElement
@@ -2210,7 +2210,7 @@ async function readConversations(context: RefreshContext) {
     branchId: selectedBranchId.value || undefined,
     search: requestedSearch || undefined,
     unreadOnly: unreadOnly.value || undefined,
-    inbox: requestedSearch || requestedContactFilter ? undefined : activeInbox.value,
+    inbox: showAllInbox.value ? undefined : activeInbox.value,
     unroutedOnly: unroutedOnly.value || undefined,
     label: selectedLabel.value || undefined,
     ...(requestedContactFilter === 'deliverymen' ? { deliverymenAssignedToday: true } : {}),
@@ -2469,7 +2469,7 @@ async function handleRealtimeMessage(payload: WhatsAppRealtimeMessagePayload) {
   }
   inboxTotalsRefresh.schedule()
   if (quickContactFilter.value && payload.conversation.operationalContact?.kind)
-    refreshQuickContactFilter()
+    scheduleInboxLabelsRefresh()
 
   const activeConversationId = selectedConversation.value?.id ?? null
   const isActiveConversation = activeConversationId === payload.conversation.id

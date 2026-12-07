@@ -14,7 +14,7 @@ const m = vi.hoisted(() => ({
   rows: [] as WhatsAppConversation[],
   handlers: new Map<string, (payload: unknown) => void>(),
   confirm: vi.fn(), success: vi.fn(), error: vi.fn(), reconcile: vi.fn(), sendProductChoices: vi.fn(), applyProductSuggestion: vi.fn(),
-  hasDraftProducts: false, saveBeforeFinishing: vi.fn(),
+  hasDraftProducts: false, saveBeforeFinishing: vi.fn(), loadOrders: vi.fn(),
   api: { getStatus: vi.fn(), getConversations: vi.fn(), getConversation: vi.fn(), getUnreadSummary: vi.fn(), getOperationalBranches: vi.fn(),
     getConversationStartOptions: vi.fn(), startConversation: vi.fn(), getOrderConversation: vi.fn(), getOrderDeliverymanContact: vi.fn(),
     getInboxLabels: vi.fn(), getInboxSummary: vi.fn(), setInboxLabel: vi.fn(),
@@ -106,7 +106,7 @@ function mountView(realTabs = false, attachTo?: HTMLElement) {
       this.$emit('product-suggestion-state', { conversationId: this.conversation.id, branchId: null, version: null,
         canApply: true, applied: new Set() })
     }, methods: { reconcile: m.reconcile, sendProductChoices: m.sendProductChoices, saveBeforeFinishing: m.saveBeforeFinishing,
-      applyProductSuggestion: m.applyProductSuggestion }, template: '<div />' },
+      applyProductSuggestion: m.applyProductSuggestion, loadOrders: m.loadOrders }, template: '<div />' },
   } } })
   wrappers.push(wrapper)
   return { wrapper, vm: wrapper.vm as unknown as View }
@@ -864,6 +864,33 @@ describe('M38-F04 view + real Pinia store integration', () => {
     catalog.resolve(reply([{ key: 'branch:2', name: 'Manrique', editable: false }]))
     await flushPromises()
     expect(labels.text()).toContain('Manrique')
+  })
+
+  it('finds reservations across inboxes and refreshes the selected chat after an order change', async () => {
+    const active = { ...conversation(), assignedUserId: null, labels: ['reservation'] }
+    const closed: WhatsAppConversation = { ...conversation(2), attentionMode: 'closed', labels: ['reservation'] }
+    m.rows = [active, closed, conversation(3)]
+    m.api.getInboxLabels.mockResolvedValue(reply([{ key: 'reservation', name: 'Reserva', editable: false }]))
+    const { wrapper, vm } = mountView(true)
+    await flushPromises()
+
+    expect(wrapper.get('button[aria-label="Reserva"]').text()).toBe('Reserva')
+    await wrapper.get('button[aria-label="Reserva"]').trigger('click')
+    await flushPromises()
+    expect(m.api.getConversations).toHaveBeenLastCalledWith(
+      expect.objectContaining({ label: 'reservation', inbox: undefined }), expect.anything(),
+    )
+    expect(wrapper.text()).toContain('Cerrados')
+    expect(wrapper.findAll('button[aria-label="Reserva"]')).toHaveLength(2)
+
+    await vm.selectConversation(active)
+    await flushPromises()
+    m.rows = [{ ...active, labels: [] }, closed]
+    m.handlers.get('OrderManagementChanged')?.({ orderId: 12, managementVersion: 4 })
+    await vi.waitFor(() => {
+      expect(m.loadOrders).toHaveBeenCalled()
+      expect(wrapper.findAll('.wa-conversation-tags button[aria-label="Reserva"]')).toHaveLength(1)
+    })
   })
 
   it('toggles a sidebar label filter without opening its chat', async () => {

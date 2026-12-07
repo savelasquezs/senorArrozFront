@@ -15,7 +15,7 @@ import { UserRole } from '@/types/auth'
 
 const api = vi.hoisted(() => ({
   getCommercialDraft: vi.fn(), startCommercialDraft: vi.fn(), saveCommercialDraft: vi.fn(),
-  commercialDraftAction: vi.fn(), getTodayCommercialOrders: vi.fn(),
+  commercialDraftAction: vi.fn(), getCommercialOrders: vi.fn(),
 }))
 const details = vi.hoisted(() => ({ fetchDetail: vi.fn() }))
 const customer = vi.hoisted(() => ({ getCustomerById: vi.fn(), getCustomerAddresses: vi.fn() }))
@@ -59,7 +59,7 @@ beforeEach(() => {
   shared = session()
   api.getCommercialDraft.mockImplementation(async () => ({ data: shared }))
   api.saveCommercialDraft.mockResolvedValue({ data: { ...shared, version: 4 } })
-  api.getTodayCommercialOrders.mockResolvedValue({ data: [] })
+  api.getCommercialOrders.mockResolvedValue({ data: [] })
   details.fetchDetail.mockImplementation(async (id: number) => ({ id }))
   api.commercialDraftAction.mockImplementation(async (_id, action) => {
     shared = { ...shared, status: 'completed', orderId: 501, orderDate: today, confirmationStatus: action === 'retry-message' ? 'sent' : null }
@@ -128,7 +128,7 @@ it('blocks the editor for an observer', async () => {
 })
 
 it('opens another order from today and discards only the active attempt when explicitly confirmed', async () => {
-  api.getTodayCommercialOrders.mockResolvedValue({ data: [{ orderId: 501, orderDate: today, status: 'delivered' }] })
+  api.getCommercialOrders.mockResolvedValue({ data: [{ orderId: 501, orderDate: today, status: 'delivered' }] })
   api.commercialDraftAction.mockResolvedValue({ data: { ...shared, status: 'cancelled', commercialStatus: 'no_sale', version: 4 } })
   const view = await panel()
   await click('Pedido #501')
@@ -189,7 +189,7 @@ it('omits previous and future orders and shows the order from POS for today', as
   shared = { ...shared, status: 'completed', orderId: 501, orderDate: old }
   api.startCommercialDraft.mockResolvedValue({ data: { ...session(), sessionId: 82,
     order: { ...session().order, orderDetails: [] } } })
-  api.getTodayCommercialOrders.mockResolvedValue({ data: [
+  api.getCommercialOrders.mockResolvedValue({ data: [
     { orderId: 601, orderDate: today, status: 'taken' },
     { orderId: 501, orderDate: old, status: 'delivered' },
     { orderId: 701, orderDate: '2080-11-18T12:00:00Z', status: 'taken' },
@@ -205,6 +205,29 @@ it('omits previous and future orders and shows the order from POS for today', as
   expect(view.find('[role="dialog"]').exists()).toBe(false)
   await click('Pedido #601')
   expect(details.fetchDetail).toHaveBeenCalledExactlyOnceWith(601)
+})
+
+it('uses the same order action for reservations and lists each order only once', async () => {
+  const future = '2080-11-18T15:00:00Z'
+  const overdue = '2020-11-18T15:00:00Z'
+  shared = { ...shared, status: 'completed', orderId: 501, orderDate: future }
+  api.getCommercialOrders.mockResolvedValue({ data: [
+    { orderId: 501, orderDate: future, status: 'taken', isPendingReservation: true, reservedFor: future },
+    { orderId: 601, orderDate: today, status: 'ready', isPendingReservation: true, reservedFor: today },
+    { orderId: 702, orderDate: overdue, status: 'on_the_way', isPendingReservation: true, reservedFor: overdue },
+    { orderId: 703, orderDate: overdue, status: 'cancelled', isPendingReservation: false, reservedFor: overdue },
+  ] })
+  const view = await panel({ assignedUserId: null })
+  expect(view.get('[aria-label="Pedidos de hoy"]').text()).toContain('Pedido #601')
+  const pending = view.get('[aria-label="Reservas pendientes"]')
+  expect(pending.findAll('button').map(row => row.text())).toEqual([
+    expect.stringMatching(/Pedido #702 · .*10:00/),
+    expect.stringMatching(/Pedido #501 · .*10:00/),
+  ])
+  expect(view.text()).not.toContain('#703')
+  await pending.findAll('button')[1]!.trigger('click')
+  await flushPromises()
+  expect(details.fetchDetail).toHaveBeenCalledExactlyOnceWith(501)
 })
 
 it('hides an old order from an advisor who has not taken the chat', async () => {
