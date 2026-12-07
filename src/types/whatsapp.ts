@@ -548,6 +548,8 @@ export interface WhatsAppCommercialOrder {
   orderId: number
   orderDate: string
   status: import('./order').OrderStatus
+  isPendingReservation?: boolean
+  reservedFor?: string | null
 }
 
 export interface WhatsAppCommercialDraft {

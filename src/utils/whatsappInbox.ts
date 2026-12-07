@@ -17,6 +17,7 @@ export const fixedInboxLabelStyles: Record<string, { name: string; style: string
   pending: { name: 'Pendiente', style: 'bg-amber-300 text-amber-950' },
   taken: { name: 'Tomado', style: 'bg-emerald-700 text-white' },
   payment_pending: { name: 'Pendiente de pago', style: 'bg-rose-700 text-white' },
+  reservation: { name: 'Reserva', style: inboxLabelPalette.teal.style },
 }
 
 export function inboxLabelColor(key: string, color?: WhatsAppInboxLabel['color']): string {

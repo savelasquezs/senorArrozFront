@@ -25,19 +25,19 @@
         <BaseButton v-if="saveState === 'error'" size="sm" variant="outline" @click="run(flush)">Reintentar guardado</BaseButton>
       </div>
     </div>
-    <section v-if="todayOrders.length" aria-label="Pedidos de hoy" class="shrink-0 border-b border-gray-200 px-3 py-2">
-      <p class="text-xs font-semibold text-gray-700">Pedidos de hoy</p>
+    <section v-for="section in orderSections" :key="section.title" :aria-label="section.title" class="shrink-0 border-b border-gray-200 px-3 py-2">
+      <p class="text-xs font-semibold text-gray-700">{{ section.title }}</p>
       <ul class="flex max-h-24 flex-wrap gap-x-3 overflow-y-auto">
-        <li v-for="entry in todayOrders" :key="entry.orderId">
+        <li v-for="entry in section.orders" :key="entry.orderId">
           <button type="button" class="rounded py-1 text-xs font-semibold text-emerald-800 hover:underline" @click="openOrder(entry.orderId)">
-            Pedido #{{ entry.orderId }}<span v-if="entry.status === 'cancelled'"> · Cancelado</span><span v-else-if="entry.status === 'awaiting_payment'"> · Pendiente de pago</span>
+            Pedido #{{ entry.orderId }}<span v-if="entry.isPendingReservation && entry.reservedFor"> · {{ formatDateTimeCompact(entry.reservedFor) }}</span><span v-if="entry.status === 'cancelled'"> · Cancelado</span><span v-else-if="entry.status === 'awaiting_payment'"> · Pendiente de pago</span>
           </button>
         </li>
       </ul>
     </section>
     <div v-if="ordersError" class="shrink-0 border-b px-3 py-2 text-xs text-red-700">
       <p role="alert">{{ ordersError }}</p>
-      <BaseButton size="xs" variant="ghost" @click="loadTodayOrders">Reintentar</BaseButton>
+      <BaseButton size="xs" variant="ghost" @click="loadOrders">Reintentar</BaseButton>
     </div>
     <div v-if="session?.status === 'active'" class="flex shrink-0 justify-end border-b border-gray-200 px-2 py-1">
       <BaseButton size="xs" variant="ghost" :disabled="!editable || finishingAttention || !!session.checkoutId"
@@ -52,6 +52,7 @@
     <div v-else-if="session.status !== 'active'" class="space-y-3 overflow-y-auto p-4">
       <p class="font-semibold text-emerald-800">{{ session.orderId ? `Pedido tomado · #${session.orderId}` : session.checkoutId && session.commercialStatus !== 'no_sale' ? 'Pago en línea pendiente' : 'Sin venta / Cancelado' }}</p>
       <template v-if="session.orderId">
+        <p v-if="sessionReservationDate" class="text-xs text-gray-600">Entrega: {{ formatDateTimeCompact(sessionReservationDate) }}</p>
         <p v-if="session.confirmationStatus" class="text-xs text-gray-600">Confirmación por WhatsApp: {{ session.confirmationStatus }}</p>
         <p v-if="session.confirmationError" class="text-xs text-amber-800">El pedido ya existe. {{ session.confirmationError === 'provider_rejected_retryable' ? 'Puedes reintentar el mensaje.' : 'Revisa el envío antes de repetirlo.' }}</p>
         <WhatsAppOrderQuickActions :key="session.orderId" :order-id="session.orderId" :active="active"
@@ -100,6 +101,7 @@ import BaseLoading from '@/components/ui/BaseLoading.vue'
 import OrderSidebar from '@/components/orders/OrderSidebar.vue'
 import WhatsAppOrderQuickActions from '@/components/whatsapp/WhatsAppOrderQuickActions.vue'
 import { useWhatsAppCommercialDraft } from '@/composables/useWhatsAppCommercialDraft'
+import { formatDateTimeCompact } from '@/composables/useFormatting'
 import { orderApi } from '@/services/MainAPI/orderApi'
 import { whatsappApi } from '@/services/MainAPI/whatsappApi'
 import { useOrdersDataStore } from '@/store/ordersData'
@@ -130,7 +132,7 @@ defineExpose({
     await flush()
     if (saveState.value !== 'saved') throw new Error('Guarda o revisa los cambios del borrador antes de continuar.')
   },
-  reconcile: () => run(() => reconcile(true)), sendProductChoices,
+  reconcile: () => Promise.all([run(() => reconcile(true)), loadOrders()]), loadOrders, sendProductChoices,
   applyProductSuggestion: (messageId: number, suggestion: WhatsAppProductSuggestion) =>
     run(() => addProductSuggestion(messageId, suggestion, () => active.value)),
 })
@@ -151,8 +153,23 @@ const ordersError = ref(''), discarding = ref(false)
 let ordersRequest = 0
 const businessDay = computed(() => props.businessDay ?? defaultBusinessCalendar.todayYmd())
 const hasOrderToday = computed(() => !!session.value?.orderId && isCommercialOrderToday(session.value.orderDate, businessDay.value))
-const todayOrders = computed(() => orders.value.filter(entry => entry.orderId !== session.value?.orderId
-  && isCommercialOrderToday(entry.orderDate, businessDay.value)))
+const sessionReservationDate = computed(() => orders.value.find(entry =>
+  entry.orderId === session.value?.orderId && entry.isPendingReservation)?.reservedFor)
+const orderSections = computed(() => {
+  const today: WhatsAppCommercialOrder[] = []
+  const pending: WhatsAppCommercialOrder[] = []
+  for (const entry of orders.value) {
+    if (isCommercialOrderToday(entry.orderDate, businessDay.value)) {
+      if (entry.orderId !== session.value?.orderId || !hasOrderToday.value) today.push(entry)
+    } else if (entry.isPendingReservation) {
+      pending.push(entry)
+    }
+  }
+  pending.sort((a, b) => Date.parse(a.reservedFor ?? a.orderDate) - Date.parse(b.reservedFor ?? b.orderDate)
+    || a.orderId - b.orderId)
+  return [{ title: 'Pedidos de hoy', orders: today }, { title: 'Reservas pendientes', orders: pending }]
+    .filter(section => section.orders.length)
+})
 const sendingChoices = ref(false)
 const addressLinkRequired = ref(false)
 const unlinkedAddressCustomer = computed(() => addressLinkRequired.value && editable.value
@@ -193,15 +210,16 @@ async function sendChoices() {
   } finally { sendingChoices.value = false }
 }
 async function saveNote() { await run(async () => { await action('note', noteText.value); noteText.value = '' }) }
-async function loadTodayOrders() {
+async function loadOrders() {
+  if (!active.value) return
   const request = ++ordersRequest
   ordersError.value = ''
   try {
-    const response = await whatsappApi.getTodayCommercialOrders(props.conversation.id)
+    const response = await whatsappApi.getCommercialOrders(props.conversation.id)
     if (active.value && request === ordersRequest) orders.value = response.data ?? []
   } catch (cause) {
     if (active.value && request === ordersRequest)
-      ordersError.value = cause instanceof Error ? cause.message : 'No se pudieron cargar los pedidos de hoy.'
+      ordersError.value = cause instanceof Error ? cause.message : 'No se pudieron cargar los pedidos del chat.'
   }
 }
 async function discardDraft() {
@@ -240,18 +258,18 @@ watch(() => [session.value?.sessionId, session.value?.confirmationStatus, active
 })
 watch(session, value => { if (value) emit('change', value) })
 watch(() => [props.conversation.customerId, session.value?.orderId] as const, ([customerId, orderId], [previousCustomer, previousOrder]) => {
-  if (active.value && (customerId !== previousCustomer || (orderId && orderId !== previousOrder))) void loadTodayOrders()
+  if (active.value && (customerId !== previousCustomer || (orderId && orderId !== previousOrder))) void loadOrders()
 })
 watch(businessDay, () => {
   showNew.value = false
-  if (active.value) { void run(reconcile); void loadTodayOrders() }
+  if (active.value) { void run(reconcile); void loadOrders() }
 })
-onMounted(() => { void run(() => load()); void loadTodayOrders() })
+onMounted(() => { void run(() => load()); void loadOrders() })
 let activatedOnce = false
 onActivated(() => {
   active.value = true
   emit('product-suggestion-state', productSuggestionState.value)
-  if (activatedOnce) { void run(reconcile); void loadTodayOrders() }
+  if (activatedOnce) { void run(reconcile); void loadOrders() }
   activatedOnce = true
 })
 onDeactivated(() => {
