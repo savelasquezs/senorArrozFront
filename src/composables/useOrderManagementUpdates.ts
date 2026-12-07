@@ -9,6 +9,9 @@ export interface OrderManagementChange {
     branchId: number
     originBranchId?: number | null
     managementVersion: number
+    conversationId?: number | null
+    customerId?: number | null
+    isReservation?: boolean | null
 }
 
 /** Subscribe to the user's existing workspace, NOT to the destination's broad branch group. */

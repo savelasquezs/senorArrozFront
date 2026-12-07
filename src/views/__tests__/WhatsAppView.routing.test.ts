@@ -106,7 +106,7 @@ function mountView(realTabs = false, attachTo?: HTMLElement) {
       this.$emit('product-suggestion-state', { conversationId: this.conversation.id, branchId: null, version: null,
         canApply: true, applied: new Set() })
     }, methods: { reconcile: m.reconcile, sendProductChoices: m.sendProductChoices, saveBeforeFinishing: m.saveBeforeFinishing,
-      applyProductSuggestion: m.applyProductSuggestion, loadOrders: m.loadOrders }, template: '<div />' },
+      applyProductSuggestion: m.applyProductSuggestion, loadOrders: m.loadOrders, hasRelatedOrder: () => false }, template: '<div />' },
   } } })
   wrappers.push(wrapper)
   return { wrapper, vm: wrapper.vm as unknown as View }
@@ -887,11 +887,45 @@ describe('M38-F04 view + real Pinia store integration', () => {
     await vm.selectConversation(active)
     await flushPromises()
     m.rows = [{ ...active, labels: [] }, closed]
-    m.handlers.get('OrderManagementChanged')?.({ orderId: 12, managementVersion: 4 })
+    m.handlers.get('OrderManagementChanged')?.({ orderId: 12, conversationId: active.id, isReservation: true, managementVersion: 4 })
     await vi.waitFor(() => {
       expect(m.loadOrders).toHaveBeenCalled()
       expect(wrapper.findAll('.wa-conversation-tags button[aria-label="Reserva"]')).toHaveLength(1)
     })
+  })
+
+  it('refreshes only the affected inbox or active orders after order events', async () => {
+    const active = { ...conversation(), customerId: 71 }
+    const other = { ...conversation(2), customerId: 72 }
+    m.rows = [active, other]
+    const { vm } = mountView(true)
+    await flushPromises()
+    await vm.selectConversation(active)
+    await flushPromises()
+    m.api.getConversations.mockClear()
+    m.loadOrders.mockClear()
+    const emit = m.handlers.get('OrderManagementChanged')
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      emit?.({ orderId: 99, customerId: 99, isReservation: false, managementVersion: 1 })
+      await vi.advanceTimersByTimeAsync(400)
+      expect(m.api.getConversations).not.toHaveBeenCalled()
+      expect(m.loadOrders).not.toHaveBeenCalled()
+
+      emit?.({ orderId: 20, customerId: 72, isReservation: true, managementVersion: 1 })
+      await vi.advanceTimersByTimeAsync(400)
+      expect(m.api.getConversations).toHaveBeenCalledTimes(1)
+      expect(m.loadOrders).not.toHaveBeenCalled()
+
+      emit?.({ orderId: 21, customerId: 71, isReservation: true, managementVersion: 1 })
+      m.handlers.get('WhatsAppInboxChanged')?.({ conversationId: active.id })
+      await vi.advanceTimersByTimeAsync(400)
+      expect(m.api.getConversations).toHaveBeenCalledTimes(2)
+      expect(m.loadOrders).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('toggles a sidebar label filter without opening its chat', async () => {

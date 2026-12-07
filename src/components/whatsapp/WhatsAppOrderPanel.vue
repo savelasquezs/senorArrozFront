@@ -144,6 +144,8 @@ const hasDraftProducts = computed(() => session.value?.status === 'active' && !!
 defineExpose({
   sidebarForm,
   hasDraftProducts,
+  hasRelatedOrder: (orderId: number, customerId?: number | null) => session.value?.orderId === orderId
+    || orders.value.some(order => order.orderId === orderId) || (customerId != null && draft.value?.customerId === customerId),
   showManagedOrder,
   async saveBeforeFinishing() {
     if (sidebarFormSaving.value) throw new Error('Espera a que termine de guardar el cliente o la dirección.')
