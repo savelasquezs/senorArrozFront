@@ -192,7 +192,7 @@
                     </div>
 
                     <div class="orders-table-panel bg-white rounded-lg shadow overflow-hidden min-h-0 min-w-0 flex flex-col max-h-[min(75vh,42rem)]">
-                        <div class="overflow-y-auto overflow-x-auto overscroll-contain min-h-0 min-w-0 flex-1">
+                        <div class="orders-table-scroll overflow-y-auto overflow-x-auto overscroll-contain min-h-0 min-w-0 flex-1">
                             <template v-if="!groupByRoute">
                                 <OrdersTable :orders="displayedOrders" :loading="loading" :sort-by="sortBy"
                                     :sort-order="sortOrder" :quick-banks="quickBanks" :reconciliation-banks="reconciliationBanks"
@@ -379,7 +379,7 @@
                     </div>
 
                     <div class="orders-table-panel bg-white rounded-lg shadow overflow-hidden min-h-0 min-w-0 flex flex-col max-h-[calc(100vh-15rem)]">
-                        <div class="overflow-y-auto overflow-x-auto overscroll-contain min-h-0 min-w-0 flex-1">
+                        <div class="orders-table-scroll overflow-y-auto overflow-x-auto overscroll-contain min-h-0 min-w-0 flex-1">
                             <ReservationsTable :reservations="resFilteredItems" :loading="resLoading"
                                 :sort-by="resSortBy" :sort-order="resSortOrder" @edit-customer="handleEditCustomer"
                                 @edit-address="handleEditAddress" @add-deposit="handleOpenDeposit"
@@ -693,6 +693,10 @@
     .orders-table-panel {
         flex-shrink: 0;
         max-height: none;
+    }
+
+    .orders-table-scroll {
+        overscroll-behavior-y: auto;
     }
 }
 </style>
