@@ -207,7 +207,7 @@ it('omits previous and future orders and shows the order from POS for today', as
   expect(details.fetchDetail).toHaveBeenCalledExactlyOnceWith(601)
 })
 
-it('uses the same order action for reservations and lists each order only once', async () => {
+it('shows the linked reservation in the confirmed order summary and lists each order only once', async () => {
   const future = '2080-11-18T15:00:00Z'
   const overdue = '2020-11-18T15:00:00Z'
   shared = { ...shared, status: 'completed', orderId: 501, orderDate: future }
@@ -217,17 +217,55 @@ it('uses the same order action for reservations and lists each order only once',
     { orderId: 702, orderDate: overdue, status: 'on_the_way', isPendingReservation: true, reservedFor: overdue },
     { orderId: 703, orderDate: overdue, status: 'cancelled', isPendingReservation: false, reservedFor: overdue },
   ] })
-  const view = await panel({ assignedUserId: null })
+  const view = await panel()
+  expect(api.startCommercialDraft).not.toHaveBeenCalled()
+  expect(view.find('fieldset').exists()).toBe(false)
+  expect(view.text()).toContain('Pedido tomado · #501')
+  expect(view.text()).toMatch(/Entrega: .*10:00/)
   expect(view.get('[aria-label="Pedidos de hoy"]').text()).toContain('Pedido #601')
   const pending = view.get('[aria-label="Reservas pendientes"]')
   expect(pending.findAll('button').map(row => row.text())).toEqual([
     expect.stringMatching(/Pedido #702 · .*10:00/),
-    expect.stringMatching(/Pedido #501 · .*10:00/),
   ])
   expect(view.text()).not.toContain('#703')
-  await pending.findAll('button')[1]!.trigger('click')
-  await flushPromises()
+  await click('Gestionar pedido #501')
   expect(details.fetchDetail).toHaveBeenCalledExactlyOnceWith(501)
+})
+
+it.each([false, true])('keeps a reservation from POS closed until Nuevo pedido (existing empty draft: %s)', async existing => {
+  const future = '2080-11-18T15:00:00Z'
+  const emptyDraft = { ...shared, order: { ...shared.order, addressId: null, deliveryFee: 0, orderDetails: [] } }
+  api.getCommercialDraft.mockResolvedValue({ data: existing ? emptyDraft : null })
+  api.getCommercialOrders.mockResolvedValue({ data: [
+    { orderId: 601, orderDate: future, reservedFor: future, status: 'taken', isPendingReservation: true },
+  ] })
+  api.startCommercialDraft.mockResolvedValue({ data: emptyDraft })
+  const view = await panel()
+  expect(view.text()).toContain('Pedido tomado · #601')
+  expect(view.find('fieldset').exists()).toBe(false)
+  expect(view.text()).not.toContain('Descartar borrador')
+  expect(api.startCommercialDraft).not.toHaveBeenCalled()
+  await click('Nuevo pedido')
+  expect(api.startCommercialDraft).toHaveBeenCalledExactlyOnceWith(44, {
+    sessionId: existing ? 81 : 0, expectedVersion: existing ? 3 : 0, attentionVersion: 6,
+  })
+  expect(view.find('fieldset').exists()).toBe(true)
+})
+
+it('keeps an edited draft open alongside a reservation and returns to the reservation after discard', async () => {
+  const future = '2080-11-18T15:00:00Z'
+  api.getCommercialOrders.mockResolvedValue({ data: [
+    { orderId: 601, orderDate: future, reservedFor: future, status: 'taken', isPendingReservation: true },
+  ] })
+  api.commercialDraftAction.mockResolvedValue({ data: { ...shared, status: 'abandoned', commercialStatus: 'no_sale', version: 4 } })
+  const view = await panel()
+  expect(view.find('fieldset').exists()).toBe(true)
+  expect(view.text()).toContain('Pedido #601')
+  await click('Descartar borrador')
+  await view.findAll('[role="dialog"] button').find(button => button.text() === 'Descartar borrador')!.trigger('click')
+  await flushPromises()
+  expect(view.find('fieldset').exists()).toBe(false)
+  expect(view.text()).toContain('Pedido tomado · #601')
 })
 
 it('hides an old order from an advisor who has not taken the chat', async () => {

@@ -5,6 +5,9 @@ import WhatsAppOrderPanel from '../WhatsAppOrderPanel.vue'
 import type { WhatsAppConversation } from '@/types/whatsapp'
 
 const harness = vi.hoisted(() => ({ contexts: new Map<number, any>() }))
+vi.mock('@/services/MainAPI/whatsappApi', () => ({
+  whatsappApi: { getCommercialOrders: vi.fn().mockResolvedValue({ data: [] }) },
+}))
 vi.mock('@/composables/useWhatsAppCommercialDraft', async () => {
   const { ref } = await import('vue')
   return { useWhatsAppCommercialDraft: (conversation: { value: WhatsAppConversation }) => {
