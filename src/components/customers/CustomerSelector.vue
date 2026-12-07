@@ -15,9 +15,9 @@
                 {{ searchError }} <button type="button" class="underline ml-2" @click="retrySearch">Reintentar</button>
             </div>
             <p v-if="selectionError" role="alert" class="text-sm text-red-600">{{ selectionError }}</p>
-            <div v-if="whatsappContact && allowCreate && phase === 'success' && searchResults.length === 0">
+            <div v-if="whatsappContact && allowCreate && (inlineDraft || phase === 'success' && searchResults.length === 0)">
                 <BaseButton variant="outline" size="sm" @click="showCreateCustomer">
-                    <PlusIcon class="mr-1.5 h-4 w-4" />Crear cliente
+                    <PlusIcon class="mr-1.5 h-4 w-4" />{{ inlineDraft ? 'Retomar cliente' : 'Crear cliente' }}
                 </BaseButton>
             </div>
             <div v-else-if="phase === 'success' && searchResults.length === 0" class="text-center py-4 border-2 border-dashed border-gray-300 rounded-lg">
@@ -45,13 +45,16 @@
             <BaseButton v-if="hasMore && searchResults.length" variant="outline" size="sm" :disabled="isBusy" @click="loadMore">Ver más coincidencias</BaseButton>
         </div>
 
-        <BaseDialog v-model="showCreateModal" title="Crear Nuevo Cliente" size="lg">
+        <component v-if="!sidebarPanel || inlineFormKey && inlineFormKey === inlineDraftKey"
+            :is="sidebarPanel ? OrderSidebarForm : BaseDialog" :key="inlineFormKey ?? undefined" v-bind="createContainerProps"
+            @update:model-value="showCreateModal = $event" @close="closeCreateModal">
             <div v-if="!createdCustomer">
                 <CustomerForm @submit="createCustomerWrapper" @cancel="closeCreateModal" :loading="isCreating"
                     :initial-phone="initialPhone" :initial-username="initialUsername" :initial-name="whatsappContact?.contactName ?? undefined"
                     :initial-branch-id="initialBranchId ?? branchId"
                     :initial-address-branch-id="initialAddressBranchId" :for-order-address="forOrderAddress"
                     :allow-address-branch-selection="allowAddressBranchSelection" submit-button-text="Crear Cliente"
+                    :inline-address="!!sidebarPanel" :sidebar-draft="inlineDraft" @update:sidebar-draft="rememberInlineDraft"
                     :verifying-phone="checkingPhone || !!phoneLookupError" :hide-submit="!!phoneMatch" @phone-change="lookupPhone">
                     <template #phone-match>
                         <p v-if="checkingPhone" role="status" class="text-xs text-gray-500">Buscando este teléfono…</p>
@@ -81,25 +84,27 @@
                     <BaseButton @click="closeCreateModal" variant="outline">Continuar</BaseButton>
                 </div>
             </div>
-        </BaseDialog>
+        </component>
     </div>
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref, watch, onBeforeUnmount } from 'vue'
+import { computed, defineAsyncComponent, inject, nextTick, ref, watch, onBeforeUnmount } from 'vue'
 import { useCustomersStore } from '@/store/customers'
 import { useAuthStore } from '@/store/auth'
 import { useBranchContextStore } from '@/store/branchContext'
 import { useToast } from '@/composables/useToast'
+import { orderSidebarFormKey } from '@/composables/useOrderEditor'
 import { customerLookupApi, type CustomerSuggestion } from '@/services/MainAPI/customerLookupApi'
 import { whatsappApi } from '@/services/MainAPI/whatsappApi'
 import type { WhatsAppContactPrefill } from '@/types/whatsapp'
 import { normalizeWhatsAppUsername } from '@/utils/whatsappIdentity'
-import type { Customer, CustomerFormData, CreateCustomerDto } from '@/types/customer'
+import type { Customer, CustomerCreationDraft, CustomerFormData, CreateCustomerDto } from '@/types/customer'
 import { isLikelyPhoneNumber, normalizePhoneForSearch } from '@/utils/phoneInput'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
+import OrderSidebarForm from '@/components/orders/OrderSidebarForm.vue'
 const CustomerForm = defineAsyncComponent(() => import('@/components/customers/CustomerForm.vue'))
 import { MagnifyingGlassIcon, UserCircleIcon, UserPlusIcon, PlusIcon, ChevronRightIcon, CheckCircleIcon, LinkIcon } from '@heroicons/vue/24/outline'
 
@@ -127,12 +132,37 @@ const effectiveBranchId = computed(() => props.branchId ?? (isSuperadmin.value ?
 const scopeKey = computed(() => [auth.user?.id, auth.user?.role, auth.user?.branchId, auth.user?.accountType,
     effectiveBranchId.value, isSuperadmin.value ? branchContext.selectedBranchId : undefined, props.whatsappContact?.id].join(':'))
 const showCreateModal = ref(false), isCreating = ref(false), createdCustomer = ref<Customer | null>(null)
+const sidebarPanel = props.whatsappContact ? inject(orderSidebarFormKey, null) : null
+const inlineFormKey = ref<string | null>(null)
+const inlineDraftKey = computed(() => sidebarPanel?.orderId.value
+    ? `${sidebarPanel.orderId.value}:${scopeKey.value}:${props.initialAddressBranchId ?? ''}`
+    : null)
+const inlineDraft = computed(() => sidebarPanel?.drafts.customers.get(inlineDraftKey.value ?? ''))
+const createContainerProps = computed(() => sidebarPanel
+    ? { kind: 'customer' as const, title: 'Crear cliente', closeLabel: 'Cerrar creación de cliente' }
+    : { modelValue: showCreateModal.value, title: 'Crear Nuevo Cliente', size: 'lg' as const })
+let inlineOpener: HTMLElement | null = null
 const createdAddressServiceBranchId = ref<number>(), createdAddressId = ref<number>()
 const initialPhone = ref(''), initialUsername = ref('')
 let timer: ReturnType<typeof setTimeout> | undefined, controller: AbortController | undefined
 let generation = 0, createGeneration = 0, alive = true
 const phoneMatch = ref<Customer | null>(null), checkingPhone = ref(false), phoneLookupError = ref(''), lookupNumber = ref('')
 let phoneRequest: AbortController | undefined, phoneTimer: ReturnType<typeof setTimeout> | undefined
+
+function rememberInlineDraft(draft: CustomerCreationDraft) {
+    const key = inlineFormKey.value
+    if (key && key === inlineDraftKey.value) sidebarPanel?.drafts.customers.set(key, draft)
+}
+
+function setCreating(value: boolean) {
+    isCreating.value = value
+    if (sidebarPanel) sidebarPanel.saving.value = value
+}
+
+function clearInlineDraft() {
+    if (inlineFormKey.value) sidebarPanel?.drafts.customers.delete(inlineFormKey.value)
+    inlineFormKey.value = null
+}
 
 function stopPhoneLookup() {
     clearTimeout(phoneTimer)
@@ -164,21 +194,22 @@ function lookupPhone(input: string) {
 
 async function selectPhoneMatch() {
     const customer = phoneMatch.value, contact = props.whatsappContact, phone = lookupNumber.value
-    if (!customer || !contact || !phone || isCreating.value) return
+    if (!customer || !contact || !phone || isCreating.value || sidebarPanel?.disabled.value) return
     const version = ++createGeneration, scope = scopeKey.value
     const current = () => alive && version === createGeneration && scope === scopeKey.value && showCreateModal.value
-    isCreating.value = true
+    setCreating(true)
     try {
         const result = await whatsappApi.linkConversationCustomer(contact.id, customer.id, {
             phoneNumber: phone, expectedAttentionVersion: contact.attentionRevision ?? 0,
         })
         if (!current()) return
         selectCustomer({ ...customer, whatsAppUsername: result.data?.whatsAppUsername ?? customer.whatsAppUsername })
+        clearInlineDraft()
         closeCreateModal()
     } catch (cause) {
         if (current()) showError('Vincular cliente', cause instanceof Error ? cause.message : 'No se pudo vincular al cliente.')
     } finally {
-        if (version === createGeneration && scope === scopeKey.value) isCreating.value = false
+        if (version === createGeneration && scope === scopeKey.value) setCreating(false)
     }
 }
 
@@ -253,24 +284,35 @@ async function selectSuggestion(suggestion: CustomerSuggestion) {
         if (current()) { phase.value = 'success'; selectionError.value = 'No se pudo cargar el cliente. Vuelve a seleccionarlo o repite la búsqueda.' }
     } finally { if (controller === request) controller = undefined }
 }
-function showCreateCustomer() {
-    if (!props.allowCreate || phase.value !== 'success' || searchResults.value.length) return
+function showCreateCustomer(event: MouseEvent) {
+    if (!props.allowCreate || (!inlineDraft.value && (phase.value !== 'success' || searchResults.value.length))) return
     cancelPendingSearch()
-    const query = searchQuery.value.trim()
-    initialUsername.value = normalizeWhatsAppUsername(props.whatsappContact?.whatsAppUsername) || (query.startsWith('@') ? query : '')
-    initialPhone.value = isLikelyPhoneNumber(query) ? normalizePhoneForSearch(query)
-        : normalizePhoneForSearch(props.whatsappContact?.phoneNumber ?? '')
+    if (sidebarPanel && (!inlineDraftKey.value || !sidebarPanel.target.value || sidebarPanel.disabled.value)) return
+    const resumingMountedForm = !!inlineFormKey.value && inlineFormKey.value === inlineDraftKey.value
+    if (!resumingMountedForm) {
+        const query = searchQuery.value.trim()
+        initialUsername.value = normalizeWhatsAppUsername(props.whatsappContact?.whatsAppUsername) || (query.startsWith('@') ? query : '')
+        initialPhone.value = isLikelyPhoneNumber(query) ? normalizePhoneForSearch(query)
+            : normalizePhoneForSearch(props.whatsappContact?.phoneNumber ?? '')
+    }
     showCreateModal.value = true
+    if (sidebarPanel) {
+        inlineOpener = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+        inlineFormKey.value = inlineDraftKey.value
+        sidebarPanel.open.value = 'customer'
+        if (resumingMountedForm) lookupPhone(lookupNumber.value)
+    }
 }
 async function createCustomerWrapper(customerData: CustomerFormData) {
     if (isCreating.value || checkingPhone.value || phoneMatch.value || phoneLookupError.value) return
+    if (sidebarPanel && (sidebarPanel.disabled.value || sidebarPanel.open.value !== 'customer')) return
     const version = ++createGeneration, scope = scopeKey.value
     const serviceBranchId = customerData.initialAddress?.serviceBranchId
     const initialAddress = customerData.initialAddress ? (({ serviceBranchId: _, ...address }) => address)(customerData.initialAddress) : undefined
     const payload: CreateCustomerDto = { name: customerData.name, phone1: customerData.phone1, phone2: customerData.phone2,
         whatsAppUsername: customerData.whatsAppUsername, branchId: customerData.branchId,
         initialAddress: initialAddress?.address.trim() ? initialAddress as CreateCustomerDto['initialAddress'] : undefined }
-    isCreating.value = true
+    setCreating(true)
     const current = () => alive && version === createGeneration && scope === scopeKey.value
     try {
         const customer = await customersStore.create(payload)
@@ -285,13 +327,18 @@ async function createCustomerWrapper(customerData: CustomerFormData) {
         if (props.whatsappContact && customerData.phone1) lookupPhone(customerData.phone1)
         showError('Error al crear cliente', cause.message || 'No se pudo crear el cliente')
     }
-    finally { if (current()) isCreating.value = false }
+    finally { if (current()) setCreating(false) }
 }
 function selectCreatedCustomer() {
     if (createdCustomer.value) selectCustomer(createdCustomer.value, createdAddressServiceBranchId.value, createdAddressId.value)
+    clearInlineDraft()
     closeCreateModal()
 }
 function closeCreateModal() {
+    if (sidebarPanel?.open.value === 'customer') {
+        sidebarPanel.open.value = null
+        void nextTick(() => inlineOpener?.focus({ preventScroll: true }))
+    }
     showCreateModal.value = false; createdCustomer.value = null
     createdAddressServiceBranchId.value = undefined; createdAddressId.value = undefined
     handleSearch()
@@ -299,10 +346,24 @@ function closeCreateModal() {
 watch(searchQuery, handleSearch, { flush: 'sync', immediate: true })
 watch(showCreateModal, open => { if (!open) stopPhoneLookup() })
 watch(scopeKey, () => {
-    createGeneration++; isCreating.value = false; showCreateModal.value = false; createdCustomer.value = null
+    createGeneration++
+    if (isCreating.value) setCreating(false)
+    showCreateModal.value = false; createdCustomer.value = null
     createdAddressServiceBranchId.value = undefined; createdAddressId.value = undefined
     if (props.whatsappContact) searchQuery.value = prefillSearch()
     handleSearch()
 }, { flush: 'sync' })
-onBeforeUnmount(() => { alive = false; createGeneration++; stopPhoneLookup(); cancelPendingSearch() })
+watch(inlineDraftKey, () => {
+    if (!inlineFormKey.value) return
+    inlineFormKey.value = null
+    closeCreateModal()
+})
+onBeforeUnmount(() => {
+    alive = false
+    createGeneration++
+    if (isCreating.value) setCreating(false)
+    if (sidebarPanel?.open.value === 'customer') sidebarPanel.open.value = null
+    stopPhoneLookup()
+    cancelPendingSearch()
+})
 </script>

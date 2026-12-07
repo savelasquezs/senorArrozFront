@@ -1,5 +1,6 @@
-import { getCurrentInstance, inject, provide, type InjectionKey } from 'vue'
+import { getCurrentInstance, inject, provide, type InjectionKey, type Ref } from 'vue'
 import { defineOrderDraftStore, useOrdersDraftsStore } from '@/store/ordersDrafts'
+import type { CustomerAddressFormData, CustomerCreationDraft } from '@/types/customer'
 import type { DraftOrder, Order } from '@/types/order'
 
 type EditorStore = ReturnType<typeof useOrdersDraftsStore>
@@ -9,6 +10,25 @@ interface OrderEditorContext {
   submit: (draft: DraftOrder) => Promise<Order>
 }
 const editorKey: InjectionKey<OrderEditorContext> = Symbol('order-editor')
+
+export type OrderSidebarFormKind = 'address' | 'customer'
+export interface OrderSidebarDrafts {
+  addresses: Map<string, CustomerAddressFormData>
+  customers: Map<string, CustomerCreationDraft>
+}
+export const orderSidebarFormKey: InjectionKey<{
+  target: Readonly<Ref<HTMLElement | null>>
+  orderId: Readonly<Ref<string | null>>
+  disabled: Readonly<Ref<boolean>>
+  open: Ref<OrderSidebarFormKind | null>
+  saving: Ref<boolean>
+  drafts: OrderSidebarDrafts
+  viewChat: () => void
+}> = Symbol('order-sidebar-form')
+
+export function createOrderSidebarDrafts(): OrderSidebarDrafts {
+  return { addresses: new Map(), customers: new Map() }
+}
 
 export function useOrderEditorContext() {
   return getCurrentInstance() ? inject(editorKey, null) : null

@@ -1,11 +1,14 @@
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { reactive, ref } from 'vue'
+import { createOrderSidebarDrafts, orderSidebarFormKey, type OrderSidebarFormKind } from '@/composables/useOrderEditor'
 
 const dependencies = vi.hoisted(() => ({
     showError: vi.fn(),
     customersStore: {
         addresses: [] as any[],
         fetchAddresses: vi.fn().mockResolvedValue(undefined),
+        createAddress: vi.fn(),
     },
     draftStore: {
         currentOrder: { branchId: 1, type: 'delivery' },
@@ -23,10 +26,14 @@ const dependencies = vi.hoisted(() => ({
         branchId: 1,
         user: { branchName: 'Santander' },
     },
+    getCustomerAddresses: vi.fn(),
 }))
 
 vi.mock('@/store/customers', () => ({
     useCustomersStore: () => dependencies.customersStore,
+}))
+vi.mock('@/services/MainAPI/customerApi', () => ({
+    customerApi: { getCustomerAddresses: dependencies.getCustomerAddresses },
 }))
 vi.mock('@/store/ordersDrafts', () => ({
     useOrdersDraftsStore: () => dependencies.draftStore,
@@ -91,6 +98,8 @@ describe('AddressSelector branch coverage', () => {
         ]
         dependencies.draftStore.currentOrder.branchId = 1
         dependencies.customersStore.fetchAddresses.mockClear()
+        dependencies.customersStore.createAddress.mockReset()
+        dependencies.getCustomerAddresses.mockReset()
         dependencies.draftStore.changeOperationalBranch.mockClear()
         dependencies.showError.mockClear()
     })
@@ -184,4 +193,75 @@ describe('AddressSelector branch coverage', () => {
         wrapper.unmount()
     })
 
+    it('preserves the address form when returning to the WhatsApp order and selects it after saving', async () => {
+        const target = document.createElement('div')
+        document.body.append(target)
+        const panel = {
+            target: ref(target),
+            orderId: ref('wa:25:1'),
+            disabled: ref(false),
+            open: ref<OrderSidebarFormKind | null>(null),
+            saving: ref(false),
+            drafts: reactive(createOrderSidebarDrafts()),
+            viewChat: vi.fn(),
+        }
+        const saved = { ...dependencies.customersStore.addresses[1], id: 12, address: 'Calle 105 # 68-24' }
+        dependencies.customersStore.createAddress.mockRejectedValueOnce(new Error('Sin conexión')).mockResolvedValueOnce(saved)
+        dependencies.getCustomerAddresses.mockResolvedValue({ data: [...dependencies.customersStore.addresses, saved] })
+        const wrapper = shallowMount(AddressSelector, {
+            props: { customerId: 7, selectedAddress: 11, compact: true },
+            global: {
+                provide: { [orderSidebarFormKey]: panel },
+                stubs: {
+                    teleport: false,
+                    OrderSidebarForm: false,
+                    BaseButton: { template: '<button type="button"><slot /></button>' },
+                    BaseDialog: { props: ['title', 'modelValue'], template: '<div v-if="modelValue" :aria-label="title"><slot /></div>' },
+                    CustomerAddressForm: { name: 'CustomerAddressForm', props: ['modelValue'], template: '<div />' },
+                },
+            },
+        })
+        try {
+            await flushPromises()
+            await wrapper.findAll('button').find(button => button.text() === 'Nueva dirección')!.trigger('click')
+            await flushPromises()
+            expect(panel.open.value).toBe('address')
+            expect(target.querySelector('h2')?.textContent).toBe('Nueva dirección')
+            expect(wrapper.find('[aria-label="Agregar Nueva Dirección"]').exists()).toBe(false)
+            const form = () => wrapper.getComponent({ name: 'CustomerAddressForm' })
+            const formData = {
+                address: saved.address, additionalInfo: 'Torre 2', neighborhoodId: 21,
+                latitude: 6.24, longitude: -75.58, isPrimary: true, deliveryFee: 7000, serviceBranchId: 1,
+            }
+            form().vm.$emit('update:modelValue', formData)
+            target.querySelector<HTMLButtonElement>('[aria-label="Cerrar nueva dirección"]')!.click()
+            await flushPromises()
+            expect(panel.open.value).toBeNull()
+            expect(dependencies.customersStore.createAddress).not.toHaveBeenCalled()
+
+            await wrapper.setProps({ customerId: 8, selectedAddress: undefined })
+            await flushPromises()
+            expect(wrapper.text()).not.toContain('Retomar dirección')
+            await wrapper.setProps({ customerId: 7, selectedAddress: 11 })
+            await flushPromises()
+            await wrapper.findAll('button').find(button => button.text() === 'Retomar dirección')!.trigger('click')
+            expect(form().props('modelValue')).toEqual(formData)
+            Array.from(target.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Ver chat')!.click()
+            expect(panel.viewChat).toHaveBeenCalledOnce()
+            form().vm.$emit('submit', formData)
+            await flushPromises()
+            expect(panel.open.value).toBe('address')
+            expect(form().props('modelValue')).toEqual(formData)
+
+            form().vm.$emit('submit', formData)
+            await flushPromises()
+            expect(dependencies.customersStore.createAddress).toHaveBeenLastCalledWith(7, expect.objectContaining({ address: saved.address }))
+            expect(wrapper.emitted('addressSelected')?.at(-1)).toEqual([saved])
+            expect(panel.open.value).toBeNull()
+            expect(panel.drafts.addresses.size).toBe(0)
+        } finally {
+            wrapper.unmount()
+            target.remove()
+        }
+    })
 })

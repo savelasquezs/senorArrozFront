@@ -82,9 +82,9 @@
 
         <!-- Primary Address Checkbox -->
         <div class="flex items-center">
-            <input id="isPrimary" v-model="localForm.isPrimary" type="checkbox"
+            <input :id="primaryAddressId" v-model="localForm.isPrimary" type="checkbox"
                 class="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded" />
-            <label for="isPrimary" class="ml-2 block text-sm text-gray-900">
+            <label :for="primaryAddressId" class="ml-2 block text-sm text-gray-900">
                 Marcar como dirección principal
             </label>
         </div>
@@ -96,14 +96,14 @@
             </BaseButton>
 
             <BaseButton type="submit" variant="primary" :loading="loading" :disabled="loading || !isFormValid">
-                {{ props.addressId ? 'Actualizar' : 'Crear' }} Dirección
+                {{ props.submitLabel ?? (props.addressId ? 'Actualizar Dirección' : 'Crear Dirección') }}
             </BaseButton>
         </div>
     </form>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, watch, onMounted } from "vue"
+import { ref, reactive, computed, watch, onMounted, useId } from "vue"
 import { useCustomersStore } from "@/store/customers"
 import { useBranchesStore } from "@/store/branches"
 import { useAuthStore } from "@/store/auth"
@@ -138,9 +138,11 @@ interface Props {
     defaultServiceBranchId?: number
     allowBranchSelection?: boolean
     forOrderAddress?: boolean
+    submitLabel?: string
 }
 
 const props = defineProps<Props>()
+const primaryAddressId = useId()
 
 const emit = defineEmits<{
     submit: [data: CustomerAddressFormData]
@@ -239,17 +241,23 @@ const errors = reactive({
     deliveryFee: "",
 })
 
-const selectedLocation = ref<{ lat: number; lng: number } | null>(null)
-const routeOrigin = ref<RouteOrigin | null | undefined>(undefined)
-const showMapsSelector = ref(false)
-const isLocationConfirmed = ref(false)
-let routeOriginRequestId = 0
-
 const validCoordinate = (value: unknown, min: number, max: number): value is number =>
     typeof value === "number" &&
     Number.isFinite(value) &&
     value >= min &&
     value <= max
+
+const { latitude, longitude } = props.modelValue
+const selectedLocation = ref<{ lat: number; lng: number } | null>(
+    !props.addressId && validCoordinate(latitude, -90, 90) && validCoordinate(longitude, -180, 180)
+        && (latitude !== 0 || longitude !== 0)
+        ? { lat: latitude, lng: longitude }
+        : null,
+)
+const routeOrigin = ref<RouteOrigin | null | undefined>(undefined)
+const showMapsSelector = ref(selectedLocation.value !== null)
+const isLocationConfirmed = ref(false)
+let routeOriginRequestId = 0
 
 const buildRouteOrigin = (
     label: string | null | undefined,
