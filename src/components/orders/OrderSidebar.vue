@@ -148,28 +148,28 @@
                     <PaymentSelector :key="currentOrder.tabId" :order="currentOrder" @editing-changed="isEditingPayment = $event" />
                 </section>
 
-                <section :key="`schedule-${currentTabId}`" class="sidebar-schedule border-t border-gray-100 pt-2" data-test="sidebar-schedule">
+                <section ref="scheduleSection" :key="`schedule-${currentTabId}`" class="sidebar-schedule border-t border-gray-100 pt-2" data-test="sidebar-schedule">
                     <div class="mb-1.5 flex min-h-6 items-center gap-1.5 text-xs text-gray-500">
                         <CalendarDaysIcon class="h-3.5 w-3.5" />
                         <span>{{ currentOrder.type === 'reservation' ? 'Programación' : 'Para más tarde' }}</span>
-                        <button v-if="currentOrder.type !== 'reservation' && (currentOrder.isLater || prepareAtLocal || reservedForLocal)"
+                        <button v-if="currentOrder.type !== 'reservation' && (currentOrder.isLater || prepareAtDateLocal || reservedForDateLocal)"
                             type="button" class="ml-auto flex h-6 w-6 items-center justify-center rounded hover:bg-gray-100 hover:text-gray-800 focus-visible:outline-emerald-600"
                             aria-label="Quitar programación" title="Quitar programación" @click="clearSchedule">
                             <XMarkIcon class="h-3.5 w-3.5" />
                         </button>
                     </div>
                     <OrderScheduleFields v-if="currentOrder.type === 'reservation'" :key="currentOrder.tabId"
-                        :prepare-at="prepareAtDateLocal" :reserved-for="reservedForDateLocal" @change="updateReservationSchedule" />
+                        :prepare-at="prepareAtDateLocal" :reserved-for="reservedForDateLocal" :error="scheduleError" @change="updateReservationSchedule" />
                     <template v-else>
                         <div class="grid grid-cols-2 gap-2">
                             <div class="min-w-0">
                                 <label class="mb-1 block text-xs text-gray-600">Preparar</label>
-                                <BaseTimePicker :model-value="formatOrderTime(prepareAtLocal)" compact
+                                <BaseTimePicker :model-value="prepareAtDateLocal ? calendar.formatTime(prepareAtDateLocal) : ''" compact
                                     label="Hora de preparación" @update:model-value="value => onPrepareAtInput(parseOrderTime(value))" />
                             </div>
                             <div class="min-w-0">
                                 <label class="mb-1 block text-xs text-gray-600">Entregar</label>
-                                <BaseTimePicker :model-value="formatOrderTime(reservedForLocal)" compact
+                                <BaseTimePicker :model-value="reservedForDateLocal ? calendar.formatTime(reservedForDateLocal) : ''" compact
                                     label="Hora de entrega" @update:model-value="value => onReservedForInput(parseOrderTime(value))" />
                             </div>
                         </div>
@@ -227,6 +227,14 @@
             @close="showProductModal = false" @products-added="addSelectedProducts" />
         <OrderNoteDialog v-model="showNoteDialog" :notes="currentOrder?.notes" title="Notas del pedido"
             label="Indicaciones para preparar o entregar este pedido" :save="saveDraftNotes" />
+
+        <BaseDialog :model-value="!!pastScheduleDialogMessage" title="La fecha y hora que seleccionaste ya pasó"
+            size="sm" z-class="z-[80]" initial-focus="[data-correct-schedule]" @update:model-value="correctSchedule">
+            <p class="text-sm text-gray-700">{{ pastScheduleDialogMessage }} Revisa el horario antes de guardar el pedido.</p>
+            <template #footer>
+                <BaseButton data-correct-schedule @click="correctSchedule">Corregir horario</BaseButton>
+            </template>
+        </BaseDialog>
 
         <BaseDialog v-model="showDuplicateOrderConfirmDialog" title="Pedido ya registrado para esta fecha" size="sm">
             <p class="text-sm text-gray-600">
@@ -337,7 +345,7 @@ import BillingRecipientAccess from '@/components/customers/BillingRecipientAcces
 import { billingRecipientComplete } from '@/composables/useBillingRecipients'
 import { useInvoiceResources } from '@/composables/useInvoiceResources'
 import type { BillingRecipient } from '@/types/electronicInvoicing'
-import { computed, defineAsyncComponent, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue'
 import { useOrderPersistence } from '@/composables/useOrderPersistence'
 import { useOrderValidation } from '@/composables/useOrderValidation'
 import { useOrderTabs } from '@/composables/useOrderTabs'
@@ -382,7 +390,8 @@ import {
 import type { LocalHour } from '@/types/common'
 import { DateTimeService } from '@/services/domain/DateTimeService'
 const OrderScheduleFields = defineAsyncComponent(() => import('./OrderScheduleFields.vue'))
-import { formatOrderTime, parseOrderTime, orderScheduleError, suggestedOrderDelivery } from '@/helpers/orderSchedule'
+import { defaultBusinessCalendar as calendar } from '@/utils/datetime'
+import { getServerOrderPastScheduleError, orderCreationScheduleError, orderPastScheduleError, parseOrderTime, suggestedOrderDelivery } from '@/helpers/orderSchedule'
 
 
 
@@ -421,12 +430,15 @@ function saveDraftNotes(notes: string) {
     if (!currentTabId.value) throw new Error('El pedido ya no está disponible.')
     ordersStore.updateOrderNotes(notes)
 }
-// onsite / delivery: time-picker (solo hora, mismo día)
-const prepareAtLocal = ref<LocalHour | null>(null)
-const reservedForLocal = ref<LocalHour | null>(null)
-// reservation: fecha común y horas de preparación/entrega
-const prepareAtDateLocal = computed(() => currentOrder.value?.prepareAt ? new Date(currentOrder.value.prepareAt) : null)
-const reservedForDateLocal = computed(() => currentOrder.value?.reservedFor ? new Date(currentOrder.value.reservedFor) : null)
+const pastScheduleDialogMessage = ref('')
+const scheduleSection = ref<HTMLElement | null>(null)
+function displayScheduleDate(value: DraftOrder['prepareAt'] | undefined) {
+    if (!value) return null
+    const date = new Date(value)
+    return Number.isNaN(date.getTime()) ? null : date
+}
+const prepareAtDateLocal = computed(() => displayScheduleDate(currentOrder.value?.prepareAt))
+const reservedForDateLocal = computed(() => displayScheduleDate(currentOrder.value?.reservedFor))
 
 const showDuplicateOrderConfirmDialog = ref(false)
 const pendingDuplicateConfirmOrder = ref<DraftOrder | null>(null)
@@ -445,13 +457,23 @@ const manualGiftProductId = ref<number | null>(null)
 const currentOrder = computed(() => ordersStore.currentOrder)
 const currentTabId = computed(() => ordersStore.currentTabId)
 watch(() => currentTabId.value, () => { showNoteDialog.value = false; guestNameTouched.value = false; isEditingPayment.value = false })
-const scheduleError = computed(() => {
-    if (currentOrder.value?.type === 'reservation') return orderScheduleError(prepareAtDateLocal.value, reservedForDateLocal.value)
-    if (!currentOrder.value?.isLater) return ''
-    if (!prepareAtLocal.value) return 'Indica la hora de preparación.'
-    if (!reservedForLocal.value) return 'Indica la hora de entrega.'
-    return ''
-})
+const scheduleClock = ref(new Date())
+watch([prepareAtDateLocal, reservedForDateLocal], ([prepareAt, reservedFor], _, onCleanup) => {
+    const firstScheduledTime = Math.min(prepareAt?.getTime() ?? Infinity, reservedFor?.getTime() ?? Infinity)
+    const expiresAt = (Math.floor(firstScheduledTime / 60_000) + 1) * 60_000
+    let timer: number
+    function refreshAtExpiration() {
+        scheduleClock.value = new Date()
+        const delay = expiresAt - scheduleClock.value.getTime()
+        if (Number.isFinite(delay) && delay > 0) {
+            timer = window.setTimeout(refreshAtExpiration, Math.min(delay, 2_147_483_647))
+        }
+    }
+    refreshAtExpiration()
+    onCleanup(() => window.clearTimeout(timer))
+}, { immediate: true })
+const scheduleError = computed(() => currentOrder.value ? orderCreationScheduleError(currentOrder.value, scheduleClock.value) : '')
+const pastScheduleError = computed(() => currentOrder.value ? orderPastScheduleError(currentOrder.value, scheduleClock.value) : '')
 const { canSubmitOrder, orderErrors } = useOrderValidation()
 const discountCodeInput = computed(() => currentOrder.value?.discountCodeInput ?? '')
 const discountCodeError = computed(() => currentOrder.value?.discountCodeError ?? '')
@@ -698,16 +720,14 @@ const submitButtonTooltip = computed(() => {
 
 const submitButtonDisabled = computed(() => {
     return !canSubmitOrder.value || isSubmittingOrder.value || isCheckingDuplicateOrderDate.value || isEditingPayment.value
-        || !!scheduleError.value
+        || (!!scheduleError.value && !pastScheduleError.value)
 })
 
 const onPrepareAtInput = (time: LocalHour | null | undefined) => {
     if (!currentTabId.value) return
     if (!time) { clearSchedule(); return }
-    prepareAtLocal.value = { ...time, seconds: time.seconds ?? 0 }
-    const prepareDate = DateTimeService.localHourToDate(prepareAtLocal.value)
+    const prepareDate = DateTimeService.localHourToDate(time)
     const reserveDate = suggestedOrderDelivery(prepareDate)
-    reservedForLocal.value = reserveDate ? DateTimeService.dateToLocalHour(reserveDate) : null
     ordersStore.updateIsLater(true)
     ordersStore.updatePrepareAt(prepareDate)
     ordersStore.updateReservedFor(reserveDate)
@@ -716,16 +736,13 @@ const onPrepareAtInput = (time: LocalHour | null | undefined) => {
 const onReservedForInput = (time: LocalHour | null | undefined) => {
     if (!currentTabId.value) return
     if (!time) { clearSchedule(); return }
-    reservedForLocal.value = { ...time, seconds: time.seconds ?? 0 }
     ordersStore.updateIsLater(true)
-    ordersStore.updateReservedFor(DateTimeService.localHourToDate(reservedForLocal.value))
+    ordersStore.updateReservedFor(DateTimeService.localHourToDate(time))
 }
 
 function clearSchedule() {
     if (!currentTabId.value) return
     ordersStore.updateIsLater(false)
-    prepareAtLocal.value = null
-    reservedForLocal.value = null
 }
 
 function updateReservationSchedule(schedule: { prepareAt: Date | null; reservedFor: Date | null }) {
@@ -826,8 +843,27 @@ async function loadDuplicateCustomerOrderDateConflicts(order: DraftOrder): Promi
     }
 }
 
+function validateScheduleForSubmit(order: DraftOrder): boolean {
+    scheduleClock.value = new Date()
+    const past = orderPastScheduleError(order, scheduleClock.value)
+    if (past) {
+        pastScheduleDialogMessage.value = past
+        return false
+    }
+    const error = orderCreationScheduleError(order, scheduleClock.value)
+    if (error) showError('Horarios', error)
+    return !error
+}
+
+async function correctSchedule() {
+    pastScheduleDialogMessage.value = ''
+    await nextTick()
+    scheduleSection.value?.scrollIntoView?.({ block: 'center' })
+    scheduleSection.value?.querySelector<HTMLInputElement>('input')?.focus({ preventScroll: true })
+}
+
 async function performSubmitOrder(order: DraftOrder, tabToClose: string | null) {
-    if (isSubmittingOrder.value || checkingInvoiceAvailability.value) return
+    if (isSubmittingOrder.value || checkingInvoiceAvailability.value || !validateScheduleForSubmit(order)) return
     if (order.requestElectronicInvoice === undefined && billingRecipientComplete(order.billingRecipient)) {
         checkingInvoiceAvailability.value = true
         invoiceAvailabilityError.value = ''
@@ -847,6 +883,7 @@ async function performSubmitOrder(order: DraftOrder, tabToClose: string | null) 
             return
         } finally { checkingInvoiceAvailability.value = false }
     }
+    if (!validateScheduleForSubmit(order)) return
     isSubmittingOrder.value = true
     try {
         await submitOrder(order)
@@ -855,6 +892,11 @@ async function performSubmitOrder(order: DraftOrder, tabToClose: string | null) 
         }
         success('Pedido creado exitosamente', 3000)
     } catch (error: any) {
+        const past = getServerOrderPastScheduleError(error)
+        if (past) {
+            pastScheduleDialogMessage.value = past
+            return
+        }
         console.error('Error submitting order:', error)
         showError(
             'Error al crear pedido',
@@ -888,7 +930,7 @@ const pendingInvoiceTabId = ref<string | null>(null)
 async function confirmInvoiceSubmit(emitInvoice: boolean) {
     const order = pendingInvoiceOrder.value, tab = pendingInvoiceTabId.value
     showInvoiceConfirm.value = false
-    if (!order) return
+    if (!order || !validateScheduleForSubmit(order)) return
     order.requestElectronicInvoice = emitInvoice
     ordersStore.saveToLocalStorage()
     await performSubmitOrder(order, tab)
@@ -921,6 +963,7 @@ const handleSubmitOrder = async () => {
         showError('Pago en edición', 'Guarda o cancela la edición del pago antes de enviar.')
         return
     }
+    if (!currentOrder.value || !validateScheduleForSubmit(currentOrder.value)) return
     await resolveBenefits()
     if (benefitConflictExists.value) {
         showBenefitConflictDialog.value = true
@@ -958,22 +1001,18 @@ const handleSubmitOrder = async () => {
     if (isSubmittingOrder.value || isCheckingDuplicateOrderDate.value) return
 
     const tabToClose = currentTabId.value
-    if (scheduleError.value) { showError('Horarios', scheduleError.value); return }
-    if (currentOrder.value.type !== 'reservation' && currentOrder.value.isLater) {
-        currentOrder.value.prepareAt = DateTimeService.localHourToDate(prepareAtLocal.value!)
-        currentOrder.value.reservedFor = DateTimeService.localHourToDate(reservedForLocal.value!)
-    }
-
-    const conflicts = await loadDuplicateCustomerOrderDateConflicts(currentOrder.value)
+    const order = currentOrder.value
+    const conflicts = await loadDuplicateCustomerOrderDateConflicts(order)
+    if (!validateScheduleForSubmit(order)) return
     if (conflicts.length > 0) {
-        pendingDuplicateConfirmOrder.value = currentOrder.value
+        pendingDuplicateConfirmOrder.value = order
         pendingDuplicateConfirmTabId.value = tabToClose
         duplicateConflictOrders.value = conflicts
         showDuplicateOrderConfirmDialog.value = true
         return
     }
 
-    await performSubmitOrder(currentOrder.value, tabToClose)
+    await performSubmitOrder(order, tabToClose)
 }
 
 
@@ -1023,37 +1062,6 @@ watch(currentOrder, () => {
     // Ya no necesitamos actualizar refs locales, las props se actualizan automáticamente desde el store
     showCustomerDetail.value = false
 }, { immediate: false })
-
-// Cada pestaña y tipo conserva sus horas sin heredar las del pedido anterior.
-watch(
-    [() => currentTabId.value, () => currentOrder.value?.type],
-    () => {
-        const order = currentOrder.value
-        if (!order) {
-            prepareAtLocal.value = null
-            reservedForLocal.value = null
-            return
-        }
-        if (order.type === 'reservation') {
-            prepareAtLocal.value = null
-            reservedForLocal.value = null
-        } else {
-            if (order.prepareAt) {
-                const d = order.prepareAt instanceof Date ? order.prepareAt : new Date(order.prepareAt)
-                prepareAtLocal.value = DateTimeService.dateToLocalHour(d)
-            } else {
-                prepareAtLocal.value = null
-            }
-            if (order.reservedFor) {
-                const d = order.reservedFor instanceof Date ? order.reservedFor : new Date(order.reservedFor)
-                reservedForLocal.value = DateTimeService.dateToLocalHour(d)
-            } else {
-                reservedForLocal.value = null
-            }
-        }
-    },
-    { immediate: true }
-)
 
 </script>
 

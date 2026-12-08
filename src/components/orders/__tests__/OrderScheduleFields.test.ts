@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import OrderScheduleFields from '../OrderScheduleFields.vue'
 import BaseDatePicker from '@/components/ui/BaseDatePicker.vue'
 import { VueDatePicker } from '@vuepic/vue-datepicker'
-import { orderScheduleDate, orderScheduleError } from '@/helpers/orderSchedule'
+import { orderCreationScheduleError, orderScheduleDate, orderScheduleError } from '@/helpers/orderSchedule'
 
 function render() {
     return mount(OrderScheduleFields, { props: {
@@ -63,5 +63,20 @@ describe('shared order schedule fields', () => {
         expect(orderScheduleError(prep,orderScheduleDate('2026-10-24','10:40'))).toBe('')
         expect(orderScheduleError(prep,orderScheduleDate('2026-10-24','10:39'))).toContain('40 minutos')
         expect(orderScheduleError(prep,orderScheduleDate('2026-10-25','11:00'))).toContain('mismo día')
+    })
+
+    it('compares the full business date at the precision of the time picker', () => {
+        const now = new Date('2026-12-09T04:59:48Z') // 23:59 en Colombia
+        const schedule = (day: string, prepare: string, deliver: string) => orderCreationScheduleError({
+            type: 'reservation', isLater: true,
+            prepareAt: orderScheduleDate(day, prepare), reservedFor: orderScheduleDate(day, deliver),
+        }, now)
+        expect(schedule('2026-12-08', '04:00', '05:00')).toContain('entrega ya pasó')
+        expect(schedule('2026-12-08', '23:01', '23:59')).toContain('preparación ya pasó')
+        expect(schedule('2026-12-09', '04:00', '05:00')).toBe('')
+        expect(orderCreationScheduleError({
+            type: 'reservation', isLater: true,
+            prepareAt: orderScheduleDate('2026-12-08', '15:00'), reservedFor: orderScheduleDate('2026-12-08', '16:00'),
+        }, new Date('2026-12-08T20:00:48Z'))).toBe('')
     })
 })

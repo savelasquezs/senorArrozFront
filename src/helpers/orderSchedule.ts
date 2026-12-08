@@ -1,10 +1,7 @@
 import { TZDate } from '@date-fns/tz'
 import { defaultBusinessCalendar } from '@/utils/datetime'
 import type { LocalHour } from '@/types/common'
-
-export function formatOrderTime(time: LocalHour | null | undefined): string {
-    return time ? `${String(time.hours).padStart(2, '0')}:${String(time.minutes).padStart(2, '0')}` : ''
-}
+import type { DraftOrder } from '@/types/order'
 
 export function parseOrderTime(value: string | number | null): LocalHour | null {
     if (typeof value !== 'string' || !/^\d{2}:\d{2}$/.test(value)) return null
@@ -29,5 +26,38 @@ export function orderScheduleError(prepareAt: Date | null, reservedFor: Date | n
     if (!prepareAt || !reservedFor) return 'Indica la hora de preparación y de entrega.'
     if (defaultBusinessCalendar.formatYmd(prepareAt) !== defaultBusinessCalendar.formatYmd(reservedFor)) return 'La preparación y la entrega deben ser el mismo día.'
     if (reservedFor.getTime() - prepareAt.getTime() < 40 * 60 * 1000) return 'Deja al menos 40 minutos entre preparación y entrega.'
+    return ''
+}
+
+type ScheduleTimes = Pick<DraftOrder, 'prepareAt' | 'reservedFor'>
+const deliveryInPast = 'La hora de entrega ya pasó.'
+const preparationInPast = 'La hora de preparación ya pasó.'
+
+export function getServerOrderPastScheduleError(error: unknown): string {
+    if (!(error instanceof Error)) return ''
+    if ('serverCode' in error && error.serverCode === 'order_schedule_in_past') return error.message
+    return error.message === deliveryInPast || error.message === preparationInPast ? error.message : ''
+}
+
+export function orderPastScheduleError({ prepareAt, reservedFor }: ScheduleTimes, now = new Date()): string {
+    // Los selectores permiten elegir horas y minutos.
+    const currentMinute = Math.floor(now.getTime() / 60_000) * 60_000
+    if (reservedFor && new Date(reservedFor).getTime() < currentMinute) return deliveryInPast
+    if (prepareAt && new Date(prepareAt).getTime() < currentMinute) return preparationInPast
+    return ''
+}
+
+export function orderCreationScheduleError(order: ScheduleTimes & Pick<DraftOrder, 'type' | 'isLater'>, now = new Date()): string {
+    const past = orderPastScheduleError(order, now)
+    if (past) return past
+    if (order.type !== 'reservation' && !order.isLater && !order.prepareAt && !order.reservedFor) return ''
+    const prepareAt = order.prepareAt ? new Date(order.prepareAt) : null
+    const reservedFor = order.reservedFor ? new Date(order.reservedFor) : null
+    if ((prepareAt && Number.isNaN(prepareAt.getTime())) || (reservedFor && Number.isNaN(reservedFor.getTime()))) {
+        return 'Selecciona una fecha y hora válidas.'
+    }
+    if (order.type === 'reservation') return orderScheduleError(prepareAt, reservedFor)
+    if (!prepareAt) return 'Indica la hora de preparación.'
+    if (!reservedFor) return 'Indica la hora de entrega.'
     return ''
 }

@@ -26,7 +26,7 @@ import BaseTimePicker from '@/components/ui/BaseTimePicker.vue'
 import { defaultBusinessCalendar as calendar } from '@/utils/datetime'
 import { orderScheduleDate, orderScheduleError, suggestedOrderDelivery } from '@/helpers/orderSchedule'
 
-const props = defineProps<{ prepareAt: Date | null; reservedFor: Date | null; disabled?: boolean }>()
+const props = defineProps<{ prepareAt: Date | null; reservedFor: Date | null; disabled?: boolean; error?: string }>()
 const emit = defineEmits<{
     change: [schedule: { prepareAt: Date | null; reservedFor: Date | null }]
     validation: [message: string]
@@ -38,7 +38,7 @@ const minimumDate = computed(() => {
 })
 const preparationTime = computed(() => props.prepareAt ? calendar.formatTime(props.prepareAt) : '')
 const deliveryTime = computed(() => props.reservedFor ? calendar.formatTime(props.reservedFor) : '')
-const validationError = computed(() => orderScheduleError(props.prepareAt, props.reservedFor))
+const validationError = computed(() => props.error ?? orderScheduleError(props.prepareAt, props.reservedFor))
 watch(validationError, message => emit('validation', message), { immediate: true })
 watch(() => [props.prepareAt, props.reservedFor], () => {
     const value = props.prepareAt ?? props.reservedFor
