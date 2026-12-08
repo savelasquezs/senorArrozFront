@@ -4,7 +4,7 @@ import { defineComponent, h } from 'vue'
 import { beforeEach, expect, it, vi } from 'vitest'
 import OrderSidebar from '../OrderSidebar.vue'
 import { provideOrderEditor } from '@/composables/useOrderEditor'
-import { createOrderDraft } from '@/helpers/orderDraft'
+import { appendOrderProducts, createOrderDraft } from '@/helpers/orderDraft'
 import { useOrdersDraftsStore } from '@/store/ordersDrafts'
 import { useProductsStore } from '@/store/products'
 
@@ -56,29 +56,50 @@ it('uses the existing sidebar, product modal and payment selector on a scoped dr
   wrapper.unmount()
 })
 
-it('shows the updated reservation schedule when the WhatsApp draft changes in place', async () => {
+it('keeps a WhatsApp reservation open when its time has passed and confirms after correction', async ({ onTestFinished }) => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-11-19T20:00:00Z')) // 3 p. m. en Colombia
+  onTestFinished(() => { vi.useRealTimers() })
+  const confirm = vi.fn().mockResolvedValue({ id: 501, branchId: 1 })
   let editor!: ReturnType<typeof provideOrderEditor>
   const wrapper = mount(defineComponent({ setup() {
-    editor = provideOrderEditor('whatsapp-reservation', vi.fn())
+    editor = provideOrderEditor('whatsapp-reservation', confirm)
     const draft = createOrderDraft('reservation', 'WhatsApp', 1)
-    Object.assign(draft, { type: 'reservation', whatsappConversationId: 87,
-      prepareAt: new Date('2026-11-19T17:30:00Z'), reservedFor: new Date('2026-11-19T18:30:00Z') })
+    Object.assign(draft, { type: 'reservation', whatsappConversationId: 87, guestName: 'María',
+      prepareAt: new Date('2026-11-19T09:00:00Z'), reservedFor: new Date('2026-11-19T10:00:00Z') })
+    appendOrderProducts(draft, [{ productId: 31, productName: 'Arroz', quantity: 2, unitPrice: 10000, discount: 0, notes: 'Sin cebolla' }])
+    editor.recalculateTotals(draft)
     editor.draftOrders.set(draft.tabId, draft)
     editor.currentTabId = draft.tabId
-    return () => h(OrderSidebar)
+    return () => h(OrderSidebar, { chatActions: true })
   } }), { global: { plugins: [pinia], stubs: {
     CustomerSection: true, BillingRecipientAccess: true, OrderFulfillmentBranchSelector: true,
     OrderItemList: true, PaymentSelector: true, CustomerDetailModal: true,
     OrderScheduleFields: { name: 'OrderScheduleFields', props: ['prepareAt', 'reservedFor'], template: '<div />' },
+    BaseDialog: { props: ['modelValue', 'title'], template: '<div v-if="modelValue" role="dialog" :aria-label="title"><slot /><slot name="footer" /></div>' },
   } } })
+  onTestFinished(() => wrapper.unmount())
   await vi.dynamicImportSettled()
   await flushPromises()
   const fields = wrapper.getComponent({ name: 'OrderScheduleFields' })
-  expect(fields.props('reservedFor')).toEqual(new Date('2026-11-19T18:30:00Z'))
-  editor.updatePrepareAt(new Date('2026-11-21T17:30:00Z'))
-  editor.updateReservedFor(new Date('2026-11-21T18:30:00Z'))
+  const submit = wrapper.findAll('button').find(button => button.text() === 'Confirmar pedido')!
+  expect(submit.attributes('disabled')).toBeUndefined()
+  await submit.trigger('click')
   await flushPromises()
-  expect(fields.props('prepareAt')).toEqual(new Date('2026-11-21T17:30:00Z'))
-  expect(fields.props('reservedFor')).toEqual(new Date('2026-11-21T18:30:00Z'))
-  wrapper.unmount()
+  const modal = wrapper.get('[role="dialog"]')
+  expect(modal.attributes('aria-label')).toMatch(/fecha|hora/i)
+  expect(confirm).not.toHaveBeenCalled()
+  expect(editor.currentOrder).toMatchObject({ guestName: 'María', whatsappConversationId: 87,
+    orderItems: [{ productId: 31, quantity: 2, notes: 'Sin cebolla' }] })
+  expect(fields.props('reservedFor')).toEqual(new Date('2026-11-19T10:00:00Z'))
+  await modal.get('button').trigger('click')
+  expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+  const corrected = { prepareAt: new Date('2026-11-20T09:00:00Z'), reservedFor: new Date('2026-11-20T10:00:00Z') }
+  fields.vm.$emit('change', corrected)
+  await flushPromises()
+  expect(fields.props('prepareAt')).toEqual(corrected.prepareAt)
+  expect(fields.props('reservedFor')).toEqual(corrected.reservedFor)
+  await submit.trigger('click')
+  await flushPromises()
+  expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(corrected))
 })

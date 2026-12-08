@@ -1,11 +1,12 @@
 import { config, flushPromises, mount } from '@vue/test-utils'
 import { reactive } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import OrderSidebar from '../OrderSidebar.vue'
 import BaseTimePicker from '@/components/ui/BaseTimePicker.vue'
 import { electronicInvoicingApi as api } from '@/services/MainAPI/electronicInvoicingApi'
 import { DateTimeService } from '@/services/domain/DateTimeService'
+import { findCustomerOrdersOnSameBusinessDate } from '@/composables/useCustomerOrderDateConflict'
 
 const harness = vi.hoisted(() => ({ store: {} as Record<string, any>, submit: vi.fn(), closeTab: vi.fn() }))
 vi.mock('@/composables/useOrderPersistence', () => ({ useOrderPersistence: () => ({ ordersStore: harness.store }) }))
@@ -19,10 +20,13 @@ vi.mock('@/services/MainAPI/electronicInvoicingApi', () => ({ electronicInvoicin
 const stubs = {
     OrderTabs: true, CustomerSection: true, BillingRecipientAccess: true, OrderFulfillmentBranchSelector: true,
     OrderItemList: true, PaymentSelector: true, CustomerDetailModal: true,
-    BaseDialog: { props: ['modelValue'], template: '<div v-if="modelValue" role="dialog"><slot /><slot name="footer" /></div>' },
+    BaseDialog: { props: ['modelValue', 'title'], template: '<div v-if="modelValue" role="dialog" :aria-label="title"><slot /><slot name="footer" /></div>' },
 }
 describe('OrderSidebar', () => {
+    afterEach(() => { vi.useRealTimers() })
     beforeEach(() => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(new Date('2026-12-07T15:00:00Z')) // 10 a. m. en Medellín
         const pinia = createPinia(); setActivePinia(pinia); config.global.plugins = [pinia]; vi.clearAllMocks()
         harness.store = reactive(harness.store)
         Object.assign(harness.store, { updateOrderNotes: vi.fn(notes => { harness.store.currentOrder.notes = notes }), currentTabId: 'one', activeBranchId: 1, customers: [], saveToLocalStorage: vi.fn(), currentOrder: { tabId: 'one', branchId: 1, type: 'onsite', customerId: null, isLater: false, orderItems: [{ productId: 1, productName: 'Arroz', quantity: 1, unitPrice: 10000, subtotal: 10000, discount: 0 }], bankPayments: [], subtotal: 10000, total: 10000, discountTotal: 0, deliveryFee: 0, createdAt: new Date(), billingRecipient: { documentType: 3, identification: '123', name: 'Cliente', email: 'cliente@example.com' } } })
@@ -158,6 +162,72 @@ describe('OrderSidebar', () => {
         expect(send.attributes('disabled')).toBeUndefined()
         await send.trigger('click'); await flushPromises()
         expect(harness.submit.mock.calls[0]![0]).toMatchObject({ isLater: false, prepareAt: null, reservedFor: null })
+        wrapper.unmount()
+    })
+
+    it('keeps the draft and focuses its schedule when a cashier enters 5 a. m. at 3 p. m.', async () => {
+        vi.setSystemTime(new Date('2026-12-07T20:00:00Z'))
+        harness.store.currentOrder.billingRecipient = null
+        const wrapper = mount(OrderSidebar, { attachTo: document.body, global: { stubs } })
+        const schedule = wrapper.get('[data-test="sidebar-schedule"]')
+        const [prepare, delivery] = schedule.findAllComponents(BaseTimePicker)
+        delivery!.vm.$emit('update:modelValue', '05:00')
+        await flushPromises()
+        const send = wrapper.findAll('button').find(button => button.text().includes('Enviar Pedido'))!
+        expect(send.attributes('disabled')).toBeUndefined()
+        await send.trigger('click')
+        const modal = wrapper.get('[role="dialog"]')
+        expect(modal.attributes('aria-label')).toBe('La fecha y hora que seleccionaste ya pasó')
+        expect(modal.text()).toContain('La hora de entrega ya pasó.')
+        expect(harness.submit).not.toHaveBeenCalled()
+        expect(harness.closeTab).not.toHaveBeenCalled()
+        await modal.get('button').trigger('click')
+        expect(document.activeElement).toBe(schedule.get('input').element)
+        expect(delivery!.props('modelValue')).toBe('05:00')
+        prepare!.vm.$emit('update:modelValue', '16:00')
+        await flushPromises()
+        await send.trigger('click')
+        await flushPromises()
+        expect(harness.submit).toHaveBeenCalledTimes(1)
+        expect(harness.submit.mock.calls[0]![0].reservedFor.toISOString()).toBe('2026-12-07T22:00:00.000Z')
+        wrapper.unmount()
+    })
+
+    it.each(['fiscal', 'duplicado'])('rechecks the original schedule after the %s dialog crosses midnight', async kind => {
+        vi.setSystemTime(new Date('2026-12-08T04:50:00Z')) // 23:50 del 7 en Medellín
+        const prepareAt = new Date('2026-12-08T04:51:00Z')
+        const reservedFor = new Date('2026-12-08T04:59:00Z')
+        Object.assign(harness.store.currentOrder, { prepareAt, reservedFor, isLater: true })
+        if (kind === 'fiscal') {
+            vi.mocked(api.availability).mockResolvedValueOnce({ isSuccess: true, message: '', data: { enabled: true }, errors: [] })
+        } else {
+            Object.assign(harness.store.currentOrder, { customerId: 10, billingRecipient: null })
+            vi.mocked(findCustomerOrdersOnSameBusinessDate).mockResolvedValueOnce([{ id: 9, compareDate: prepareAt }])
+        }
+        const wrapper = mount(OrderSidebar, { global: { stubs } })
+        await wrapper.findAll('button').find(button => button.text().includes('Enviar Pedido'))!.trigger('click')
+        await flushPromises()
+        const confirmation = wrapper.get('[role="dialog"]').findAll('button')
+            .find(button => button.text() === (kind === 'fiscal' ? 'Solo pedido' : 'Continuar'))!
+        vi.setSystemTime(new Date('2026-12-08T05:00:00Z'))
+        await confirmation.trigger('click')
+        await flushPromises()
+        expect(wrapper.get('[role="dialog"]').attributes('aria-label')).toBe('La fecha y hora que seleccionaste ya pasó')
+        expect(harness.submit).not.toHaveBeenCalled()
+        expect(harness.store.currentOrder.reservedFor).toEqual(reservedFor)
+        wrapper.unmount()
+    })
+
+    it('shows the correction dialog when the server rejects a schedule that still looks valid on the device', async () => {
+        harness.store.currentOrder.billingRecipient = null
+        harness.submit.mockRejectedValueOnce(new Error('La hora de preparación ya pasó.'))
+        const wrapper = mount(OrderSidebar, { global: { stubs } })
+        wrapper.findAllComponents(BaseTimePicker)[0]!.vm.$emit('update:modelValue', '10:05')
+        await flushPromises()
+        await wrapper.findAll('button').find(button => button.text().includes('Enviar Pedido'))!.trigger('click')
+        await flushPromises()
+        expect(wrapper.get('[role="dialog"]').text()).toContain('Corregir horario')
+        expect(harness.closeTab).not.toHaveBeenCalled()
         wrapper.unmount()
     })
 
