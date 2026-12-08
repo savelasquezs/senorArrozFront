@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
     },
     banksLoaded: vi.fn().mockResolvedValue(undefined),
     appsLoaded: vi.fn().mockResolvedValue(undefined),
+    getReservationConfirmations: vi.fn(), sendReservationConfirmation: vi.fn(),
 }))
 const state = reactive({ role: 'Cashier', branchId: 1, query: {} as Record<string, string> })
 const localBanks = [{ id: 101, name: 'Banco Origen', branchId: 1, active: true }]
@@ -44,6 +45,10 @@ vi.mock('@/store/apps', () => ({ useAppsStore: () => ({ options: localApps, list
 vi.mock('@/services/MainAPI/orderApi', () => ({ orderApi: { searchOrders: mocks.search, getDeliverymanOptions: mocks.deliverymen } }))
 vi.mock('@/services/MainAPI/orderManagementApi', () => ({ orderManagementApi: { remoteBranches: mocks.branches, options: mocks.options } }))
 vi.mock('@/services/MainAPI/reservationDepositApi', () => ({ reservationDepositApi: { updateAmount: mocks.receiptUpdate, remove: mocks.receiptRemove } }))
+vi.mock('@/services/MainAPI/whatsappApi', () => ({ whatsappApi: {
+    getReservationConfirmations: mocks.getReservationConfirmations,
+    sendReservationConfirmation: mocks.sendReservationConfirmation,
+} }))
 vi.mock('@/services/MainAPI/bankPaymentApi', () => ({ bankPaymentApi: {
     createBankPayment: mocks.payment,
     getBankPayments: mocks.listBankPayments,
@@ -345,6 +350,20 @@ describe('remote order workspaces', () => {
         expect(mocks.search.mock.lastCall![0]).toMatchObject({
             type: 'reservation', activeReservationsOnly: false, status: 'delivered', page: 1,
         })
+    })
+
+    it('confirms every reservation returned by the daily batch and continues after an individual send fails', async () => {
+        mocks.getReservationConfirmations.mockResolvedValue({ data: { date: '2026-12-08', orderIds: [71, 72, 73] } })
+        mocks.sendReservationConfirmation.mockRejectedValueOnce(new Error('Resultado por verificar'))
+            .mockResolvedValueOnce({ data: { status: 'sent' } })
+            .mockResolvedValueOnce({ data: { status: 'alreadySent' } })
+        mountView(); await flushPromises(); await clickTab('Reservas')
+        await clickTab('Confirmar reservas')
+        expect(mocks.sendReservationConfirmation.mock.calls).toEqual([
+            [71, '2026-12-08'], [72, '2026-12-08'], [73, '2026-12-08'],
+        ])
+        expect(wrapper.get('[role="status"]').text()).toContain('Enviadas: 1. Ya enviadas: 1. Por revisar: 1.')
+        expect(wrapper.get('[role="status"]').text()).toContain('#71 · Resultado por verificar')
     })
 
     it('searches across all reservation pages on the server with debounce', async () => {

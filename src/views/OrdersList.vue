@@ -369,6 +369,10 @@
                                 </div>
                             </div>
                             <div class="flex items-center gap-2 shrink-0">
+                                <BaseButton v-if="canManageRemoteOrders" size="sm" :loading="confirmingReservations"
+                                    :disabled="confirmingReservations" @click="confirmTodayReservations">
+                                    Confirmar reservas
+                                </BaseButton>
                                 <ReservationDepositsOverviewModal />
                                 <BaseButton variant="secondary" size="sm" class="shrink-0" :loading="resLoading"
                                     @click="fetchReservations()">
@@ -376,6 +380,18 @@
                                 </BaseButton>
                             </div>
                         </div>
+                    </div>
+
+                    <div v-if="reservationConfirmationSummary" role="status" class="mb-3 rounded-lg border border-gray-200 bg-white px-4 py-3 text-sm text-gray-700">
+                        {{ reservationConfirmationSummary }}
+                        <details v-if="reservationConfirmationIssues.length" class="mt-1">
+                            <summary class="cursor-pointer font-medium">Ver reservas pendientes de revisión</summary>
+                            <ul class="mt-1 max-h-40 list-disc space-y-1 overflow-auto pl-5">
+                                <li v-for="issue in reservationConfirmationIssues" :key="issue.id">
+                                    #{{ issue.id }} · {{ issue.reason }}
+                                </li>
+                            </ul>
+                        </details>
                     </div>
 
                     <div class="orders-table-panel bg-white rounded-lg shadow overflow-hidden min-h-0 min-w-0 flex flex-1 flex-col">
@@ -727,6 +743,7 @@ import { orderCashToCollect, sumPaymentsAmounts } from '@/utils/orderCashToColle
 import { defaultBusinessCalendar, todayYmd } from '@/utils/datetime'
 import { getDateRangeForPreset, type DashboardPeriodPresetId } from '@/utils/dashboardPeriodPresets'
 import { bankPaymentApi, type OutlookReconciliationStatus } from '@/services/MainAPI/bankPaymentApi'
+import { whatsappApi } from '@/services/MainAPI/whatsappApi'
 import { appPaymentApi } from '@/services/MainAPI/appPaymentApi'
 import { requestActualSettlementAmount, isWompiPayment, wompiSettlementOptions } from '@/helpers/appPaymentSettlement'
 import { appPaymentIsSettled } from '@/utils/orderListPayments'
@@ -2681,6 +2698,45 @@ const handleDeposited = (deposit: ReservationDeposit) => {
 
 // ===== RESERVACIONES TAB =====
 const reservations = ref<OrderListItem[]>([])
+const confirmingReservations = ref(false)
+const reservationConfirmationSummary = ref('')
+const reservationConfirmationIssues = ref<{ id: number; reason: string }[]>([])
+
+async function confirmTodayReservations() {
+    if (confirmingReservations.value) return
+    confirmingReservations.value = true
+    reservationConfirmationSummary.value = 'Buscando las reservas con domicilio de hoy…'
+    reservationConfirmationIssues.value = []
+    try {
+        const { data } = await whatsappApi.getReservationConfirmations()
+        if (!data?.orderIds.length) {
+            reservationConfirmationSummary.value = 'No hay reservas con domicilio para hoy.'
+            return
+        }
+        let sent = 0
+        let alreadySent = 0
+        let completed = 0
+        const total = data.orderIds.length
+        reservationConfirmationSummary.value = `Procesando 0 de ${total} reservas…`
+        for (const id of data.orderIds) {
+            try {
+                const { data: result } = await whatsappApi.sendReservationConfirmation(id, data.date)
+                if (result?.status === 'sent') sent++
+                else if (result?.status === 'alreadySent') alreadySent++
+                else reservationConfirmationIssues.value.push({ id, reason: result?.reason ?? 'El envío quedó por verificar.' })
+            } catch (err) {
+                reservationConfirmationIssues.value.push({ id, reason: err instanceof Error ? err.message : 'El envío quedó por verificar.' })
+            }
+            reservationConfirmationSummary.value = `Procesando ${++completed} de ${total} reservas…`
+        }
+        reservationConfirmationSummary.value = `Enviadas: ${sent}. Ya enviadas: ${alreadySent}. Por revisar: ${reservationConfirmationIssues.value.length}.`
+    } catch (err) {
+        reservationConfirmationSummary.value = err instanceof Error ? err.message : 'No se pudieron consultar las reservas de hoy.'
+    } finally {
+        confirmingReservations.value = false
+    }
+}
+
 const resLoading = ref(false)
 const resTotalCount = ref(0)
 const resCurrentPage = ref(1)

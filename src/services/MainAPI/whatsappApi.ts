@@ -56,6 +56,10 @@ export interface WhatsAppClosedDayPreview {
 }
 
 export type WhatsAppClosedDayOutcome = 'sent' | 'skipped' | 'failed' | 'review'
+export interface ReservationConfirmationResult {
+  status: 'sent' | 'alreadySent' | 'skipped' | 'failed' | 'review'
+  reason?: string
+}
 
 export function whatsappWebhookUrl(): string {
   const api = import.meta.env.VITE_API_URL || 'http://localhost:8080/api'
@@ -236,6 +240,14 @@ class WhatsAppApi extends BaseApi {
   sendClosedDayReply(branchId: number, closedDate: string, conversationId: number, text: string) {
     return this.post<ApiResponse<WhatsAppClosedDayOutcome>>('/whatsapp/closed-day-replies',
       { branchId, closedDate, conversationId, text }, { timeout: 45_000 })
+  }
+
+  getReservationConfirmations() {
+    return this.get<ApiResponse<{ date: string; orderIds: number[] }>>('/whatsapp/reservation-confirmations')
+  }
+
+  sendReservationConfirmation(orderId: number, date: string) {
+    return this.manualPost<ReservationConfirmationResult>(`/whatsapp/reservation-confirmations/${orderId}`, { date }, undefined, 60_000)
   }
 
   getAiDiagnostics(branchId: number, conversationId?: number | null, take = 20): Promise<ApiResponse<WhatsAppAiDiagnostics>> {
