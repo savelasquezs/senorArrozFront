@@ -24,7 +24,8 @@ interface RetainedDraft {
 const retainedDrafts = new Map<string, RetainedDraft>()
 const mountedDrafts = new Map<string, number>()
 
-export function useWhatsAppCommercialDraft(conversation: Ref<WhatsAppConversation>, initialRead?: Promise<WhatsAppCommercialDraft | null | undefined>) {
+export function useWhatsAppCommercialDraft(conversation: Ref<WhatsAppConversation>,
+  initialRead?: Promise<WhatsAppCommercialDraft | null | undefined>, canAutoStart?: () => Promise<boolean>) {
   const auth = useAuthStore()
   const conversationId = conversation.value.id
   const context = useBranchContextStore()
@@ -192,8 +193,10 @@ export function useWhatsAppCommercialDraft(conversation: Ref<WhatsAppConversatio
   async function ensureCurrentDraft(value: WhatsAppCommercialDraft | null, attentionVersion: number) {
     const outsideToday = value?.status === 'completed' && value.orderId && value.orderDate
       && !isCommercialOrderToday(value.orderDate)
-    if ((value && !outsideToday) || !owned.value || disposed || auth.user?.id !== userId
-      || attentionVersion !== (conversation.value.attentionRevision ?? 0)) return value
+    const canStart = () => owned.value && !disposed && auth.user?.id === userId
+      && attentionVersion === (conversation.value.attentionRevision ?? 0)
+    if ((value && !outsideToday) || !canStart()) return value
+    if (canAutoStart && (!await canAutoStart() || !canStart())) return value
     const result = await whatsappApi.startCommercialDraft(conversationId, {
       sessionId: value?.sessionId ?? 0, expectedVersion: value?.version ?? 0, attentionVersion,
     })
