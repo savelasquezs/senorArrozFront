@@ -70,8 +70,8 @@ export function useWhatsAppCommercialDraft(conversation: Ref<WhatsAppConversatio
     const order = value.editor ? { ...base, ...value.editor } : base
     if (!value.editor) {
       const dto = value.order
-      const benefitName = String(dto.appliedBenefitType ?? 'None').replace(/_/g, '').toLowerCase()
-      const benefitType = (['None', 'DailyPromotion', 'Loyalty', 'DiscountCode', 'Manual'] as const).find(type => type.toLowerCase() === benefitName) ?? 'None'
+      const benefitName = String(dto.appliedBenefitType ?? '').replace(/_/g, '').toLowerCase()
+      const benefitType = (['DailyPromotion', 'Loyalty', 'DiscountCode', 'Manual'] as const).find(type => type.toLowerCase() === benefitName) ?? null
       const rewardName = String(dto.appliedBenefitRewardType ?? '').replace(/_/g, '').toLowerCase()
       const rewardType = ['GiftProduct', 'FreeDelivery', 'PercentageDiscount'].find(type => type.toLowerCase() === rewardName)
       let giftProductId: number | null = null
@@ -79,7 +79,9 @@ export function useWhatsAppCommercialDraft(conversation: Ref<WhatsAppConversatio
         const snapshot = JSON.parse(dto.appliedBenefitSnapshot || '{}')
         giftProductId = snapshot.giftProductId ?? snapshot.GiftProductId ?? null
       } catch {}
-      const automaticDiscount = ({ DailyPromotion: 'dailyPromotionDiscount', Loyalty: 'loyaltyDiscount', DiscountCode: 'discountCodeDiscount' } as Record<string, string>)[benefitType]
+      const automaticDiscount = benefitType
+        ? ({ DailyPromotion: 'dailyPromotionDiscount', Loyalty: 'loyaltyDiscount', DiscountCode: 'discountCodeDiscount' } as Record<string, string>)[benefitType]
+        : undefined
       Object.assign(order, {
         branchId: dto.branchId || null, customerId: dto.customerId ?? null,
         addressId: dto.addressId ?? null, guestName: dto.guestName ?? null, type: dto.type || 'delivery',

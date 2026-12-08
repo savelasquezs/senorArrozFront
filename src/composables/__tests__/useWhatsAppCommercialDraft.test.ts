@@ -1,15 +1,19 @@
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { defineComponent, h, KeepAlive, nextTick, onMounted, ref } from 'vue'
+import { defineComponent, h, KeepAlive, nextTick, onMounted, ref, type Component } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useWhatsAppCommercialDraft } from '../useWhatsAppCommercialDraft'
+import { useOrderBenefitResolver } from '../useOrderBenefitResolver'
 import { useOrdersDraftsStore } from '@/store/ordersDrafts'
 import { useBranchContextStore } from '@/store/branchContext'
 import { createOrderDraft } from '@/helpers/orderDraft'
+import { createOrderItem } from '@/helpers/orderItem'
 import type { WhatsAppCommercialDraft, WhatsAppConversation, WhatsAppProductSuggestion } from '@/types/whatsapp'
 
 const api = vi.hoisted(() => ({ getCommercialDraft: vi.fn(), startCommercialDraft: vi.fn(), saveCommercialDraft: vi.fn(), commercialDraftAction: vi.fn(), sendCommercialAddressChoices: vi.fn(), sendCommercialProductChoices: vi.fn(), getProductSuggestions: vi.fn() }))
+const getActivePromotion = vi.hoisted(() => vi.fn())
 vi.mock('@/services/MainAPI/whatsappApi', () => ({ whatsappApi: api }))
+vi.mock('@/services/MainAPI/dailyPromotionApi', () => ({ dailyPromotionApi: { getActive: getActivePromotion } }))
 vi.mock('@/store/products', () => ({ useProductsStore: () => ({ catalogProducts: [], ensureCatalogLoaded: vi.fn().mockResolvedValue(undefined) }) }))
 vi.mock('@/store/auth', () => ({ useAuthStore: () => ({ user: { id: 7 }, branchId: 1 }) }))
 vi.mock('@/services/MainAPI/customerApi', () => ({ customerApi: { getCustomerById: vi.fn() } }))
@@ -23,11 +27,14 @@ function session(id: number): WhatsAppCommercialDraft {
 }
 let pinia: ReturnType<typeof createPinia>
 const wrappers: ReturnType<typeof mount>[] = []
-function render(id: number, initialRead?: Promise<WhatsAppCommercialDraft | null | undefined>) {
+function render(id: number, initialRead?: Promise<WhatsAppCommercialDraft | null | undefined>, child?: Component) {
   const conversation = ref({ id, branchId: 1, operationalBranchId: 1, attentionMode: 'human', assignedUserId: 7,
     attentionRevision: 4 } as WhatsAppConversation)
   let model!: ReturnType<typeof useWhatsAppCommercialDraft>
-  const wrapper = mount(defineComponent({ setup() { model = useWhatsAppCommercialDraft(conversation, initialRead); return () => h('div') } }), { global: { plugins: [pinia] } })
+  const wrapper = mount(defineComponent({ setup() {
+    model = useWhatsAppCommercialDraft(conversation, initialRead)
+    return () => child ? h(child) : h('div')
+  } }), { global: { plugins: [pinia] } })
   wrappers.push(wrapper)
   vi.spyOn(model.editor, 'loadOperationalContext').mockResolvedValue(undefined)
   return { model, wrapper, conversation }
@@ -370,6 +377,53 @@ describe('shared commercial draft editor', () => {
     expect(first.model.saveState.value).toBe('saved')
     expect(first.model.error.value).toBe('')
     expect(first.model.draft.value?.branchId).toBe(2)
+  })
+
+  it.each([
+    { id: 601, optedOut: false, minimumOrderValue: 5000, expectedTotal: 9000 },
+    { id: 602, optedOut: true, minimumOrderValue: 5000, expectedTotal: 10000 },
+    { id: 603, optedOut: false, minimumOrderValue: 12000, expectedTotal: 10000 },
+  ])('resolves the promotion for a product chosen by button (opt-out $optedOut, minimum $minimumOrderValue)', async ({
+    id, optedOut, minimumOrderValue, expectedTotal,
+  }) => {
+    const choice = { key: 'product-answer:abc', name: 'Arroz' }
+    const initial = session(id)
+    initial.order.orderDetails = []
+    const versionWithChoice = session(id)
+    versionWithChoice.version++
+    versionWithChoice.order.appliedBenefitType = 'None'
+    versionWithChoice.order.orderDetails[0]!.whatsAppProductChoice = choice
+    if (optedOut) {
+      versionWithChoice.editor = { ...createOrderDraft('saved', 'WhatsApp', 1), branchId: 2, type: 'onsite',
+        selectedBenefitType: 'None', orderItems: [{ ...createOrderItem({ id: 31, name: 'Arroz', price: 10000 }),
+          tempId: choice.key, whatsAppProductChoice: choice }] }
+    }
+    const promo = { id: 51, type: 'PercentageDiscount', discountPercentage: 10, status: 'active', isActive: true,
+      discountScope: 'AllProducts', minimumOrderValue }
+    getActivePromotion.mockImplementation(async branchId => ({ data: branchId === 2 ? promo : null }))
+    api.getCommercialDraft.mockResolvedValue({ data: versionWithChoice })
+    let benefits!: ReturnType<typeof useOrderBenefitResolver>
+    const child = defineComponent({ setup() { benefits = useOrderBenefitResolver(); return () => h('div') } })
+    const { model } = render(id, Promise.resolve(initial), child)
+
+    await model.load()
+    await model.reconcile(true)
+    await benefits.resolveBenefits()
+
+    expect(getActivePromotion).toHaveBeenCalledExactlyOnceWith(2)
+    expect(model.draft.value?.total).toBe(expectedTotal)
+    expect(model.draft.value?.selectedBenefitType).toBe(optedOut ? 'None' : null)
+    await model.flush()
+    if (expectedTotal === 9000) {
+      expect(api.saveCommercialDraft).toHaveBeenCalledExactlyOnceWith(id, expect.objectContaining({
+        expectedVersion: 2,
+        order: expect.objectContaining({ appliedBenefitType: 'DailyPromotion', appliedBenefitSourceId: 51, orderDetails: [
+          expect.objectContaining({ productId: 31, unitPrice: 10000, discount: 1000, whatsAppProductChoice: choice }),
+        ] }),
+      }))
+    } else {
+      expect(api.saveCommercialDraft).not.toHaveBeenCalled()
+    }
   })
 
   it('rehydrates a Flow discount in the existing benefit fields without doubling its amount', async () => {
