@@ -21,7 +21,8 @@ const m = vi.hoisted(() => ({
     getQuickReplies: vi.fn(), createQuickReply: vi.fn(), updateQuickReply: vi.fn(), getMessagesPage: vi.fn(), getOrderDraft: vi.fn(), updateOperationalBranch: vi.fn(), linkConversationCustomer: vi.fn(),
     sendMessage: vi.fn(), sendMediaMessage: vi.fn(), sendQuickReply: vi.fn(), previewQuickReply: vi.fn(), changeAttention: vi.fn(), getAttention: vi.fn(),
     reactToMessage: vi.fn(), hideMessage: vi.fn(), downloadSticker: vi.fn(), forwardMessage: vi.fn(),
-    getCommercialProductGroups: vi.fn(), getProductSuggestions: vi.fn() },
+    getCommercialProductGroups: vi.fn(), getProductSuggestions: vi.fn(),
+    getReservationConfirmations: vi.fn(), sendReservationConfirmation: vi.fn() },
   customer: { getCustomerById: vi.fn(), getCustomerAddresses: vi.fn() },
 }))
 vi.mock('@/services/MainAPI/whatsappApi', () => ({ whatsappApi: {
@@ -201,6 +202,33 @@ describe('M38-F04 view + real Pinia store integration', () => {
     expect(resetFilters().exists()).toBe(false)
     expect(m.api.getConversations).toHaveBeenLastCalledWith(expect.objectContaining({ label: undefined, inbox: 'mine' }), expect.any(AbortSignal))
     expect(wrapper.get('[role="tab"][aria-selected="true"]').text()).toContain('Míos')
+  })
+
+  it('confirms today’s reservations from the tools next to suppliers and shows the results', async () => {
+    useAuthStore().user!.role = 'Cashier'
+    const batch = deferred<{ data: { date: string; orderIds: number[] } }>()
+    m.api.getReservationConfirmations.mockReturnValue(batch.promise)
+    m.api.sendReservationConfirmation
+      .mockResolvedValueOnce(reply({ status: 'sent' }))
+      .mockResolvedValueOnce(reply({ status: 'review', reason: 'Meta no confirmó el envío.' }))
+
+    const { wrapper } = mountView()
+    await flushPromises()
+    const suppliers = wrapper.get('button[aria-label="Proveedores"]')
+    const button = wrapper.findAll('button').find(item => item.text() === 'Confirmar reservas')!
+    expect(suppliers.element.nextElementSibling).toBe(button.element)
+    expect(m.api.getReservationConfirmations).not.toHaveBeenCalled()
+    await button.trigger('click')
+    await button.trigger('click')
+
+    const dialog = wrapper.get('[aria-label="Confirmar reservas"]')
+    expect(dialog.text()).toContain('Buscando las reservas con domicilio de hoy')
+    expect(m.api.getReservationConfirmations).toHaveBeenCalledTimes(1)
+    batch.resolve(reply({ date: '2026-12-09', orderIds: [31, 32] }))
+    await flushPromises()
+    expect(m.api.sendReservationConfirmation.mock.calls).toEqual([[31, '2026-12-09'], [32, '2026-12-09']])
+    expect(dialog.text()).toContain('Enviadas: 1. Ya enviadas: 0. Por revisar: 1.')
+    expect(dialog.text()).toContain('#32 · Meta no confirmó el envío.')
   })
 
   it('opens the deliveryman chat or prepares the contact only in the current customer composer', async () => {
