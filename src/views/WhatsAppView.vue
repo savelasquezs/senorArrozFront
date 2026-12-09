@@ -493,8 +493,8 @@
                           </span>
                           <button type="button"
                             :disabled="!canSend || sending || sendingProductChoices || !suggestion.available || !currentSuggestionState?.canApply || suggestionBranch !== visibleSuggestionBranch"
-                            @click="sendSuggestedProductChoices(message.id, suggestion)">
-                            {{ !suggestionBranch ? 'Elige la sucursal' : suggestion.available ? 'Enviar opciones' : 'Sin disponibilidad' }}
+                            @click="openSuggestedProductChoices(message.id, suggestion)">
+                            {{ !suggestionBranch ? 'Elige la sucursal' : !suggestion.available ? 'Sin disponibilidad' : suggestion.choiceOptions ? 'Preparar pregunta' : 'Enviar opciones' }}
                           </button>
                         </div>
                         <div v-else-if="suggestion.reply" class="wa-suggestion">
@@ -705,25 +705,39 @@
       </div>
 
       <BaseDialog v-model="showProductChoices" title="Enviar opciones de producto" size="sm">
-        <form class="space-y-3" @submit.prevent="sendProductOptions(productChoiceGroupId)">
-          <p v-if="loadingProductChoices" role="status" class="text-sm text-gray-500">Cargando catálogo…</p>
-          <p v-else-if="!productChoiceGroups.length && !productChoicesError" class="text-sm text-gray-500">No hay presentaciones configuradas.</p>
-          <label v-if="productChoiceGroups.length" class="block text-sm text-gray-700">
-            Producto
-            <select v-model.number="productChoiceGroupId" :disabled="sendingProductChoices"
-              class="mt-1 w-full rounded-md border border-gray-300 px-3 py-2">
-              <option :value="0" disabled>Elige un arroz o una adición</option>
-              <optgroup v-if="riceChoiceGroups.length" label="Arroces">
-                <option v-for="group in riceChoiceGroups" :key="group.id" :value="group.id">{{ group.name }}</option>
-              </optgroup>
-              <optgroup v-if="additionChoiceGroups.length" label="Adiciones">
-                <option v-for="group in additionChoiceGroups" :key="group.id" :value="group.id">{{ group.name }}</option>
-              </optgroup>
-            </select>
-          </label>
+        <form class="space-y-3" @submit.prevent="confirmProductOptions">
+          <template v-if="preparedProductChoices">
+            <p class="text-sm">{{ preparedProductChoices.suggestion.reply }}</p>
+            <ul aria-label="Opciones para el cliente" class="max-h-60 space-y-2 overflow-y-auto">
+              <li v-for="option in preparedProductChoices.suggestion.choiceOptions" :key="option.productId"
+                class="rounded-md border border-gray-300 px-3 py-2 text-sm font-medium dark:border-gray-600">
+                {{ option.name }}
+              </li>
+            </ul>
+          </template>
+          <template v-else>
+            <p v-if="loadingProductChoices" role="status" class="text-sm text-gray-500">Cargando catálogo…</p>
+            <p v-else-if="!productChoiceGroups.length && !productChoicesError" class="text-sm text-gray-500">No hay presentaciones configuradas.</p>
+            <label v-if="productChoiceGroups.length" class="block text-sm text-gray-700">
+              Producto
+              <select v-model.number="productChoiceGroupId" :disabled="sendingProductChoices"
+                class="mt-1 w-full rounded-md border border-gray-300 px-3 py-2">
+                <option :value="0" disabled>Elige un arroz o una adición</option>
+                <optgroup v-if="riceChoiceGroups.length" label="Arroces">
+                  <option v-for="group in riceChoiceGroups" :key="group.id" :value="group.id">{{ group.name }}</option>
+                </optgroup>
+                <optgroup v-if="additionChoiceGroups.length" label="Adiciones">
+                  <option v-for="group in additionChoiceGroups" :key="group.id" :value="group.id">{{ group.name }}</option>
+                </optgroup>
+              </select>
+            </label>
+          </template>
           <p v-if="productChoicesError" role="alert" class="text-sm text-red-700">{{ productChoicesError }}</p>
           <div class="flex justify-end">
-            <BaseButton type="submit" :loading="sendingProductChoices" :disabled="!productChoiceGroupId || !canSend || loadingProductChoices">Enviar opciones</BaseButton>
+            <BaseButton type="submit" :loading="sendingProductChoices"
+              :disabled="!canSend || (preparedProductChoices ? !preparedProductChoices.suggestion.choiceOptions?.length : !productChoiceGroupId || loadingProductChoices)">
+              Enviar opciones
+            </BaseButton>
           </div>
         </form>
       </BaseDialog>
@@ -1272,6 +1286,8 @@ const loadingProductChoices = ref(false)
 const sendingProductChoices = ref(false)
 const productChoicesError = ref('')
 const productChoiceGroupId = ref(0)
+const preparedProductChoices = ref<{ messageId: number; suggestion: WhatsAppProductSuggestion } | null>(null)
+watch(showProductChoices, open => { if (!open) preparedProductChoices.value = null })
 const productChoiceGroups = ref<WhatsAppProductChoiceGroup[]>([])
 const savedQuickRepliesReady = ref(false)
 const catalogQuickRepliesReady = ref(false)
@@ -2932,6 +2948,7 @@ function loadProductChoiceGroups() {
 async function openProductChoices() {
   if (!selectedConversation.value || !canSend.value || sendingProductChoices.value) return
   productChoiceGroupId.value = 0
+  preparedProductChoices.value = null
   productChoicesError.value = ''
   showProductChoices.value = true
   try {
@@ -2946,11 +2963,27 @@ function sendCatalogQuickReply(group: WhatsAppProductChoiceGroup) {
   return sendProductOptions(group.id, group)
 }
 
+function openSuggestedProductChoices(messageId: number, suggestion: WhatsAppProductSuggestion) {
+  if (!suggestion.choiceOptions) return sendSuggestedProductChoices(messageId, suggestion)
+  const conversationId = selectedConversation.value?.id
+  if (!conversationId) return
+  preparedProductChoices.value = { messageId, suggestion }
+  productChoicesError.value = ''
+  showProductChoices.value = true
+  if (suggestion.auditId) void whatsappApi.recordProductSuggestionActivity(conversationId, 'reply_prepared', [suggestion.auditId])
+}
+
+function confirmProductOptions() {
+  const prepared = preparedProductChoices.value
+  return prepared ? sendSuggestedProductChoices(prepared.messageId, prepared.suggestion) : sendProductOptions(productChoiceGroupId.value)
+}
+
 async function sendSuggestedProductChoices(messageId: number, suggestion: WhatsAppProductSuggestion) {
   const conversationId = selectedConversation.value?.id
-  if (!conversationId || !suggestion.choiceGroupId || suggestion.choiceIndex == null || !suggestion.productId) return
+  if (!conversationId || suggestion.choiceGroupId == null || suggestion.choiceIndex == null || !suggestion.productId) return
   const sent = await sendProductOptions(suggestion.choiceGroupId, undefined, {
     messageId, choiceIndex: suggestion.choiceIndex, productId: suggestion.productId,
+    ...(suggestion.choiceOptions ? { optionProductIds: suggestion.choiceOptions.map(option => option.productId) } : {}),
   })
   if (sent && suggestion.auditId) void whatsappApi.recordProductSuggestionActivity(conversationId, 'options_sent', [suggestion.auditId])
 }
@@ -2958,7 +2991,7 @@ async function sendSuggestedProductChoices(messageId: number, suggestion: WhatsA
 async function sendProductOptions(groupId: number, group?: WhatsAppProductChoiceGroup, source?: WhatsAppProductChoiceSource) {
   const conversationId = selectedConversation.value?.id
   const panel = commercialPanel.value
-  if (!conversationId || !panel || !canSend.value || sending.value || sendingProductChoices.value || !groupId) return
+  if (!conversationId || !panel || !canSend.value || sending.value || sendingProductChoices.value || (!groupId && !source)) return
   sendingProductChoices.value = true
   productChoicesError.value = ''
   sendError.value = ''
