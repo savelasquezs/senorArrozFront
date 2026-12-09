@@ -384,6 +384,7 @@ export interface WhatsAppMessage {
   businessReaction?: string | null
   draftAddressApplied?: boolean
   draftProductApplied?: boolean
+  takenOrderChoice?: { orderId: number; total: number } | null
   source?: string
   isHistorical?: boolean
   id: number
@@ -445,6 +446,7 @@ export interface WhatsAppProductSuggestionState {
   branchId: number | null
   version: number | null
   canApply: boolean
+  takenOrderId?: number | null
   applied: ReadonlySet<string>
 }
 
@@ -567,6 +569,7 @@ export interface WhatsAppCommercialDraft {
   order: import('./order').CreateOrderDto
   editor: import('./order').DraftOrder | null
   orderId: number | null
+  takenOrderId?: number | null
   orderDate?: string | null
   checkoutId: string | null
   confirmationStatus: string | null
@@ -576,6 +579,7 @@ export interface WhatsAppCommercialDraft {
 export interface WhatsAppDraftWrite {
   sessionId: number; expectedVersion: number; attentionVersion: number
   productChoiceSource?: WhatsAppProductChoiceSource
+  takenOrderId?: number
   order?: import('./order').CreateOrderDto
   editor?: import('./order').DraftOrder
   commercialStatus?: string

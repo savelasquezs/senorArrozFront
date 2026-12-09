@@ -470,12 +470,18 @@ export function useWhatsAppCommercialDraft(conversation: Ref<WhatsAppConversatio
     return result.data ?? []
   }
 
-  async function sendProductChoices(groupId: number, productChoiceSource?: WhatsAppProductChoiceSource) {
-    if (!session.value && owned.value) await start()
-    if (session.value?.status !== 'active') throw new Error(error.value || 'Inicia un pedido para enviar las presentaciones.')
-    await saveForAction('Guarda el borrador antes de enviar las presentaciones.')
+  async function sendProductChoices(groupId: number, productChoiceSource?: WhatsAppProductChoiceSource, takenOrderId?: number) {
+    if (takenOrderId) {
+      if (!owned.value || session.value?.takenOrderId !== takenOrderId)
+        throw new Error('El pedido cambió. Revisa antes de enviar las opciones.')
+    } else {
+      if (!session.value && owned.value) await start()
+      if (session.value?.status !== 'active') throw new Error(error.value || 'Inicia un pedido para enviar las presentaciones.')
+      await saveForAction('Guarda el borrador antes de enviar las presentaciones.')
+    }
     const result = await whatsappApi.sendCommercialProductChoices(conversationId, groupId, {
       ...versions(), ...(productChoiceSource ? { productChoiceSource } : {}),
+      ...(takenOrderId ? { takenOrderId } : {}),
     })
     return result.data ?? []
   }
