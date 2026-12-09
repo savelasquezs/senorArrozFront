@@ -472,7 +472,8 @@
                         <span v-if="message.businessReaction" :key="`business-${message.businessReaction}`" class="wa-reaction" title="Reacción de Señor Arroz">{{ message.businessReaction }}</span>
                       </div>
                     </div>
-                    <div v-if="!message.hiddenSource && productSuggestions.get(message.id)?.length" class="wa-suggestions" aria-label="Sugerencias de productos">
+                    <div v-if="!message.hiddenSource && productSuggestions.get(message.id)?.length"
+                      v-product-suggestions-visible="productSuggestions.get(message.id)!" class="wa-suggestions" aria-label="Sugerencias de productos">
                       <template v-for="suggestion in productSuggestions.get(message.id)" :key="suggestion.kind === 'choices' ? 'choices-' + suggestion.choiceIndex : suggestion.productId ?? suggestion.reply">
                         <div v-if="suggestion.kind === 'add'" class="wa-suggestion">
                           <span class="flex min-w-0 items-center gap-1" :title="suggestion.name ?? undefined">
@@ -491,15 +492,15 @@
                             <span class="truncate font-semibold">{{ suggestion.quantity > 1 ? suggestion.quantity + ' × ' : '' }}{{ suggestion.name }}</span>
                           </span>
                           <button type="button"
-                            :disabled="!canSend || sending || sendingProductChoices || !suggestion.available || !currentSuggestionState?.canApply || suggestionBranch !== visibleSuggestionBranch"
-                            @click="sendSuggestedProductChoices(message.id, suggestion)">
-                            {{ !suggestionBranch ? 'Elige la sucursal' : suggestion.available ? 'Enviar opciones' : 'Sin disponibilidad' }}
+                            :disabled="!canSend || sending || sendingProductChoices || !suggestion.available || !(currentSuggestionState?.canApply || currentSuggestionState?.takenOrderId) || suggestionBranch !== visibleSuggestionBranch"
+                            @click="openSuggestedProductChoices(message.id, suggestion)">
+                            {{ !suggestionBranch ? 'Elige la sucursal' : !suggestion.available ? 'Sin disponibilidad' : suggestion.choiceOptions ? 'Preparar pregunta' : 'Enviar opciones' }}
                           </button>
                         </div>
                         <div v-else-if="suggestion.reply" class="wa-suggestion">
                           <span class="truncate" :title="suggestion.reply">{{ suggestion.name || (suggestion.kind === 'clarify' ? 'Aclarar presentación' : 'Consultar precio') }}</span>
                           <button type="button" :disabled="!canSend" :title="suggestion.reply"
-                            @click="draftOrderMessage(message.conversationId, suggestion.reply!)">{{ suggestion.kind === 'clarify' ? 'Preparar pregunta' : 'Preparar respuesta' }}</button>
+                            @click="prepareProductSuggestionReply(message.conversationId, suggestion)">{{ suggestion.kind === 'clarify' ? 'Preparar pregunta' : 'Preparar respuesta' }}</button>
                         </div>
                       </template>
                     </div>
@@ -554,7 +555,7 @@
                 <span class="wa-quick-caption inline-flex items-center gap-1 text-xs font-medium text-gray-500"><BoltIcon class="size-3.5 text-emerald-700" aria-hidden="true" />Rápidas</span>
                 <button v-if="ownsConversation" type="button"
                   class="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
-                  :disabled="sending || sendingProductChoices || !canSend" @click="openProductChoices">Elegir presentación</button>
+                  :disabled="sending || sendingProductChoices || !canSend" @click="openProductChoices()">Elegir presentación</button>
                 <button
                   v-for="reply in topQuickReplies"
                   :key="reply.id"
@@ -704,25 +705,42 @@
       </div>
 
       <BaseDialog v-model="showProductChoices" title="Enviar opciones de producto" size="sm">
-        <form class="space-y-3" @submit.prevent="sendProductOptions(productChoiceGroupId)">
-          <p v-if="loadingProductChoices" role="status" class="text-sm text-gray-500">Cargando catálogo…</p>
-          <p v-else-if="!productChoiceGroups.length && !productChoicesError" class="text-sm text-gray-500">No hay presentaciones configuradas.</p>
-          <label v-if="productChoiceGroups.length" class="block text-sm text-gray-700">
-            Producto
-            <select v-model.number="productChoiceGroupId" :disabled="sendingProductChoices"
-              class="mt-1 w-full rounded-md border border-gray-300 px-3 py-2">
-              <option :value="0" disabled>Elige un arroz o una adición</option>
-              <optgroup v-if="riceChoiceGroups.length" label="Arroces">
-                <option v-for="group in riceChoiceGroups" :key="group.id" :value="group.id">{{ group.name }}</option>
-              </optgroup>
-              <optgroup v-if="additionChoiceGroups.length" label="Adiciones">
-                <option v-for="group in additionChoiceGroups" :key="group.id" :value="group.id">{{ group.name }}</option>
-              </optgroup>
-            </select>
-          </label>
+        <form class="space-y-3" @submit.prevent="confirmProductOptions">
+          <p v-if="productChoicesTakenOrderId" role="status" class="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-100">
+            El pedido #{{ productChoicesTakenOrderId }} ya fue tomado. La opción que elija el cliente se agregará a ese pedido.
+          </p>
+          <template v-if="preparedProductChoices">
+            <p class="text-sm">{{ preparedProductChoices.suggestion.reply }}</p>
+            <ul aria-label="Opciones para el cliente" class="max-h-60 space-y-2 overflow-y-auto">
+              <li v-for="option in preparedProductChoices.suggestion.choiceOptions" :key="option.productId"
+                class="rounded-md border border-gray-300 px-3 py-2 text-sm font-medium dark:border-gray-600">
+                {{ option.name }}
+              </li>
+            </ul>
+          </template>
+          <template v-else>
+            <p v-if="loadingProductChoices" role="status" class="text-sm text-gray-500">Cargando catálogo…</p>
+            <p v-else-if="!productChoiceGroups.length && !productChoicesError" class="text-sm text-gray-500">No hay presentaciones configuradas.</p>
+            <label v-if="productChoiceGroups.length" class="block text-sm text-gray-700">
+              Producto
+              <select v-model.number="productChoiceGroupId" :disabled="sendingProductChoices"
+                class="mt-1 w-full rounded-md border border-gray-300 px-3 py-2">
+                <option :value="0" disabled>Elige un arroz o una adición</option>
+                <optgroup v-if="riceChoiceGroups.length" label="Arroces">
+                  <option v-for="group in riceChoiceGroups" :key="group.id" :value="group.id">{{ group.name }}</option>
+                </optgroup>
+                <optgroup v-if="additionChoiceGroups.length" label="Adiciones">
+                  <option v-for="group in additionChoiceGroups" :key="group.id" :value="group.id">{{ group.name }}</option>
+                </optgroup>
+              </select>
+            </label>
+          </template>
           <p v-if="productChoicesError" role="alert" class="text-sm text-red-700">{{ productChoicesError }}</p>
           <div class="flex justify-end">
-            <BaseButton type="submit" :loading="sendingProductChoices" :disabled="!productChoiceGroupId || !canSend || loadingProductChoices">Enviar opciones</BaseButton>
+            <BaseButton type="submit" :loading="sendingProductChoices"
+              :disabled="!canSend || (preparedProductChoices ? !preparedProductChoices.suggestion.choiceOptions?.length : !productChoiceGroupId || loadingProductChoices)">
+              Enviar opciones
+            </BaseButton>
           </div>
         </form>
       </BaseDialog>
@@ -1271,6 +1289,13 @@ const loadingProductChoices = ref(false)
 const sendingProductChoices = ref(false)
 const productChoicesError = ref('')
 const productChoiceGroupId = ref(0)
+const productChoicesTakenOrderId = ref<number>()
+const preparedProductChoices = ref<{ messageId: number; suggestion: WhatsAppProductSuggestion } | null>(null)
+watch(showProductChoices, open => {
+  if (open) return
+  preparedProductChoices.value = null
+  productChoicesTakenOrderId.value = undefined
+})
 const productChoiceGroups = ref<WhatsAppProductChoiceGroup[]>([])
 const savedQuickRepliesReady = ref(false)
 const catalogQuickRepliesReady = ref(false)
@@ -1363,6 +1388,7 @@ const textQueue = useWhatsAppTextQueue(
   computed(() => authStore.user ? sessionKey.value : ''),
   id => whatsappStore.messages[id] ?? [],
   message => whatsappStore.upsertMessage(message.conversationId, message),
+  recordSuggestionReplyOutcome,
 )
 const queuedTextEnabled = computed(() => {
   const lineId = selectedConversation.value?.branchLineId
@@ -1411,15 +1437,16 @@ function setProductSuggestionState(state: WhatsAppProductSuggestionState) {
   if (selectedConversation.value?.id !== state.conversationId) return
   const current = panelSuggestionState.value
   if (current?.conversationId === state.conversationId && current.branchId === state.branchId
-    && current.version === state.version && current.canApply === state.canApply
+    && current.version === state.version && current.canApply === state.canApply && current.takenOrderId === state.takenOrderId
     && current.applied.size === state.applied.size && [...state.applied].every(key => current.applied.has(key))) return
   panelSuggestionState.value = state
 }
-const { byMessage: productSuggestions, branchId: suggestionBranch, reload: reloadProductSuggestions } =
+const { byMessage: productSuggestions, branchId: suggestionBranch, reload: reloadProductSuggestions, visible: vProductSuggestionsVisible } =
   useWhatsAppProductSuggestions(computed(() => selectedConversation.value?.id),
     computed(() => `${editorScope.value}:${selectedConversation.value?.operationalBranchId ?? ''}`),
     computed(() => currentSuggestionState.value?.version), currentMessages)
-const visibleSuggestionBranch = computed(() => currentSuggestionState.value?.branchId ?? (
+const visibleSuggestionBranch = computed(() => currentSuggestionState.value?.takenOrderId ? suggestionBranch.value
+  : currentSuggestionState.value?.branchId ?? (
   selectedConversation.value?.isCentralChannel ? selectedConversation.value.operationalBranchId ?? 0 : selectedConversation.value?.branchId ?? 0))
 
 function isSuggestionApplied(messageId: number, suggestion: WhatsAppProductSuggestion) {
@@ -2811,6 +2838,22 @@ async function draftOrderMessage(conversationId: number, text: string) {
   return true
 }
 
+const preparedSuggestionReplies = new Map<number, Map<string, string>>()
+watch(sessionKey, () => preparedSuggestionReplies.clear())
+
+async function prepareProductSuggestionReply(conversationId: number, suggestion: WhatsAppProductSuggestion) {
+  if (!suggestion.reply || !await draftOrderMessage(conversationId, suggestion.reply) || !suggestion.auditId) return
+  const prepared = preparedSuggestionReplies.get(conversationId) ?? new Map<string, string>()
+  prepared.set(suggestion.auditId, suggestion.reply)
+  preparedSuggestionReplies.set(conversationId, prepared)
+  void whatsappApi.recordProductSuggestionActivity(conversationId, 'reply_prepared', [suggestion.auditId])
+}
+
+function recordSuggestionReplyOutcome(conversationId: number, outcome: { sent: string[]; edited: string[] }) {
+  if (outcome.sent.length) void whatsappApi.recordProductSuggestionActivity(conversationId, 'reply_sent', outcome.sent)
+  if (outcome.edited.length) void whatsappApi.recordProductSuggestionActivity(conversationId, 'reply_edited', outcome.edited)
+}
+
 function openSupplierOrder() {
   supplierComposerError.value = ''
   showSupplierOrder.value = true
@@ -2911,9 +2954,11 @@ function loadProductChoiceGroups() {
   return promise
 }
 
-async function openProductChoices() {
+async function openProductChoices(groupId = 0) {
   if (!selectedConversation.value || !canSend.value || sendingProductChoices.value) return
-  productChoiceGroupId.value = 0
+  productChoiceGroupId.value = groupId
+  productChoicesTakenOrderId.value = currentSuggestionState.value?.takenOrderId ?? undefined
+  preparedProductChoices.value = null
   productChoicesError.value = ''
   showProductChoices.value = true
   try {
@@ -2925,20 +2970,43 @@ async function openProductChoices() {
 
 function sendCatalogQuickReply(group: WhatsAppProductChoiceGroup) {
   showQuickRepliesModal.value = false
+  if (currentSuggestionState.value?.takenOrderId) return openProductChoices(group.id)
   return sendProductOptions(group.id, group)
 }
 
-function sendSuggestedProductChoices(messageId: number, suggestion: WhatsAppProductSuggestion) {
-  if (!suggestion.choiceGroupId || suggestion.choiceIndex == null || !suggestion.productId) return
-  return sendProductOptions(suggestion.choiceGroupId, undefined, {
-    messageId, choiceIndex: suggestion.choiceIndex, productId: suggestion.productId,
-  })
+function openSuggestedProductChoices(messageId: number, suggestion: WhatsAppProductSuggestion) {
+  const takenOrderId = currentSuggestionState.value?.takenOrderId ?? undefined
+  if (!suggestion.choiceOptions && !takenOrderId) return sendSuggestedProductChoices(messageId, suggestion)
+  const conversationId = selectedConversation.value?.id
+  if (!conversationId) return
+  preparedProductChoices.value = { messageId, suggestion }
+  productChoicesTakenOrderId.value = takenOrderId
+  productChoicesError.value = ''
+  showProductChoices.value = true
+  if (suggestion.auditId) void whatsappApi.recordProductSuggestionActivity(conversationId, 'reply_prepared', [suggestion.auditId])
 }
 
-async function sendProductOptions(groupId: number, group?: WhatsAppProductChoiceGroup, source?: WhatsAppProductChoiceSource) {
+function confirmProductOptions() {
+  const prepared = preparedProductChoices.value
+  const takenOrderId = productChoicesTakenOrderId.value
+  return prepared ? sendSuggestedProductChoices(prepared.messageId, prepared.suggestion, takenOrderId)
+    : sendProductOptions(productChoiceGroupId.value, productChoiceGroups.value.find(group => group.id === productChoiceGroupId.value), undefined, takenOrderId)
+}
+
+async function sendSuggestedProductChoices(messageId: number, suggestion: WhatsAppProductSuggestion, takenOrderId?: number) {
+  const conversationId = selectedConversation.value?.id
+  if (!conversationId || suggestion.choiceGroupId == null || suggestion.choiceIndex == null || !suggestion.productId) return
+  const sent = await sendProductOptions(suggestion.choiceGroupId, undefined, {
+    messageId, choiceIndex: suggestion.choiceIndex, productId: suggestion.productId,
+    ...(suggestion.choiceOptions ? { optionProductIds: suggestion.choiceOptions.map(option => option.productId) } : {}),
+  }, takenOrderId)
+  if (sent && suggestion.auditId) void whatsappApi.recordProductSuggestionActivity(conversationId, 'options_sent', [suggestion.auditId])
+}
+
+async function sendProductOptions(groupId: number, group?: WhatsAppProductChoiceGroup, source?: WhatsAppProductChoiceSource, takenOrderId?: number) {
   const conversationId = selectedConversation.value?.id
   const panel = commercialPanel.value
-  if (!conversationId || !panel || !canSend.value || sending.value || sendingProductChoices.value || !groupId) return
+  if (!conversationId || !panel || !canSend.value || sending.value || sendingProductChoices.value || (!groupId && !source)) return
   sendingProductChoices.value = true
   productChoicesError.value = ''
   sendError.value = ''
@@ -2946,7 +3014,8 @@ async function sendProductOptions(groupId: number, group?: WhatsAppProductChoice
   const submitted = group && filteredQuickReplies.value.some(match => match.group?.id === group.id) ? takeDraft() : null
   let messages: WhatsAppMessage[]
   try {
-    messages = source ? await panel.sendProductChoices(groupId, source) : await panel.sendProductChoices(groupId)
+    messages = takenOrderId ? await panel.sendProductChoices(groupId, source, takenOrderId)
+      : source ? await panel.sendProductChoices(groupId, source) : await panel.sendProductChoices(groupId)
   } catch (error) {
     if (viewActive && sessionKey.value === session) {
       const failure = error instanceof Error ? error.message : 'No se pudieron enviar las presentaciones.'
@@ -2960,9 +3029,10 @@ async function sendProductOptions(groupId: number, group?: WhatsAppProductChoice
   } finally {
     sendingProductChoices.value = false
   }
-  if (!viewActive || sessionKey.value !== session) return
+  if (!viewActive || sessionKey.value !== session) return messages.length > 0
   if (selectedConversation.value?.id === conversationId) showProductChoices.value = false
   await choiceMessagesSent(conversationId, messages, 'Opciones de producto enviadas')
+  return messages.length > 0
 }
 
 function quotedMessage(message: WhatsAppMessage) {
@@ -3224,9 +3294,15 @@ async function sendMessage() {
   const replyId = target?.conversationId === conversationId ? target.id : undefined
   const isSameSession = () => viewActive && sessionKey.value === session
   const isSameChat = () => isSameSession() && selectedConversation.value?.id === conversationId
+  const prepared = [...(preparedSuggestionReplies.get(conversationId) ?? [])]
+  const suggestionReplies = textToSend && prepared.length ? {
+    sent: prepared.filter(([, reply]) => textToSend.includes(reply)).map(([id]) => id),
+    edited: prepared.filter(([, reply]) => !textToSend.includes(reply)).map(([id]) => id),
+  } : undefined
 
   if (queuedTextEnabled.value && !hasAttachments.value) {
-    textQueue.enqueue({ conversationId, text: textToSend, replyToMessageId: replyId })
+    textQueue.enqueue({ conversationId, text: textToSend, replyToMessageId: replyId, suggestionReplies })
+    preparedSuggestionReplies.delete(conversationId)
     takeDraft()
     replyTarget.value = null
     sendError.value = ''
@@ -3263,6 +3339,10 @@ async function sendMessage() {
     return
   } finally {
     sending.value = false
+  }
+  if (suggestionReplies && isSameSession()) {
+    preparedSuggestionReplies.delete(conversationId)
+    recordSuggestionReplyOutcome(conversationId, suggestionReplies)
   }
   if (isSameChat()) await scrollToBottom()
 }
@@ -3345,6 +3425,33 @@ function commercialChanged(draft: WhatsAppCommercialDraft) {
   if (conversation) Object.assign(conversation, patch)
   if (selectedConversation.value?.id === draft.conversationId) Object.assign(selectedConversation.value, patch)
 }
+
+const preparedOrderTotals = new Map<number, { messageId: number; orderId: number; text: string }>()
+const latestTakenOrderChoice = computed(() => {
+  const latest = currentMessages.value.reduce<WhatsAppMessage | undefined>((selected, message) =>
+    message.takenOrderChoice && !message.hiddenSource && (!selected || message.id > selected.id) ? message : selected, undefined)
+  if (!latest?.takenOrderChoice || currentMessages.value.some(message =>
+    message.direction === 'outbound' && !message.hiddenSource && message.status !== 'failed' && message.id > latest.id)) return null
+  return { messageId: latest.id, ...latest.takenOrderChoice }
+})
+
+watch([() => selectedConversation.value?.id, ownsConversation, latestTakenOrderChoice], ([conversationId, owned, choice]) => {
+  if (!conversationId || !owned || !choice) return
+  const previous = preparedOrderTotals.get(conversationId)
+  if (previous?.messageId === choice.messageId) return
+  const text = `Listo, así serían entonces $${choice.total.toLocaleString('es-CO')}.`
+  const current = draft.value.trimEnd()
+  const lines = current.split('\n')
+  const index = previous?.orderId === choice.orderId ? lines.lastIndexOf(previous.text) : -1
+  if (index >= 0) lines[index] = text
+  const next = index >= 0 ? lines.join('\n') : [current, text].filter(Boolean).join('\n\n')
+  if (next.length > 4096) {
+    sendError.value = `El nuevo total del pedido #${choice.orderId} es $${choice.total.toLocaleString('es-CO')}. Reduce el texto para agregarlo.`
+    return
+  }
+  draft.value = next
+  preparedOrderTotals.set(conversationId, { messageId: choice.messageId, orderId: choice.orderId, text })
+})
 
 const newMessageCount = ref(0), atMessageBottom = ref(true)
 let messageScrollTop = 0

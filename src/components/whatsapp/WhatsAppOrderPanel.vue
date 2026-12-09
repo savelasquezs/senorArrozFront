@@ -165,6 +165,7 @@ const productSuggestionState = computed<WhatsAppProductSuggestionState>(() => ({
   branchId: draft.value?.branchId ?? null,
   version: session.value?.version ?? null,
   canApply: canApplyProductSuggestion.value && !props.finishingAttention,
+  takenOrderId: owned.value && !loading.value && !syncing.value && !props.finishingAttention ? session.value?.takenOrderId : null,
   applied: new Set(draft.value?.orderItems.filter(item => item.whatsAppSuggestionMessageId)
     .map(item => `${item.whatsAppSuggestionMessageId}:${item.productId}`)),
 }))
