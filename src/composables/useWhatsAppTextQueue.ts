@@ -9,6 +9,7 @@ interface TextIntent {
   text: string
   replyToMessageId?: number
   quickReplyId?: number
+  suggestionReplies?: { sent: string[]; edited: string[] }
 }
 
 type QueuedText = TextIntent & {
@@ -25,7 +26,8 @@ const definite = (error: QueueError) => [400, 403, 409, 413, 422].includes(error
   && error.serverCode !== 'send_review'
 
 export function useWhatsAppTextQueue(owner: Ref<string>, messages: (id: number) => readonly WhatsAppMessage[],
-  confirmed: (message: WhatsAppMessage) => void) {
+  confirmed: (message: WhatsAppMessage) => void,
+  onSuggestionRepliesSent?: (conversationId: number, replies: NonNullable<TextIntent['suggestionReplies']>) => void) {
   const entries = shallowRef<QueuedText[]>([])
   const submitting = new Set<string>()
   const polling = new Map<string, ReturnType<typeof setTimeout>>()
@@ -82,6 +84,7 @@ export function useWhatsAppTextQueue(owner: Ref<string>, messages: (id: number) 
       } else if (data?.whatsAppMessageId) {
         remove(item.requestId)
         confirmed(data)
+        if (item.suggestionReplies) onSuggestionRepliesSent?.(item.conversationId, item.suggestionReplies)
         void drain(item.conversationId)
       } else {
         update(item.requestId, { state: 'unknown' })

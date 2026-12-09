@@ -283,6 +283,7 @@ export function useWhatsAppCommercialDraft(conversation: Ref<WhatsAppConversatio
       editor.recalculateTotals(current)
       try {
         await flush()
+        if (verified.auditId) void whatsappApi.recordProductSuggestionActivity(conversationId, 'added', [verified.auditId])
       } catch (cause) {
         const latest = draft.value
         if (latest && session.value?.sessionId === attempt && [400, 422].includes((cause as { status?: number }).status ?? 0)) {

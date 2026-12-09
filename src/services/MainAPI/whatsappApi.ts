@@ -24,6 +24,7 @@ import type {
   WhatsAppRecentDeliveryRoute,
   WhatsAppMessage,
   WhatsAppProductChoiceGroup,
+  WhatsAppProductSuggestionAction,
   WhatsAppProductSuggestions,
   WhatsAppOrderDraft,
   WhatsAppQuickReply,
@@ -67,6 +68,11 @@ export function whatsappWebhookUrl(): string {
 }
 
 class WhatsAppApi extends BaseApi {
+  async recordProductSuggestionActivity(conversationId: number, action: WhatsAppProductSuggestionAction, ids: (string | null | undefined)[]) {
+    const suggestionIds = [...new Set(ids.filter((id): id is string => Boolean(id)))]
+    if (!suggestionIds.length) return
+    await this.post<void>(`/whatsapp/conversations/${conversationId}/product-suggestions/activity`, { action, suggestionIds }).catch(() => {})
+  }
   protected override handleError(error: any): Error {
     const result = super.handleError(error)
     result.message = formatWhatsAppOperationError(result.message)

@@ -1,6 +1,6 @@
-import { computed, shallowRef, watch, type Ref } from 'vue'
+import { computed, onScopeDispose, shallowRef, watch, type ObjectDirective, type Ref } from 'vue'
 import { whatsappApi } from '@/services/MainAPI/whatsappApi'
-import type { WhatsAppMessage, WhatsAppProductSuggestions } from '@/types/whatsapp'
+import type { WhatsAppMessage, WhatsAppProductSuggestion, WhatsAppProductSuggestions } from '@/types/whatsapp'
 
 export function useWhatsAppProductSuggestions(
   conversationId: Readonly<Ref<number | undefined>>,
@@ -16,6 +16,38 @@ export function useWhatsAppProductSuggestions(
   const signature = computed(() => JSON.stringify(recent.value.map(message => [message.id, message.textBody])))
   const byMessage = computed(() => new Map(result.value?.messages.map(row => [row.messageId, row.suggestions])))
   let controller: AbortController | undefined
+  const shown = new Set<string>()
+  const observed = new WeakMap<Element, { chatId: number; ids: string[] }>()
+  const observer = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(entries => {
+    const chatId = conversationId.value
+    if (!chatId || document.visibilityState === 'hidden') return
+    const ids = entries.filter(entry => entry.isIntersecting)
+      .flatMap(entry => {
+        const row = observed.get(entry.target)
+        return row?.chatId === chatId ? row.ids : []
+      }).filter(id => !shown.has(id))
+    ids.forEach(id => shown.add(id))
+    for (let offset = 0; offset < ids.length; offset += 100) {
+      void whatsappApi.recordProductSuggestionActivity(chatId, 'shown', ids.slice(offset, offset + 100))
+    }
+  })
+
+  function observe(element: HTMLElement, suggestions: WhatsAppProductSuggestion[]) {
+    const chatId = conversationId.value
+    if (!observer || !chatId) return
+    const ids = suggestions.flatMap(suggestion => suggestion.auditId ? [suggestion.auditId] : [])
+    const prior = observed.get(element)
+    if (prior?.chatId === chatId && prior.ids.join() === ids.join()) return
+    observer.unobserve(element)
+    observed.set(element, { chatId, ids })
+    if (ids.some(id => !shown.has(id))) observer.observe(element)
+  }
+  const visible: ObjectDirective<HTMLElement, WhatsAppProductSuggestion[]> = {
+    mounted: (element, binding) => observe(element, binding.value),
+    updated: (element, binding) => observe(element, binding.value),
+    unmounted: element => observer?.unobserve(element),
+  }
+  onScopeDispose(() => observer?.disconnect())
 
   async function reload() {
     controller?.abort()
@@ -33,10 +65,14 @@ export function useWhatsAppProductSuggestions(
       if (!request.signal.aborted) result.value = null
     }
   }
-  watch([conversationId, scope], () => { result.value = null }, { flush: 'sync' })
+  watch([conversationId, scope], () => {
+    result.value = null
+    shown.clear()
+  }, { flush: 'sync' })
+  watch(signature, () => { result.value = null }, { flush: 'sync' })
   watch([conversationId, scope, version, signature], (_, __, cleanup) => {
     void reload()
     cleanup(() => controller?.abort())
   }, { immediate: true })
-  return { byMessage, branchId: computed(() => result.value?.branchId), reload }
+  return { byMessage, branchId: computed(() => result.value?.branchId), reload, visible }
 }

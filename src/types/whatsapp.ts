@@ -422,7 +422,10 @@ export interface WhatsAppProductSuggestion {
   reply: string | null
   choiceGroupId?: number | null
   choiceIndex?: number | null
+  auditId?: string | null
 }
+
+export type WhatsAppProductSuggestionAction = 'shown' | 'added' | 'options_sent' | 'reply_prepared' | 'reply_sent' | 'reply_edited'
 
 export interface WhatsAppProductChoiceSource {
   messageId: number
