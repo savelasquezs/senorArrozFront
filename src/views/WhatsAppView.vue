@@ -115,16 +115,24 @@
                   </button>
                 </div>
               </details>
-              <button type="button" class="inbox-control" aria-label="Domiciliarios con pedidos de hoy"
-                title="Domiciliarios con pedidos de hoy" :aria-pressed="quickContactFilter === 'deliverymen'"
-                @click="toggleQuickContactFilter('deliverymen')">
-                <TruckIcon class="size-3.5" aria-hidden="true" />
-              </button>
-              <button type="button" class="inbox-control" aria-label="Proveedores"
-                title="Proveedores" :aria-pressed="quickContactFilter === 'suppliers'"
-                @click="toggleQuickContactFilter('suppliers')">
-                <BuildingStorefrontIcon class="size-3.5" aria-hidden="true" />
-              </button>
+              <div class="inline-flex items-center gap-1.5">
+                <button type="button" class="inbox-control" aria-label="Domiciliarios con pedidos de hoy"
+                  title="Domiciliarios con pedidos de hoy" :aria-pressed="quickContactFilter === 'deliverymen'"
+                  @click="toggleQuickContactFilter('deliverymen')">
+                  <TruckIcon class="size-3.5" aria-hidden="true" />
+                </button>
+                <button type="button" class="inbox-control" aria-label="Proveedores"
+                  title="Proveedores" :aria-pressed="quickContactFilter === 'suppliers'"
+                  @click="toggleQuickContactFilter('suppliers')">
+                  <BuildingStorefrontIcon class="size-3.5" aria-hidden="true" />
+                </button>
+                <button v-if="canConfirmReservations" type="button" class="inbox-control"
+                  title="Enviar la confirmación de las reservas con domicilio de hoy"
+                  aria-haspopup="dialog" :aria-busy="confirmingReservations" @click="openReservationConfirmation">
+                  <CalendarDaysIcon class="size-3.5 shrink-0" aria-hidden="true" />
+                  <span>Confirmar reservas</span>
+                </button>
+              </div>
               <button v-if="inboxFilterCount" type="button" class="inbox-control" aria-label="Restablecer filtros"
                 title="Restablecer filtros" @click="resetInboxFilters">
                 <XMarkIcon class="size-3.5" aria-hidden="true" />
@@ -722,6 +730,16 @@
       <WhatsAppClosedDayReplies v-if="showClosedDayReplies" :key="sessionKey + ':' + selectedBranchId"
         v-model="showClosedDayReplies" :branch-id="selectedBranchId || undefined" @sent="reloadConversations" />
 
+      <BaseDialog v-model="showReservationConfirmation" title="Confirmar reservas" size="sm">
+        <p role="status" class="text-sm text-gray-700">{{ reservationConfirmationSummary }}</p>
+        <details v-if="reservationConfirmationIssues.length" class="mt-3 text-sm text-gray-700">
+          <summary class="cursor-pointer font-medium">Ver reservas pendientes de revisión</summary>
+          <ul class="mt-2 list-disc space-y-1 pl-5">
+            <li v-for="issue in reservationConfirmationIssues" :key="issue.id">#{{ issue.id }} · {{ issue.reason }}</li>
+          </ul>
+        </details>
+      </BaseDialog>
+
       <BaseDialog :model-value="!!quickReplyChoice" title="Cotizar con y sin chicharrón" size="sm"
         :dismissible="!preparingQuickReply" @update:model-value="open => { if (!open) clearQuickReplyPreview() }">
         <form class="space-y-4" @submit.prevent="confirmQuickReplyChoice">
@@ -957,6 +975,7 @@
 
 <script setup lang="ts">
 import { useResizableColumns } from '@/composables/useResizableColumns'
+import { useReservationConfirmations } from '@/composables/useReservationConfirmations'
 import { createOrderSidebarDrafts } from '@/composables/useOrderEditor'
 import { commercialGroup, commercialLabel, conversationTitle, fixedInboxLabelStyles, inboxLabelColor, inboxLabelPalette, operationalContactLabel } from '@/utils/whatsappInbox'
 import { generatePosCreationKey } from '@/utils/posCreationKey'
@@ -979,6 +998,7 @@ import {
   ArrowUturnRightIcon,
   BoltIcon,
   BuildingStorefrontIcon,
+  CalendarDaysIcon,
   ChatBubbleLeftRightIcon,
   ChatBubbleOvalLeftEllipsisIcon,
   ChevronDoubleLeftIcon,
@@ -1237,6 +1257,15 @@ const columnsContainer = ref<HTMLElement>()
 const { leftWidth, rightWidth, resize, step } = useResizableColumns(columnsContainer)
 const showQuickRepliesModal = ref(false)
 const showClosedDayReplies = ref(false)
+const showReservationConfirmation = ref(false)
+const canConfirmReservations = computed(() => ['Admin', 'Superadmin', 'Cashier'].includes(authStore.user?.role ?? ''))
+const { confirmingReservations, reservationConfirmationSummary, reservationConfirmationIssues, confirmTodayReservations } = useReservationConfirmations()
+
+function openReservationConfirmation() {
+  showReservationConfirmation.value = true
+  void confirmTodayReservations()
+}
+
 const showProductChoices = ref(false)
 const loadingProductChoices = ref(false)
 const sendingProductChoices = ref(false)
@@ -3570,6 +3599,7 @@ watch([loadingStatus, () => route.query.orderId, pendingTabOrderId], ([loading, 
 watch(sessionKey, () => {
   clearQuickReplyPreview()
   showClosedDayReplies.value = false
+  showReservationConfirmation.value = false
   showQuickRepliesModal.value = false
   showInboxLabelManager.value = false
   showInboxLabelEditor.value = false
