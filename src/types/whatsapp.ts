@@ -425,6 +425,7 @@ export interface WhatsAppProductSuggestion {
   choiceIndex?: number | null
   auditId?: string | null
   choiceOptions?: { productId: number; name: string }[] | null
+  kitchenNote?: string | null
 }
 
 export type WhatsAppProductSuggestionAction = 'shown' | 'added' | 'options_sent' | 'reply_prepared' | 'reply_sent' | 'reply_edited'
