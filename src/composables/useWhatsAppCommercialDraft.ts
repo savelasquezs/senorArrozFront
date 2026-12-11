@@ -274,12 +274,14 @@ export function useWhatsAppCommercialDraft(conversation: Ref<WhatsAppConversatio
       const verified = data?.messages.find(message => message.messageId === messageId)?.suggestions
         .find(option => option.kind === 'add' && option.productId === productId)
       if (data?.branchId !== branchId || !verified?.name || verified.unitPrice === null
-        || verified.unitPrice !== suggestion.unitPrice || verified.quantity !== suggestion.quantity) {
+        || verified.unitPrice !== suggestion.unitPrice || verified.quantity !== suggestion.quantity
+        || (verified.kitchenNote ?? '') !== (suggestion.kitchenNote ?? '')) {
         throw new Error('La sugerencia o su precio cambió. Revisa la opción actualizada.')
       }
       if (!verified.available) throw new Error('No hay inventario suficiente en la sucursal que prepara.')
       const [item] = appendOrderProducts(current, [{ id: 0, productId, productName: verified.name, productDescription: '',
-        unitPrice: verified.unitPrice, quantity: verified.quantity, discount: 0, notes: '', whatsAppSuggestionMessageId: messageId }])
+        unitPrice: verified.unitPrice, quantity: verified.quantity, discount: 0,
+        notes: verified.kitchenNote ?? '', whatsAppSuggestionMessageId: messageId }])
       editor.recalculateTotals(current)
       try {
         await flush()

@@ -478,7 +478,10 @@
                         <div v-if="suggestion.kind === 'add'" class="wa-suggestion">
                           <span class="flex min-w-0 items-center gap-1" :title="suggestion.name ?? undefined">
                             <ViewfinderCircleIcon class="size-3.5 shrink-0 text-emerald-700" aria-hidden="true" />
-                            <span class="truncate font-semibold">{{ suggestion.name }}<template v-if="suggestion.unitPrice != null"> · ${{ suggestion.unitPrice.toLocaleString('es-CO') }}</template></span>
+                            <span class="min-w-0">
+                              <span class="block truncate font-semibold">{{ suggestion.name }}<template v-if="suggestion.unitPrice != null"> · ${{ suggestion.unitPrice.toLocaleString('es-CO') }}</template></span>
+                              <span v-if="suggestion.kitchenNote" class="block">{{ suggestion.kitchenNote }}</span>
+                            </span>
                           </span>
                           <button type="button"
                             :disabled="isSuggestionApplied(message.id, suggestion) || !suggestion.available || !currentSuggestionState?.canApply || suggestionBranch !== visibleSuggestionBranch"
@@ -711,6 +714,7 @@
           </p>
           <template v-if="preparedProductChoices">
             <p class="text-sm">{{ preparedProductChoices.suggestion.reply }}</p>
+            <p v-if="preparedProductChoices.suggestion.kitchenNote" class="text-sm">{{ preparedProductChoices.suggestion.kitchenNote }}</p>
             <ul aria-label="Opciones para el cliente" class="max-h-60 space-y-2 overflow-y-auto">
               <li v-for="option in preparedProductChoices.suggestion.choiceOptions" :key="option.productId"
                 class="rounded-md border border-gray-300 px-3 py-2 text-sm font-medium dark:border-gray-600">
