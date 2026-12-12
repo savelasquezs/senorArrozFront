@@ -269,9 +269,8 @@
 							</div>
 						</div>
 
-						<!-- Domiciliario: delivery y onsite (onsite puede llevarlo un domiciliario asignado desde caja) -->
 						<div
-							v-if="order.type === 'delivery' || order.type === 'onsite'"
+							v-if="hasOrderDelivery(order) || order.type === 'onsite' || order.deliveryManId != null || order.deliveryManName"
 							class="space-y-2"
 						>
 							<label class="text-xs sm:text-sm font-medium text-gray-700"
@@ -281,12 +280,13 @@
 								class="flex items-center justify-between bg-gray-50 rounded-lg p-2 sm:p-3"
 							>
 								<p class="text-xs sm:text-sm text-gray-900">
-									{{ order.deliveryManName || 'Sin asignar' }}
+									{{ order.deliveryManName || (order.deliveryManId != null ? `#${order.deliveryManId}` : 'Sin asignar') }}
 								</p>
 								<BaseButton
-									v-if="!isDeliveryman"
+									v-if="!isDeliveryman && order.type !== 'reservation'"
 									size="sm"
 									variant="ghost"
+									aria-label="Editar domiciliario"
 									@click="showAssignDeliveryModal = true"
 								>
 									<PencilIcon class="w-4 h-4" />
