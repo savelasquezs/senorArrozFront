@@ -30,6 +30,11 @@ export function orderScheduleError(prepareAt: Date | null, reservedFor: Date | n
 }
 
 type ScheduleTimes = Pick<DraftOrder, 'prepareAt' | 'reservedFor'>
+export function reservationScheduleKey(schedule?: { prepareAt?: string | Date | null; reservedFor?: string | Date | null } | null): string | null {
+    return schedule?.prepareAt && schedule.reservedFor
+        ? `${new Date(schedule.prepareAt).getTime()}:${new Date(schedule.reservedFor).getTime()}` : null
+}
+
 const deliveryInPast = 'La hora de entrega ya pasó.'
 const preparationInPast = 'La hora de preparación ya pasó.'
 

@@ -435,6 +435,12 @@ export interface WhatsAppProductSuggestion {
   auditId?: string | null
   choiceOptions?: { productId: number; name: string }[] | null
   kitchenNote?: string | null
+  reservationSchedule?: WhatsAppReservationSchedule | null
+}
+
+export interface WhatsAppReservationSchedule {
+  reservedFor: string
+  prepareAt: string
 }
 
 export type WhatsAppProductSuggestionAction = 'shown' | 'added' | 'options_sent' | 'reply_prepared' | 'reply_sent' | 'reply_edited'
@@ -457,6 +463,7 @@ export interface WhatsAppProductSuggestionState {
   version: number | null
   canApply: boolean
   takenOrderId?: number | null
+  scheduledReservation?: string | null
   applied: ReadonlySet<string>
 }
 

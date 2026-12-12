@@ -487,7 +487,7 @@
                     </div>
                     <div v-if="!message.hiddenSource && productSuggestions.get(message.id)?.length"
                       v-product-suggestions-visible="productSuggestions.get(message.id)!" class="wa-suggestions" aria-label="Sugerencias de productos">
-                      <template v-for="suggestion in productSuggestions.get(message.id)" :key="suggestion.kind === 'choices' ? 'choices-' + suggestion.choiceIndex : suggestion.productId ?? suggestion.reply">
+                      <template v-for="suggestion in productSuggestions.get(message.id)" :key="suggestion.kind === 'choices' ? 'choices-' + suggestion.choiceIndex : suggestion.productId ?? suggestion.reply ?? suggestion.reservationSchedule?.reservedFor">
                         <div v-if="suggestion.kind === 'add'" class="wa-suggestion">
                           <span class="flex min-w-0 items-center gap-1" :title="suggestion.name ?? undefined">
                             <ViewfinderCircleIcon class="size-3.5 shrink-0 text-emerald-700" aria-hidden="true" />
@@ -511,6 +511,16 @@
                             :disabled="!canSend || sending || sendingProductChoices || !suggestion.available || !(currentSuggestionState?.canApply || currentSuggestionState?.takenOrderId) || suggestionBranch !== visibleSuggestionBranch"
                             @click="openSuggestedProductChoices(message.id, suggestion)">
                             {{ !suggestionBranch ? 'Elige la sucursal' : !suggestion.available ? 'Sin disponibilidad' : suggestion.choiceOptions ? 'Preparar pregunta' : 'Enviar opciones' }}
+                          </button>
+                        </div>
+                        <div v-else-if="suggestion.reservationSchedule" class="wa-suggestion">
+                          <span class="min-w-0">
+                            <span class="block font-semibold">{{ suggestion.name }}</span>
+                            <span class="block">Preparar {{ calendar.formatTime(parseUtcDate(suggestion.reservationSchedule.prepareAt)) }} · Entregar {{ calendar.formatTime(parseUtcDate(suggestion.reservationSchedule.reservedFor)) }}</span>
+                          </span>
+                          <button type="button" :disabled="!currentSuggestionState?.canApply || isSuggestedScheduleApplied(suggestion)"
+                            @click="commercialPanel?.applyReservationSuggestion(message.id, suggestion)">
+                            {{ isSuggestedScheduleApplied(suggestion) ? 'Programada' : currentSuggestionState?.scheduledReservation ? 'Cambiar horario' : 'Programar reserva' }}
                           </button>
                         </div>
                         <div v-else-if="suggestion.reply" class="wa-suggestion">
@@ -1148,6 +1158,7 @@ import { useSignalR } from '@/composables/useSignalR'
 import { useNetworkActivityManager } from '@/composables/useNetworkActivityManager'
 import { createWhatsAppRoutingRefresh } from '@/utils/whatsappRoutingRefresh'
 import { defaultBusinessCalendar as calendar } from '@/utils/datetime'
+import { reservationScheduleKey } from '@/helpers/orderSchedule'
 import type { RefreshContext } from '@/utils/serialRefresh'
 import { WHATSAPP_SIGNALR_HUB_URL } from '@/config/signalr'
 import type {
@@ -1568,6 +1579,7 @@ function setProductSuggestionState(state: WhatsAppProductSuggestionState) {
   const current = panelSuggestionState.value
   if (current?.conversationId === state.conversationId && current.branchId === state.branchId
     && current.version === state.version && current.canApply === state.canApply && current.takenOrderId === state.takenOrderId
+    && current.scheduledReservation === state.scheduledReservation
     && current.applied.size === state.applied.size && [...state.applied].every(key => current.applied.has(key))) return
   panelSuggestionState.value = state
 }
@@ -1581,6 +1593,11 @@ const visibleSuggestionBranch = computed(() => currentSuggestionState.value?.tak
 
 function isSuggestionApplied(messageId: number, suggestion: WhatsAppProductSuggestion) {
   return currentSuggestionState.value?.applied.has(`${messageId}:${suggestion.productId}`) === true
+}
+
+function isSuggestedScheduleApplied(suggestion: WhatsAppProductSuggestion) {
+  const proposed = reservationScheduleKey(suggestion.reservationSchedule)
+  return proposed !== null && proposed === currentSuggestionState.value?.scheduledReservation
 }
 
 async function addProductSuggestion(messageId: number, suggestion: WhatsAppProductSuggestion) {

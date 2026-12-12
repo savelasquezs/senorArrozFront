@@ -10,6 +10,7 @@ import { useBranchContextStore } from '@/store/branchContext'
 import { provideOrderEditor } from './useOrderEditor'
 import { useOrderSubmission } from './useOrderSubmission'
 import { appendOrderProducts, createOrderDraft } from '@/helpers/orderDraft'
+import { orderCreationScheduleError, reservationScheduleKey } from '@/helpers/orderSchedule'
 import type { DraftOrder, Order } from '@/types/order'
 import type { WhatsAppCommercialDraft, WhatsAppConversation, WhatsAppProductChoiceSource, WhatsAppProductSuggestion } from '@/types/whatsapp'
 
@@ -301,6 +302,40 @@ export function useWhatsAppCommercialDraft(conversation: Ref<WhatsAppConversatio
     }
   }
 
+  async function applyReservationSuggestion(messageId: number, suggestion: WhatsAppProductSuggestion, isActive: () => boolean) {
+    const proposed = reservationScheduleKey(suggestion.reservationSchedule)
+    if (!canApplyProductSuggestion.value || !proposed) return
+    addingSuggestion.value = true
+    error.value = ''
+    try {
+      if (!session.value) {
+        await start()
+        await settleDraftReconciliation(isActive)
+      }
+      if (!isActive() || !editable.value || disposed) return
+      await flush()
+      const attempt = session.value?.sessionId
+      const { data } = await whatsappApi.getProductSuggestions(conversationId, [messageId])
+      await settleDraftReconciliation(isActive)
+      if (!isActive() || !owned.value || disposed) return
+      const current = draft.value
+      const verified = data?.messages.find(source => source.messageId === messageId)?.suggestions
+        .find(option => reservationScheduleKey(option.reservationSchedule) === proposed)
+      if (!editable.value || !current || session.value?.sessionId !== attempt || !verified?.reservationSchedule)
+        throw new Error('La fecha sugerida cambió. Vuelve a revisar el mensaje.')
+      if (current.type === 'reservation' && reservationScheduleKey(current) === proposed) return
+      const updated: DraftOrder = { ...current, type: 'reservation', isLater: true,
+        prepareAt: new Date(verified.reservationSchedule.prepareAt), reservedFor: new Date(verified.reservationSchedule.reservedFor) }
+      const invalid = orderCreationScheduleError(updated)
+      if (invalid) throw new Error(invalid)
+      editor.recalculateTotals(updated)
+      await flush()
+      if (verified.auditId) void whatsappApi.recordProductSuggestionActivity(conversationId, 'reply_prepared', [verified.auditId])
+    } finally {
+      addingSuggestion.value = false
+    }
+  }
+
   function finishLoading() {
     loading.value = false
     if (queuedReconciliation && !disposed && auth.user?.id === userId) {
@@ -559,7 +594,7 @@ export function useWhatsAppCommercialDraft(conversation: Ref<WhatsAppConversatio
     retireClean()
     generation++
   })
-  return { editor, session, draft, loading, syncing, error, saveState, commercialStatus, editable, owned, load, start, flush, action, submit, refreshStatus, reconcile, sendAddressChoices, sendProductChoices, canApplyProductSuggestion, addProductSuggestion, resolveDraftAddress }
+  return { editor, session, draft, loading, syncing, error, saveState, commercialStatus, editable, owned, load, start, flush, action, submit, refreshStatus, reconcile, sendAddressChoices, sendProductChoices, canApplyProductSuggestion, addProductSuggestion, applyReservationSuggestion, resolveDraftAddress }
 }
 
 function message(cause: unknown) { return cause instanceof Error ? cause.message : 'No se pudo guardar el pedido. Reintenta.' }
