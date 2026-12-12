@@ -1,4 +1,5 @@
 import type { WhatsAppMessage } from '@/types/whatsapp'
+import { whatsAppSuggestionText } from './whatsappSuggestionText'
 
 export interface WhatsAppCustomerAddress {
   messageId: number
@@ -17,21 +18,18 @@ const recipientName = /\b(?:recibe|recibir[áa]|a nombre de|(?:mi\s+)?nombre(?:\
 const unitPattern = /\b(?<unit>piso|apto\.?|apartamento)\s*(?:es\s+(?:el\s+)?)?[:#-]?\s*(?<number>\d{1,6}[a-z]?|[a-z]\d{1,6})\b|\b(?<ordinal>primer[oa]?|segund[oa]|tercer[oa]?|cuart[oa]|quint[oa]|\d{1,2}(?:er|ro|do|to|[°º]))\s+piso\b/gi
 const ordinals = ['primer', 'segund', 'tercer', 'cuart', 'quint']
 
-function isCustomerText(message: WhatsAppMessage) {
-  return message.direction === 'inbound' && message.type === 'text' && !message.hiddenSource && !message.isHistorical
-}
-
 export function findWhatsAppCustomerAddress(messages: readonly WhatsAppMessage[], now: number): WhatsAppCustomerAddress | undefined {
   for (const message of messages.slice(-12).reverse()) {
-    if (!isCustomerText(message)) continue
+    const text = whatsAppSuggestionText(message)
+    if (!text) continue
     if (now - Date.parse(message.timestamp) > 24 * 60 * 60 * 1000) break
-    const addresses = [...message.textBody.matchAll(streetAddress)]
+    const addresses = [...text.matchAll(streetAddress)]
     if (!addresses.length) continue
-    if (addresses.length !== 1 || /\b(?:no\s+es|no\s+era|direcci[oó]n anterior)\b/i.test(message.textBody)) return
+    if (addresses.length !== 1 || /\b(?:no\s+es|no\s+era|direcci[oó]n anterior)\b/i.test(text)) return
     const match = addresses[0]!
-    const suffix = message.textBody.slice(match.index! + match[0].length)
+    const suffix = text.slice(match.index! + match[0].length)
     const neighborhood = suffix.match(/^[,;\s]*(barrio\s+[^,.;\r\n]+)/i)?.[1]?.split(/\b(?:piso|apto|apartamento|torre)\b/i)[0]?.trim()
-    const recipient = message.textBody.replace(match[0], '.').match(recipientName)?.[1]?.trim()
+    const recipient = text.replace(match[0], '.').match(recipientName)?.[1]?.trim()
     return { messageId: message.id, address: match[0], neighborhood, recipient }
   }
 }
@@ -59,10 +57,10 @@ export function findWhatsAppAddressComplement(messages: readonly WhatsAppMessage
   const recent = messages.slice(-12)
   const start = recent.findIndex(message => message.id === fromMessageId)
   for (const message of recent.slice(Math.max(start, 0)).reverse()) {
-    if (!isCustomerText(message)) continue
+    const text = whatsAppSuggestionText(message)
+    if (!text) continue
     const at = Date.parse(message.timestamp)
     if (!Number.isFinite(at) || now - at > 24 * 60 * 60 * 1000 || latest && latest - at > 3 * 60 * 1000) break
-    const text = message.textBody
     if (/\b(?:no\s+es|no\s+era|anterior|equivoqu[eé]|en\s+vez)\b/i.test(text)) break
     const found = readUnits(text)
     if (!found.length) {

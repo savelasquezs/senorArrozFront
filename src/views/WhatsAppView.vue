@@ -467,6 +467,19 @@
                           </template>
                         </span>
                       </component>
+                      <div v-if="!message.hiddenSource && message.direction === 'inbound' && message.type === 'audio'" class="wa-transcription">
+                        <details v-if="message.audioTranscription?.status === 'completed' && message.audioTranscription.text">
+                          <summary>Transcripción</summary>
+                          <p class="mt-1 whitespace-pre-wrap break-words">{{ message.audioTranscription.text }}</p>
+                        </details>
+                        <p v-else-if="message.audioTranscription?.status === 'pending' || message.audioTranscription?.status === 'processing'"
+                          role="status">Transcribiendo audio…</p>
+                        <button v-else-if="message.mediaUrl && ownsConversation && !message.isHistorical" type="button"
+                          :disabled="transcriptionRequests.has(message.id)" @click="transcribeAudio(message)">
+                          {{ message.audioTranscription?.status === 'failed' ? 'Reintentar transcripción' : 'Transcribir audio' }}
+                        </button>
+                        <p v-else-if="message.audioTranscription?.status === 'failed'">Transcripción no disponible.</p>
+                      </div>
                       <div v-if="!message.hiddenSource && (message.customerReaction || message.businessReaction)" class="wa-reactions" aria-label="Reacciones">
                         <span v-if="message.customerReaction" :key="`customer-${message.customerReaction}`" class="wa-reaction" title="Reacción del cliente">{{ message.customerReaction }}</span>
                         <span v-if="message.businessReaction" :key="`business-${message.businessReaction}`" class="wa-reaction" title="Reacción de Señor Arroz">{{ message.businessReaction }}</span>
@@ -745,7 +758,7 @@
             <WhatsAppOrderPanel v-show="!operationalContact || showingCustomerOrder" ref="commercialPanel" :key="`${authStore.user?.id}:${selectedConversation.id}`" :conversation="selectedConversation" :business-day="todayInChat" :initial-draft="prefetchedDraft"
               :controls-target="!operationalContact || showingCustomerOrder ? commercialControlsTarget : null" :save-target="!operationalContact || showingCustomerOrder ? commercialSaveTarget : null"
               :can-send-choices="canSend" :finishing-attention="finishingAttention" :sidebar-drafts="sidebarDrafts"
-              :latest-address-message-id="latestAddressMessageId"
+              :address-message-context="addressMessageContext"
               @change="commercialChanged" @draft-message="draftOrderMessage" @addresses-sent="addressesSent" @view-chat="viewSidebarChat"
               @link-address-customer="linkAddressCustomer"
               @contact-deliveryman="openOrderDeliverymanContact"
@@ -1061,6 +1074,7 @@ import WhatsAppContactAvatar from '@/components/whatsapp/WhatsAppContactAvatar.v
 import WhatsAppConversationStarter from '@/components/whatsapp/WhatsAppConversationStarter.vue'
 import type { WhatsAppCommercialDraft } from '@/types/whatsapp'
 import { addressAdditionalInfoLimit, findWhatsAppAddressComplement, findWhatsAppCustomerAddress, mergeWhatsAppAddressComplement, type WhatsAppCustomerAddressPrefill } from '@/helpers/whatsappAddressComplement'
+import { whatsAppSuggestionText } from '@/helpers/whatsappSuggestionText'
 
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -1478,13 +1492,27 @@ function openCustomerForm(prefill: WhatsAppCustomerAddressPrefill) {
   contextPanelCollapsed.value = false
   mobilePane.value = 'order'
 }
-const latestAddressMessageId = computed(() => {
-  const messages = currentMessages.value
-  for (let index = messages.length - 1; index >= 0; index--) {
-    const message = messages[index]!
-    if (message.direction === 'inbound' && message.type === 'text' && !message.hiddenSource && !message.isHistorical) return message.id
+const addressMessageContext = computed(() => currentMessages.value.filter(whatsAppSuggestionText).slice(-25)
+  .map(message => message.id).join(','))
+const transcriptionRequests = ref(new Set<number>())
+async function transcribeAudio(message: WhatsAppMessage) {
+  if (!ownsConversation.value || selectedConversation.value?.id !== message.conversationId || transcriptionRequests.value.has(message.id)) return
+  const session = sessionKey.value
+  transcriptionRequests.value.add(message.id)
+  try {
+    const { data } = await whatsappApi.queueAudioTranscription(message.conversationId, message.id)
+    if (data && sessionKey.value === session) {
+      const current = whatsappStore.messages[data.conversationId]?.find(item => item.id === data.id)
+      if (!current?.hiddenSource && current?.audioTranscription?.status !== 'completed')
+        whatsappStore.upsertMessage(data.conversationId, data)
+    }
+  } catch (cause) {
+    if (sessionKey.value === session) showError('Transcripción', cause instanceof Error ? cause.message : 'No se pudo transcribir el audio.')
+  } finally {
+    transcriptionRequests.value.delete(message.id)
   }
-})
+}
+
 const textQueue = useWhatsAppTextQueue(
   computed(() => authStore.user ? sessionKey.value : ''),
   id => whatsappStore.messages[id] ?? [],
@@ -4218,6 +4246,13 @@ watch(() => selectedConversation.value?.id, id => {
   animation: wa-reaction-in 150ms ease both;
 }
 .wa-suggestions { display: grid; gap: .25rem; min-width: 0; }
+.wa-transcription {
+  color: var(--wa-muted); font-size: .75rem; margin-top: .25rem;
+}
+.wa-transcription summary, .wa-transcription button {
+  color: var(--wa-focus); cursor: pointer; font-weight: 600;
+}
+.wa-transcription button:disabled { opacity: .65; cursor: default; }
 .wa-suggestion {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .375rem;
   min-width: 0; min-height: 1.75rem; padding: .125rem .3125rem; border: 1px solid var(--wa-outgoing-line);

@@ -344,6 +344,10 @@ class WhatsAppApi extends BaseApi {
     return this.manualPost<WhatsAppMessage>(`/whatsapp/conversations/${conversationId}/messages`, { text, replyToMessageId })
   }
 
+  queueAudioTranscription(conversationId: number, messageId: number) {
+    return this.post<ApiResponse<WhatsAppMessage>>(`/whatsapp/conversations/${conversationId}/messages/${messageId}/audio-transcription`, {})
+  }
+
   reactToMessage(conversationId: number, messageId: number, emoji: string) {
     return this.manualPost<WhatsAppMessage>(`/whatsapp/conversations/${conversationId}/messages/${messageId}/reaction`, { emoji })
   }

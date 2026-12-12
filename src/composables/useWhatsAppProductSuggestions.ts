@@ -1,5 +1,6 @@
 import { computed, onScopeDispose, shallowRef, watch, type ObjectDirective, type Ref } from 'vue'
 import { whatsappApi } from '@/services/MainAPI/whatsappApi'
+import { whatsAppSuggestionText } from '@/helpers/whatsappSuggestionText'
 import type { WhatsAppMessage, WhatsAppProductSuggestion, WhatsAppProductSuggestions } from '@/types/whatsapp'
 
 export function useWhatsAppProductSuggestions(
@@ -10,10 +11,9 @@ export function useWhatsAppProductSuggestions(
 ) {
   const result = shallowRef<WhatsAppProductSuggestions | null>(null)
   const recent = computed(() => messages.value
-    .filter(message => message.direction === 'inbound' && message.type === 'text' && !message.isHistorical
-      && !message.hiddenSource && !message.draftProductApplied && message.textBody?.trim())
+    .filter(message => !message.draftProductApplied && whatsAppSuggestionText(message))
     .slice(-10))
-  const signature = computed(() => JSON.stringify(recent.value.map(message => [message.id, message.textBody])))
+  const signature = computed(() => JSON.stringify(recent.value.map(message => [message.id, whatsAppSuggestionText(message)])))
   const byMessage = computed(() => new Map(result.value?.messages.map(row => [row.messageId, row.suggestions])))
   let controller: AbortController | undefined
   const shown = new Set<string>()
