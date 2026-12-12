@@ -93,6 +93,7 @@
                 <AddressSelector :customer-id="props.selectedCustomer.id"
                     :branch-id="props.selectedCustomer.branchId" :operation-branch-id="props.operationBranchId"
                     :selected-address="props.selectedAddress?.id || undefined" :mode="props.mode" :compact="compact"
+                    :auto-select-single="!props.whatsappContact"
                     @address-selected="handleAddressSelected" />
             </div>
         </div>

@@ -109,11 +109,12 @@ import { whatsappApi } from '@/services/MainAPI/whatsappApi'
 import { useOrdersDataStore } from '@/store/ordersData'
 import { defaultBusinessCalendar } from '@/utils/datetime'
 import { isCommercialOrderToday } from '@/utils/whatsappInbox'
+import type { WhatsAppCustomerAddressPrefill } from '@/helpers/whatsappAddressComplement'
 import type { OrderDetailView } from '@/types/order'
 import type { Customer } from '@/types/customer'
-import type { WhatsAppCommercialDraft, WhatsAppCommercialOrder, WhatsAppConversation, WhatsAppMessage, WhatsAppProductSuggestion, WhatsAppProductSuggestionState } from '@/types/whatsapp'
+import type { WhatsAppCommercialDraft, WhatsAppCommercialOrder, WhatsAppConversation, WhatsAppDraftAddressSuggestion, WhatsAppMessage, WhatsAppProductSuggestion, WhatsAppProductSuggestionState } from '@/types/whatsapp'
 
-const props = defineProps<{ conversation: WhatsAppConversation; businessDay?: string; initialDraft?: Promise<WhatsAppCommercialDraft | null | undefined>; controlsTarget?: HTMLElement | null; saveTarget?: HTMLElement | null; canSendChoices?: boolean; finishingAttention?: boolean; sidebarDrafts?: OrderSidebarDrafts }>()
+const props = defineProps<{ conversation: WhatsAppConversation; businessDay?: string; initialDraft?: Promise<WhatsAppCommercialDraft | null | undefined>; controlsTarget?: HTMLElement | null; saveTarget?: HTMLElement | null; canSendChoices?: boolean; finishingAttention?: boolean; sidebarDrafts?: OrderSidebarDrafts; latestAddressMessageId?: number }>()
 const OrderDetailContent = defineAsyncComponent(() => import('@/components/orders/OrderDetailContent.vue'))
 const ordersDataStore = useOrdersDataStore()
 const emit = defineEmits<{
@@ -125,7 +126,7 @@ const emit = defineEmits<{
   'product-suggestion-state': [state: WhatsAppProductSuggestionState]
   'view-chat': []
 }>()
-const { editor, session, draft, loading, syncing, error, saveState, commercialStatus, editable, owned, load, start, flush, action, refreshStatus, reconcile, sendAddressChoices, sendProductChoices, canApplyProductSuggestion, addProductSuggestion } = useWhatsAppCommercialDraft(toRef(props, 'conversation'), props.initialDraft, async () => {
+const { editor, session, draft, loading, syncing, error, saveState, commercialStatus, editable, owned, load, start, flush, action, refreshStatus, reconcile, sendAddressChoices, sendProductChoices, canApplyProductSuggestion, addProductSuggestion, resolveDraftAddress } = useWhatsAppCommercialDraft(toRef(props, 'conversation'), props.initialDraft, async () => {
   await orderLookup
   return active.value && ordersReady.value && !ordersError.value && !pendingReservations.value.length
 })
@@ -134,6 +135,11 @@ const sidebarForm = ref<OrderSidebarFormKind | null>(null)
 const sidebarFormSaving = ref(false)
 const discarding = ref(false)
 const orderEditorDisabled = computed(() => !editable.value || !!props.finishingAttention || discarding.value)
+const customerAddressPrefill = ref<WhatsAppCustomerAddressPrefill | null>(null)
+const customerAddressInfo = ref('')
+watch(() => session.value?.sessionId, () => { customerAddressInfo.value = '' })
+const canAddCustomerAddress = computed(() => editable.value && !orderEditorDisabled.value && !props.conversation.customerId
+  && draft.value?.type === 'delivery' && !draft.value.customerId)
 provide(orderSidebarFormKey, {
   target: sidebarFormTarget,
   orderId: computed(() => draft.value ? `${props.conversation.id}:${draft.value.tabId}` : null),
@@ -141,6 +147,8 @@ provide(orderSidebarFormKey, {
   open: sidebarForm,
   saving: sidebarFormSaving,
   drafts: props.sidebarDrafts ?? reactive(createOrderSidebarDrafts()),
+  customerAddressInfo,
+  customerAddressPrefill,
   viewChat: () => emit('view-chat'),
 })
 const hasDraftProducts = computed(() => session.value?.status === 'active' && !!draft.value?.orderItems.length)
@@ -159,6 +167,16 @@ defineExpose({
   reconcile: () => Promise.all([run(() => reconcile(true)), loadOrders()]), loadOrders, sendProductChoices,
   applyProductSuggestion: (messageId: number, suggestion: WhatsAppProductSuggestion) =>
     run(() => addProductSuggestion(messageId, suggestion, () => active.value)),
+  get addressSuggestion() { return addressContext.value ? addressSuggestion.value : undefined },
+  get canEditAddressSuggestion() { return !!addressContext.value && editable.value && !addressBusy.value },
+  saveAddressComplement,
+  canAddCustomerAddress,
+  customerAddressInfo,
+  prefillCustomerAddress(prefill: WhatsAppCustomerAddressPrefill) {
+    if (!canAddCustomerAddress.value) return false
+    customerAddressPrefill.value = { ...prefill }
+    return true
+  },
 })
 const productSuggestionState = computed<WhatsAppProductSuggestionState>(() => ({
   conversationId: props.conversation.id,
@@ -288,6 +306,52 @@ async function showManagedOrder(id: number) {
 let statusTimer: ReturnType<typeof setInterval> | undefined
 let statusRunning = false
 const active = ref(true)
+const addressSuggestion = ref<WhatsAppDraftAddressSuggestion>()
+const addressBusy = ref(false)
+const addressContext = computed(() => {
+  const order = draft.value
+  if (!active.value || !owned.value || !showEditor.value || props.finishingAttention || !props.latestAddressMessageId
+    || !props.conversation.customerId || order?.customerId !== props.conversation.customerId || order.type !== 'delivery'
+    || !order.branchId || session.value?.checkoutId) return ''
+  return [session.value?.sessionId, props.conversation.attentionRevision, order.customerId, order.branchId, props.latestAddressMessageId, order.addressId].join(':')
+})
+let lastAddressContext = ''
+watch([addressContext, editable, saveState, addressBusy], async ([key, canEdit, status, busy]) => {
+  if (!key) {
+    addressSuggestion.value = undefined
+    lastAddressContext = ''
+    return
+  }
+  if (!canEdit || status !== 'saved' || busy || key === lastAddressContext) return
+  lastAddressContext = key
+  addressSuggestion.value = undefined
+  addressBusy.value = true
+  try {
+    const suggestion = await resolveDraftAddress()
+    const nextKey = addressContext.value
+    if (nextKey === key || suggestion?.draft && nextKey.slice(0, nextKey.lastIndexOf(':')) === key.slice(0, key.lastIndexOf(':'))
+      && draft.value?.addressId === suggestion.draft.order.addressId) {
+      addressSuggestion.value = suggestion
+      lastAddressContext = nextKey
+    }
+  } catch (cause) {
+    if ((cause as { status?: number }).status === 409) await reconcile(true).catch(() => {})
+  } finally {
+    addressBusy.value = false
+  }
+})
+async function saveAddressComplement(id: number, text: string) {
+  if (id !== addressSuggestion.value?.complementMessageId || !text || !addressContext.value || !editable.value || addressBusy.value) return false
+  addressBusy.value = true
+  try {
+    const suggestion = await resolveDraftAddress({ complementMessageId: id, complement: text })
+    if (!suggestion) return false
+    addressSuggestion.value = suggestion
+    return true
+  } finally {
+    addressBusy.value = false
+  }
+}
 watch(() => [session.value?.sessionId, session.value?.confirmationStatus, active.value] as const, () => {
   clearInterval(statusTimer)
   statusTimer = undefined

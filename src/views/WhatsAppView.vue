@@ -507,6 +507,54 @@
                         </div>
                       </template>
                     </div>
+                    <div v-if="offeredCustomerAddress?.messageId === message.id" class="wa-suggestions" aria-label="Sugerencia de dirección">
+                      <div class="wa-suggestion" data-test="customer-address-suggestion">
+                        <span>{{ offeredCustomerAddress.address }}</span>
+                        <div class="flex flex-wrap justify-end gap-1">
+                          <button type="button" @click="openCustomerWithAddress">Agregar dirección</button>
+                          <button v-if="canSend && canAskCustomerAddressComplement" type="button"
+                            :disabled="sending || sendingProductChoices || addressQuestionQueued"
+                            @click="sendAddressComplementQuestion(message.conversationId, message.id)">Preguntar piso o apartamento</button>
+                        </div>
+                      </div>
+                    </div>
+                    <div v-if="offeredCustomerComplement?.messageId === message.id"
+                      class="wa-suggestions" aria-label="Sugerencia de complemento de dirección">
+                      <div class="wa-suggestion" data-test="customer-address-complement-suggestion">
+                        <span>{{ offeredCustomerComplement.text }}</span>
+                        <button type="button" :disabled="!offeredCustomerComplement.canApply"
+                          @click="openCustomerWithComplement">Agregar a información adicional</button>
+                        <p v-if="!offeredCustomerComplement.canApply" class="col-span-2 text-amber-800">
+                          Reduce la información adicional para agregar estos datos.
+                        </p>
+                      </div>
+                    </div>
+                    <div v-if="!message.hiddenSource && addressSuggestion?.messageId === message.id"
+                      class="wa-suggestions" aria-label="Sugerencia de dirección">
+                      <div class="wa-suggestion" data-test="address-suggestion">
+                        <template v-if="addressSuggestion.complement">
+                          <input v-if="editingAddressMessageId === message.id" :id="`address-complement-${message.id}`"
+                            v-model="addressComplementText" aria-label="Complemento" maxlength="150"
+                            class="min-w-0 w-full rounded border border-[var(--wa-input-line)] bg-[var(--wa-panel)] px-1.5 py-0.5"
+                            @keydown.enter.prevent="saveAddressComplement(message.id)" />
+                          <span v-else>Agregar a la dirección · {{ addressSuggestion.complement }}</span>
+                          <div class="flex flex-wrap justify-end gap-1">
+                            <button type="button" :disabled="!commercialPanel?.canEditAddressSuggestion || editingAddressMessageId === message.id && !addressComplementText.trim()"
+                              @click="saveAddressComplement(message.id)">Guardar</button>
+                            <button v-if="editingAddressMessageId === message.id" type="button" :disabled="!commercialPanel?.canEditAddressSuggestion"
+                              @click="editingAddressMessageId = null">Cancelar</button>
+                            <button v-else type="button" :disabled="!commercialPanel?.canEditAddressSuggestion"
+                              @click="editAddressComplement(message.id)">Editar</button>
+                          </div>
+                          <p v-if="addressComplementError" class="col-span-2 text-red-700" role="alert">{{ addressComplementError }}</p>
+                        </template>
+                        <template v-else>
+                          <span>Dirección guardada</span>
+                          <button type="button" :disabled="!commercialPanel?.canEditAddressSuggestion || sending || sendingProductChoices || addressQuestionQueued"
+                            @click="sendAddressComplementQuestion(message.conversationId, message.id)">Preguntar piso o apartamento</button>
+                        </template>
+                      </div>
+                    </div>
                   </div>
                 </div>
                 </template>
@@ -697,6 +745,7 @@
             <WhatsAppOrderPanel v-show="!operationalContact || showingCustomerOrder" ref="commercialPanel" :key="`${authStore.user?.id}:${selectedConversation.id}`" :conversation="selectedConversation" :business-day="todayInChat" :initial-draft="prefetchedDraft"
               :controls-target="!operationalContact || showingCustomerOrder ? commercialControlsTarget : null" :save-target="!operationalContact || showingCustomerOrder ? commercialSaveTarget : null"
               :can-send-choices="canSend" :finishing-attention="finishingAttention" :sidebar-drafts="sidebarDrafts"
+              :latest-address-message-id="latestAddressMessageId"
               @change="commercialChanged" @draft-message="draftOrderMessage" @addresses-sent="addressesSent" @view-chat="viewSidebarChat"
               @link-address-customer="linkAddressCustomer"
               @contact-deliveryman="openOrderDeliverymanContact"
@@ -1011,6 +1060,7 @@ import WhatsAppVoiceMessage from '@/components/whatsapp/WhatsAppVoiceMessage.vue
 import WhatsAppContactAvatar from '@/components/whatsapp/WhatsAppContactAvatar.vue'
 import WhatsAppConversationStarter from '@/components/whatsapp/WhatsAppConversationStarter.vue'
 import type { WhatsAppCommercialDraft } from '@/types/whatsapp'
+import { addressAdditionalInfoLimit, findWhatsAppAddressComplement, findWhatsAppCustomerAddress, mergeWhatsAppAddressComplement, type WhatsAppCustomerAddressPrefill } from '@/helpers/whatsappAddressComplement'
 
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -1174,6 +1224,18 @@ watch(editorScope, () => { sidebarDrafts.value = createOrderSidebarDrafts() }, {
 const initialDraft = shallowRef<{ id: number; scope: string; request: Promise<WhatsAppCommercialDraft | null | undefined> } | null>(null)
 const prefetchedDraft = computed(() => initialDraft.value?.id === selectedConversation.value?.id && initialDraft.value?.scope === editorScope.value ? initialDraft.value?.request : undefined)
 const commercialPanel = ref<InstanceType<typeof WhatsAppOrderPanel> | null>(null)
+const addressComplementQuestion = '¿Qué piso o apartamento es?'
+const addressSuggestion = computed(() => {
+  const suggestion = commercialPanel.value?.addressSuggestion
+  if (suggestion?.complement || suggestion?.canAskComplement && canSend.value) return suggestion
+})
+const editingAddressMessageId = ref<number | null>(null)
+const addressComplementText = ref('')
+const addressComplementError = ref('')
+watch(() => addressSuggestion.value?.messageId, () => {
+  editingAddressMessageId.value = null
+  addressComplementError.value = ''
+})
 const sidebarFormLabel = computed(() => {
   switch (commercialPanel.value?.sidebarForm) {
     case 'address': return 'Retomar dirección'
@@ -1388,6 +1450,41 @@ const inboxTools = computed(() => [
 const currentMessages = computed<WhatsAppMessage[]>(() =>
   selectedConversation.value ? (whatsappStore.messages[selectedConversation.value.id] ?? []) : []
 )
+const detectedCustomerAddress = computed(() => findWhatsAppCustomerAddress(currentMessages.value, clockNow.value))
+const customerAddressComplement = computed(() => findWhatsAppAddressComplement(
+  currentMessages.value, clockNow.value, detectedCustomerAddress.value?.messageId,
+))
+const offeredCustomerAddress = computed(() => commercialPanel.value?.canAddCustomerAddress
+  ? detectedCustomerAddress.value : undefined)
+const offeredCustomerComplement = computed(() => {
+  const supplement = customerAddressComplement.value
+  const panel = commercialPanel.value
+  if (!supplement || !panel?.canAddCustomerAddress) return
+  const info = panel.customerAddressInfo?.trim() ?? ''
+  const merged = mergeWhatsAppAddressComplement(info, supplement.text)
+  if (merged !== info) return { ...supplement, canApply: merged.length <= addressAdditionalInfoLimit }
+})
+const canAskCustomerAddressComplement = computed(() => !!offeredCustomerAddress.value && !customerAddressComplement.value)
+function openCustomerWithAddress() {
+  const address = offeredCustomerAddress.value
+  if (address) openCustomerForm({ address })
+}
+function openCustomerWithComplement() {
+  const supplement = offeredCustomerComplement.value
+  if (supplement?.canApply) openCustomerForm({ address: detectedCustomerAddress.value, complement: supplement.text })
+}
+function openCustomerForm(prefill: WhatsAppCustomerAddressPrefill) {
+  if (!commercialPanel.value?.prefillCustomerAddress(prefill)) return
+  contextPanelCollapsed.value = false
+  mobilePane.value = 'order'
+}
+const latestAddressMessageId = computed(() => {
+  const messages = currentMessages.value
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index]!
+    if (message.direction === 'inbound' && message.type === 'text' && !message.hiddenSource && !message.isHistorical) return message.id
+  }
+})
 const textQueue = useWhatsAppTextQueue(
   computed(() => authStore.user ? sessionKey.value : ''),
   id => whatsappStore.messages[id] ?? [],
@@ -1399,6 +1496,7 @@ const queuedTextEnabled = computed(() => {
   return !!lineId && whatsappStore.status?.queuedTextLineIds?.includes(lineId) === true
 })
 const pendingTextMessages = computed(() => textQueue.entries.value.filter(item => item.conversationId === selectedConversation.value?.id))
+const addressQuestionQueued = computed(() => pendingTextMessages.value.some(message => message.text === addressComplementQuestion))
 const previewedContact = computed(() => {
   const selection = contactPreview.value
   if (!selection) return null
@@ -2821,6 +2919,59 @@ async function removeQuickReply(reply: WhatsAppQuickReply) {
     if (editingQuickReply.value?.id === reply.id) resetQuickReplyForm()
   } catch (error: any) {
     quickReplyError.value = error.message || 'No se pudo eliminar la respuesta rápida.'
+  }
+}
+
+async function sendAddressComplementQuestion(conversationId: number, messageId: number) {
+  const suggestion = addressSuggestion.value
+  const savedAddress = suggestion?.messageId === messageId && suggestion.canAskComplement && commercialPanel.value?.canEditAddressSuggestion
+  const newAddress = offeredCustomerAddress.value?.messageId === messageId && canAskCustomerAddressComplement.value
+  if (selectedConversation.value?.id !== conversationId || !canSend.value || (!savedAddress && !newAddress)
+    || sending.value || sendingProductChoices.value || addressQuestionQueued.value) return
+  sendError.value = ''
+  if (queuedTextEnabled.value) {
+    textQueue.enqueue({ conversationId, text: addressComplementQuestion })
+    void scrollToBottom()
+    return
+  }
+  const session = sessionKey.value
+  const isSameChat = () => viewActive && sessionKey.value === session && selectedConversation.value?.id === conversationId
+  sending.value = true
+  try {
+    await whatsappStore.sendMessage(conversationId, addressComplementQuestion)
+  } catch (cause) {
+    if (isSameChat()) sendError.value = cause instanceof Error ? cause.message : 'No se pudo enviar la pregunta.'
+    return
+  } finally {
+    sending.value = false
+  }
+  if (isSameChat()) await scrollToBottom()
+}
+
+async function editAddressComplement(messageId: number) {
+  addressComplementText.value = addressSuggestion.value?.complement ?? ''
+  addressComplementError.value = ''
+  editingAddressMessageId.value = messageId
+  await nextTick()
+  const input = document.getElementById(`address-complement-${messageId}`)
+  if (input instanceof HTMLInputElement) {
+    input.focus()
+    input.select()
+  }
+}
+
+async function saveAddressComplement(messageId: number) {
+  const suggestion = addressSuggestion.value
+  const panel = commercialPanel.value
+  if (suggestion?.complementMessageId !== messageId || !panel?.canEditAddressSuggestion) return
+  const complement = (editingAddressMessageId.value === messageId ? addressComplementText.value : suggestion.complement)?.trim()
+  if (!complement) return
+  addressComplementError.value = ''
+  try {
+    if (await panel.saveAddressComplement(messageId, complement)) editingAddressMessageId.value = null
+  } catch (cause) {
+    if (addressSuggestion.value?.messageId === messageId)
+      addressComplementError.value = cause instanceof Error ? cause.message : 'No se pudo guardar el complemento.'
   }
 }
 

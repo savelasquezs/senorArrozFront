@@ -406,6 +406,14 @@ export interface WhatsAppMessage {
   aiProcessing?: WhatsAppAiProcessing | null
 }
 
+export interface WhatsAppDraftAddressSuggestion {
+  draft: WhatsAppCommercialDraft | null
+  canAskComplement: boolean
+  complement: string | null
+  complementMessageId: number | null
+  messageId: number | null
+}
+
 export interface WhatsAppProductChoiceGroup {
   id: number
   name: string

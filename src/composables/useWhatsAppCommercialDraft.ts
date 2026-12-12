@@ -503,6 +503,21 @@ export function useWhatsAppCommercialDraft(conversation: Ref<WhatsAppConversatio
       throw new Error(saveState.value === 'error' && error.value ? error.value : notReady)
   }
 
+  async function resolveDraftAddress(selection?: { complementMessageId: number; complement: string }) {
+    if (!editable.value) return
+    await saveForAction('Espera a que se guarde el pedido.')
+    const request = versions()
+    syncing.value = true
+    try {
+      const suggestion = (await whatsappApi.resolveDraftAddress(conversationId, { ...request, ...selection })).data
+      if (disposed || auth.user?.id !== userId || !owned.value || conversation.value.attentionRevision !== request.attentionVersion) return
+      if (suggestion?.draft) await apply(suggestion.draft)
+      return suggestion
+    } finally {
+      syncing.value = false
+    }
+  }
+
   async function submit(_draft: DraftOrder): Promise<Order> {
     await saveForAction('Revisa el estado de guardado y la atención antes de confirmar.')
     const request = versions()
@@ -544,7 +559,7 @@ export function useWhatsAppCommercialDraft(conversation: Ref<WhatsAppConversatio
     retireClean()
     generation++
   })
-  return { editor, session, draft, loading, syncing, error, saveState, commercialStatus, editable, owned, load, start, flush, action, submit, refreshStatus, reconcile, sendAddressChoices, sendProductChoices, canApplyProductSuggestion, addProductSuggestion }
+  return { editor, session, draft, loading, syncing, error, saveState, commercialStatus, editable, owned, load, start, flush, action, submit, refreshStatus, reconcile, sendAddressChoices, sendProductChoices, canApplyProductSuggestion, addProductSuggestion, resolveDraftAddress }
 }
 
 function message(cause: unknown) { return cause instanceof Error ? cause.message : 'No se pudo guardar el pedido. Reintenta.' }
