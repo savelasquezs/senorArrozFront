@@ -37,6 +37,14 @@
           <input v-model="form.shiftMondayHoliday" type="checkbox" class="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500" /> Pasar al martes cuando el lunes sea festivo
         </label>
         <BaseInput v-model="form.condition" label="Condición (opcional)" :maxlength="500" placeholder="Por ejemplo: solamente cuando se necesite apoyo" />
+        <div>
+          <BaseSelect v-model="form.supplierIds" label="Proveedores vinculados" placeholder="Seleccionar proveedores"
+            :options="supplierChoices" :disabled="!supplierOptions || busy" multiple inline-dropdown />
+          <p v-if="supplierError" role="alert" class="mt-1 text-xs text-red-700">
+            {{ supplierError }} <button type="button" class="underline" @click="loadSuppliers">Reintentar</button>
+          </p>
+          <p v-else-if="!supplierOptions" role="status" class="mt-1 text-xs text-slate-500">Cargando proveedores…</p>
+        </div>
         <BaseInput v-model="form.manualPath" label="Enlace al procedimiento del manual" :maxlength="250" placeholder="/operacion/cajero/..." />
         <div class="grid items-end gap-4 sm:grid-cols-2">
           <BaseInput v-model.number="form.sortOrder" type="number" label="Orden en la lista" :min="0" :max="1000" />
@@ -68,16 +76,24 @@ import BaseSelect from '@/components/ui/BaseSelect.vue'
 import { useBranchContextStore } from '@/store/branchContext'
 import { useDialog } from '@/composables/useDialog'
 import { operationalChecklistApi as api } from '@/services/MainAPI/operationalChecklistApi'
-import type { ReminderDefinition, ReminderInput, ReminderSyncResult } from '@/types/operationalChecklist'
+import { supplierApi } from '@/services/MainAPI/supplierApi'
+import type { ReminderSupplier, ReminderDefinition, ReminderInput, ReminderSyncResult } from '@/types/operationalChecklist'
 const props = defineProps<{ modelValue: boolean; branchId: number; branchName: string }>()
 const emit = defineEmits<{ 'update:modelValue': [boolean]; changed: [] }>()
 const branches = useBranchContextStore(), { confirmDialog } = useDialog()
 const definitions = ref<ReminderDefinition[]>([]), editing = ref(false), loading = ref(false), busy = ref(false), error = ref('')
 const syncResult = ref<ReminderSyncResult | null>(null), initial = ref('')
+const supplierOptions = ref<ReminderSupplier[] | null>(null), supplierError = ref('')
 let generation = 0
 const dirtySource = `operational-reminders:${props.branchId}`
-const empty = (): ReminderInput => ({ id: null, title: '', description: '', condition: '', period: 'morning', daysOfWeek: [0, 1, 2, 4, 5, 6], shiftMondayHoliday: false, responsible: 'cashier', manualPath: '/operacion/responsable-caja', sortOrder: definitions.value.length + 1, isActive: true, expectedRevision: 0 })
+const empty = (): ReminderInput => ({ id: null, supplierIds: [], title: '', description: '', condition: '', period: 'morning', daysOfWeek: [0, 1, 2, 4, 5, 6], shiftMondayHoliday: false, responsible: 'cashier', manualPath: '/operacion/responsable-caja', sortOrder: definitions.value.length + 1, isActive: true, expectedRevision: 0 })
 const form = reactive<ReminderInput>(empty())
+const supplierChoices = computed(() => {
+  const assigned = definitions.value.find(item => item.id === form.id)?.suppliers ?? []
+  return (supplierOptions.value ?? assigned).map(supplier => ({
+    id: supplier.id, name: supplier.name, description: supplier.phone || 'Sin teléfono',
+  }))
+})
 const periodOptions = [{ value: 'morning', label: 'Mañana · 10:30 a. m.' }, { value: 'evening', label: 'Tarde · 6:00 p. m.' }]
 const roleOptions = [{ value: 'cashier', label: 'Cajero' }, { value: 'admin', label: 'Administración' }]
 const days = [{ value: 1, label: 'Lun' }, { value: 2, label: 'Mar' }, { value: 4, label: 'Jue' }, { value: 5, label: 'Vie' }, { value: 6, label: 'Sáb' }, { value: 0, label: 'Dom' }]
@@ -86,8 +102,19 @@ const hasUnpublished = computed(() => definitions.value.some(x => x.revision !==
 watch(dirty, value => branches.markDirty(dirtySource, value))
 function schedule(item: ReminderDefinition) { return item.shiftMondayHoliday ? 'Lunes; martes si el lunes es festivo' : item.daysOfWeek.length === 6 ? 'Todos los días de operación' : days.filter(x => item.daysOfWeek.includes(x.value)).map(x => x.label).join(', ') }
 function edit(item?: ReminderDefinition) {
-  Object.assign(form, item ? { id: item.id, title: item.title, description: item.description, condition: item.condition, period: item.period, daysOfWeek: [...item.daysOfWeek], shiftMondayHoliday: item.shiftMondayHoliday, responsible: item.responsible, manualPath: item.manualPath, sortOrder: item.sortOrder, isActive: item.isActive, expectedRevision: item.revision } : empty())
+  Object.assign(form, item ? { id: item.id, supplierIds: item.suppliers?.map(s => s.id) ?? [], title: item.title, description: item.description, condition: item.condition, period: item.period, daysOfWeek: [...item.daysOfWeek], shiftMondayHoliday: item.shiftMondayHoliday, responsible: item.responsible, manualPath: item.manualPath, sortOrder: item.sortOrder, isActive: item.isActive, expectedRevision: item.revision } : empty())
   initial.value = JSON.stringify(form); editing.value = true; error.value = ''
+  if (!supplierOptions.value) void loadSuppliers()
+}
+async function loadSuppliers() {
+  const ticket = generation
+  supplierError.value = ''
+  try {
+    const options = await supplierApi.getSuppliersByBranch()
+    if (ticket === generation) supplierOptions.value = options
+  } catch (cause) {
+    if (ticket === generation) supplierError.value = cause instanceof Error ? cause.message : 'No se pudieron cargar los proveedores.'
+  }
 }
 function toggleDay(day: number) { form.daysOfWeek = form.daysOfWeek.includes(day) ? form.daysOfWeek.filter(x => x !== day) : [...form.daysOfWeek, day].sort(); if (form.daysOfWeek.length !== 1 || form.daysOfWeek[0] !== 1) form.shiftMondayHoliday = false }
 async function allowDiscard() { return !dirty.value || await confirmDialog({ title: 'Descartar cambios', message: 'Hay cambios sin guardar en este recordatorio.', confirmLabel: 'Descartar', cancelLabel: 'Seguir editando' }) }
@@ -117,7 +144,7 @@ async function synchronize() {
   finally { busy.value = false }
 }
 watch(() => [props.modelValue, props.branchId], () => {
-  generation++; editing.value = false; syncResult.value = null; definitions.value = []
+  generation++; editing.value = false; syncResult.value = null; definitions.value = []; supplierOptions.value = null; supplierError.value = ''
   if (props.modelValue) void load()
 }, { immediate: true })
 onBeforeUnmount(() => { generation++; branches.markDirty(dirtySource, false) })
