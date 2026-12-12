@@ -230,6 +230,30 @@ describe('OrderDetailContent presentation and reservation delivery fee', () => {
         wrapper.unmount()
     })
 
+    it.each([12, null])('shows the assigned courier on a taken reservation with address %s', async addressId => {
+        deps.role = 'Cashier'
+        deps.store.current = fixture({ addressId, deliveryManId: 4, deliveryManName: 'Domiciliario de prueba' })
+        const wrapper = mountDetail()
+        await flushPromises()
+
+        const info = wrapper.get('section[aria-label="Información del pedido"]')
+        expect(info.text()).toContain('Domiciliario de prueba')
+        expect(deps.update).not.toHaveBeenCalled()
+        wrapper.unmount()
+    })
+
+    it('shows whether a delivery reservation has a courier and hides the field for pickup without one', async () => {
+        deps.store.current = fixture({ deliveryManId: null, deliveryManName: null })
+        const wrapper = mountDetail()
+        const info = () => wrapper.get('section[aria-label="Información del pedido"]')
+        expect(info().text()).toContain('Sin asignar')
+
+        deps.store.current = fixture({ addressId: null, deliveryManId: null, deliveryManName: null })
+        await flushPromises()
+        expect(info().text()).not.toContain('Domiciliario')
+        wrapper.unmount()
+    })
+
     it('saves only deliveryFee from Products and preserves the reservation, schedule and deposits', async () => {
         const wrapper = mountDetail()
         await flushPromises()
