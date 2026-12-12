@@ -114,7 +114,7 @@ import type { OrderDetailView } from '@/types/order'
 import type { Customer } from '@/types/customer'
 import type { WhatsAppCommercialDraft, WhatsAppCommercialOrder, WhatsAppConversation, WhatsAppDraftAddressSuggestion, WhatsAppMessage, WhatsAppProductSuggestion, WhatsAppProductSuggestionState } from '@/types/whatsapp'
 
-const props = defineProps<{ conversation: WhatsAppConversation; businessDay?: string; initialDraft?: Promise<WhatsAppCommercialDraft | null | undefined>; controlsTarget?: HTMLElement | null; saveTarget?: HTMLElement | null; canSendChoices?: boolean; finishingAttention?: boolean; sidebarDrafts?: OrderSidebarDrafts; latestAddressMessageId?: number }>()
+const props = defineProps<{ conversation: WhatsAppConversation; businessDay?: string; initialDraft?: Promise<WhatsAppCommercialDraft | null | undefined>; controlsTarget?: HTMLElement | null; saveTarget?: HTMLElement | null; canSendChoices?: boolean; finishingAttention?: boolean; sidebarDrafts?: OrderSidebarDrafts; addressMessageContext?: string }>()
 const OrderDetailContent = defineAsyncComponent(() => import('@/components/orders/OrderDetailContent.vue'))
 const ordersDataStore = useOrdersDataStore()
 const emit = defineEmits<{
@@ -310,10 +310,10 @@ const addressSuggestion = ref<WhatsAppDraftAddressSuggestion>()
 const addressBusy = ref(false)
 const addressContext = computed(() => {
   const order = draft.value
-  if (!active.value || !owned.value || !showEditor.value || props.finishingAttention || !props.latestAddressMessageId
+  if (!active.value || !owned.value || !showEditor.value || props.finishingAttention || !props.addressMessageContext
     || !props.conversation.customerId || order?.customerId !== props.conversation.customerId || order.type !== 'delivery'
     || !order.branchId || session.value?.checkoutId) return ''
-  return [session.value?.sessionId, props.conversation.attentionRevision, order.customerId, order.branchId, props.latestAddressMessageId, order.addressId].join(':')
+  return [session.value?.sessionId, props.conversation.attentionRevision, order.customerId, order.branchId, props.addressMessageContext, order.addressId].join(':')
 })
 let lastAddressContext = ''
 watch([addressContext, editable, saveState, addressBusy], async ([key, canEdit, status, busy]) => {

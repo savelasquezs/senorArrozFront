@@ -372,6 +372,7 @@ export interface WhatsAppMessageContact {
 }
 
 export interface WhatsAppMessage {
+  audioTranscription?: { status: 'pending' | 'processing' | 'completed' | 'failed'; text: string | null } | null
   clientRequestId?: string | null
   isUpdate?: boolean
   isForwarded?: boolean

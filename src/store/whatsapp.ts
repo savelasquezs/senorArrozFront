@@ -528,12 +528,16 @@ export const useWhatsAppStore = defineStore('whatsapp', () => {
     const knownProcessing = aiDiagnosticsByConversation.value[conversationId]?.recentMessages.find(
       processing => processing.messageId === message.id,
     )
-    const enrichedMessage = message.aiProcessing || !knownProcessing
+    let enrichedMessage = message.aiProcessing || !knownProcessing
       ? message
       : { ...message, aiProcessing: knownProcessing }
     const existing = messages.value[conversationId] ?? []
     const index = existing.findIndex(x => x.id === enrichedMessage.id)
     const previous = existing[index]
+    if (previous?.audioTranscription?.status === 'completed' && enrichedMessage.type === 'audio'
+      && !enrichedMessage.hiddenSource && enrichedMessage.mediaId === previous.mediaId
+      && enrichedMessage.audioTranscription?.status !== 'completed')
+      enrichedMessage = { ...enrichedMessage, audioTranscription: previous.audioTranscription }
     if (previous?.direction === 'outbound' && (outgoingProgress[previous.status] ?? 0) > (outgoingProgress[enrichedMessage.status] ?? 0)
       && enrichedMessage.status !== 'failed') enrichedMessage.status = previous.status
     const updated = index >= 0
