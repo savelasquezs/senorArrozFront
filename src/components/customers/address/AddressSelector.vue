@@ -173,13 +173,15 @@ interface Props {
     operationBranchId?: number
     mode?: 'draft' | 'persisted'
     compact?: boolean
+    autoSelectSingle?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
     customerId: undefined,
     selectedAddress: undefined,
     branchId: undefined,
-    mode: 'draft'
+    mode: 'draft',
+    autoSelectSingle: true,
 })
 
 const emit = defineEmits<{
@@ -323,6 +325,7 @@ const loadCustomerAddresses = async () => {
 
         if (
             props.mode === 'draft'
+            && props.autoSelectSingle
             && draftStore.currentOrder?.type !== 'reservation'
             && customerAddresses.value.length === 1
             && !props.selectedAddress

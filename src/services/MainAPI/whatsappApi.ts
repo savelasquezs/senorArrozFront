@@ -1,5 +1,5 @@
 import { generatePosCreationKey } from '@/utils/posCreationKey'
-import type { WhatsAppConversationPage, WhatsAppCommercialDraft, WhatsAppCommercialOrder, WhatsAppDraftWrite } from '@/types/whatsapp'
+import type { WhatsAppConversationPage, WhatsAppCommercialDraft, WhatsAppCommercialOrder, WhatsAppDraftAddressSuggestion, WhatsAppDraftWrite } from '@/types/whatsapp'
 import { BaseApi } from './baseApi'
 import type { CoexistenceStatus } from '@/composables/useWhatsAppCoexistence'
 import { formatWhatsAppOperationError, resolveWhatsAppOperation } from '@/helpers/whatsappOperation'
@@ -125,6 +125,10 @@ class WhatsAppApi extends BaseApi {
   }
   saveCommercialDraft(id: number, request: WhatsAppDraftWrite) {
     return this.put<ApiResponse<WhatsAppCommercialDraft>>(`/whatsapp/conversations/${id}/commercial-draft`, request)
+  }
+  resolveDraftAddress(id: number, request: Pick<WhatsAppDraftWrite, 'sessionId' | 'expectedVersion' | 'attentionVersion'> &
+    { complementMessageId?: number; complement?: string }) {
+    return this.post<ApiResponse<WhatsAppDraftAddressSuggestion>>(`/whatsapp/conversations/${id}/commercial-draft/address-suggestions`, request)
   }
   getProductSuggestions(id: number, messageIds: number[], signal?: AbortSignal) {
     return this.post<ApiResponse<WhatsAppProductSuggestions>>(`/whatsapp/conversations/${id}/product-suggestions`, { messageIds }, { signal })

@@ -128,11 +128,14 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ref, reactive, computed, inject, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useAuthStore } from '@/store/auth'
 import { useBranchContextStore } from '@/store/branchContext'
+import { useCustomersStore } from '@/store/customers'
 import type { Customer, CustomerCreationDraft, CustomerFormData } from '@/types/customer'
 import { normalizeWhatsAppUsername } from '@/utils/whatsappIdentity'
+import { orderSidebarFormKey } from '@/composables/useOrderEditor'
+import { addressAdditionalInfoLimit, mergeWhatsAppAddressComplement, normalizeWhatsAppNeighborhood, type WhatsAppCustomerAddressPrefill } from '@/helpers/whatsappAddressComplement'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
@@ -217,6 +220,12 @@ const addressFormData = ref<CustomerAddressFormData>(restoredDraft ? { ...restor
     deliveryFee: 0,
     serviceBranchId: undefined
 })
+const sidebarPanel = inject(orderSidebarFormKey, null)
+const customerAddressPrefill = sidebarPanel?.customerAddressPrefill
+const customersStore = useCustomersStore()
+watch(() => addressFormData.value.additionalInfo ?? '', info => {
+    if (sidebarPanel?.customerAddressInfo) sidebarPanel.customerAddressInfo.value = info
+}, { immediate: true })
 
 const errors = reactive({
     name: '',
@@ -368,6 +377,48 @@ const openAddressModal = () => {
 
 const closeAddressModal = () => {
     showAddressModal.value = false
+}
+
+async function applyCustomerAddress(prefill?: WhatsAppCustomerAddressPrefill | null) {
+    if (!prefill || props.customer || !customerAddressPrefill) return
+    customerAddressPrefill.value = null
+    openAddressModal()
+    const previous = addressFormData.value
+    const info = previous.additionalInfo ?? ''
+    const additionalInfo = prefill.complement ? mergeWhatsAppAddressComplement(info, prefill.complement) : info
+    if (prefill.complement && additionalInfo.length > addressAdditionalInfoLimit) return
+    const candidate = prefill.address
+    if (!candidate || prefill.complement && previous.address.trim()) {
+        addressFormData.value = { ...previous, additionalInfo }
+        return
+    }
+    if (candidate.recipient && (!form.name.trim() || form.name === props.initialName)) form.name = candidate.recipient
+    const branch = previous.serviceBranchId ?? props.initialAddressBranchId ?? form.branchId
+    const sameStreet = previous.address.trim() === candidate.address
+    const address = {
+        ...previous,
+        additionalInfo,
+        address: candidate.address,
+        neighborhoodId: sameStreet ? previous.neighborhoodId : 0,
+        deliveryFee: sameStreet ? previous.deliveryFee : 0,
+        latitude: sameStreet ? previous.latitude : undefined,
+        longitude: sameStreet ? previous.longitude : undefined
+    }
+    addressFormData.value = address
+    if (!candidate.neighborhood || branch <= 0) return
+    try {
+        await customersStore.ensureNeighborhoodsLoaded(branch, props.forOrderAddress)
+        const current = addressFormData.value
+        if (current.address !== address.address || current.neighborhoodId !== address.neighborhoodId
+            || (current.serviceBranchId ?? props.initialAddressBranchId ?? form.branchId) !== branch) return
+        const expected = normalizeWhatsAppNeighborhood(candidate.neighborhood)
+        const matches = customersStore.neighborhoods.filter(item =>
+            item.branchId === branch && normalizeWhatsAppNeighborhood(item.name) === expected)
+        if (matches.length === 1) {
+            const neighborhood = matches[0]!
+            addressFormData.value = { ...current, neighborhoodId: neighborhood.id, deliveryFee: neighborhood.deliveryFee }
+        }
+    } catch {}
 }
 
 const handleAddressSubmit = (data: CustomerAddressFormData) => {
@@ -527,7 +578,7 @@ watch(
     },
 )
 
-// Address form handles its own state management
+watch(() => customerAddressPrefill?.value, applyCustomerAddress, { immediate: true, flush: 'post' })
 
 // Load data on mount
 onMounted(async () => {

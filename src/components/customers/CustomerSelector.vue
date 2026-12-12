@@ -284,25 +284,29 @@ async function selectSuggestion(suggestion: CustomerSuggestion) {
         if (current()) { phase.value = 'success'; selectionError.value = 'No se pudo cargar el cliente. Vuelve a seleccionarlo o repite la búsqueda.' }
     } finally { if (controller === request) controller = undefined }
 }
-function showCreateCustomer(event: MouseEvent) {
-    if (!props.allowCreate || (!inlineDraft.value && (phase.value !== 'success' || searchResults.value.length))) return
+function showCreateCustomer(event?: MouseEvent) {
+    const fromChat = !event && !!sidebarPanel?.customerAddressPrefill?.value
+    if (!props.allowCreate || (!fromChat && !inlineDraft.value && (phase.value !== 'success' || searchResults.value.length))) return
     cancelPendingSearch()
     if (sidebarPanel && (!inlineDraftKey.value || !sidebarPanel.target.value || sidebarPanel.disabled.value)) return
     const resumingMountedForm = !!inlineFormKey.value && inlineFormKey.value === inlineDraftKey.value
     if (!resumingMountedForm) {
-        const query = searchQuery.value.trim()
+        const query = fromChat ? prefillSearch() : searchQuery.value.trim()
         initialUsername.value = normalizeWhatsAppUsername(props.whatsappContact?.whatsAppUsername) || (query.startsWith('@') ? query : '')
         initialPhone.value = isLikelyPhoneNumber(query) ? normalizePhoneForSearch(query)
             : normalizePhoneForSearch(props.whatsappContact?.phoneNumber ?? '')
     }
     showCreateModal.value = true
     if (sidebarPanel) {
-        inlineOpener = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+        inlineOpener = event?.currentTarget instanceof HTMLElement ? event.currentTarget : null
         inlineFormKey.value = inlineDraftKey.value
         sidebarPanel.open.value = 'customer'
         if (resumingMountedForm) lookupPhone(lookupNumber.value)
     }
 }
+watch(() => sidebarPanel?.customerAddressPrefill?.value, candidate => {
+    if (candidate) showCreateCustomer()
+})
 async function createCustomerWrapper(customerData: CustomerFormData) {
     if (isCreating.value || checkingPhone.value || phoneMatch.value || phoneLookupError.value) return
     if (sidebarPanel && (sidebarPanel.disabled.value || sidebarPanel.open.value !== 'customer')) return

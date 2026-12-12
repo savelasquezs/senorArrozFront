@@ -147,6 +147,15 @@ describe('AddressSelector branch coverage', () => {
         expect(wrapper.emitted('addressSelected')).toBeUndefined()
     })
 
+    it('leaves a single covered address unselected when automatic selection is disabled', async () => {
+        dependencies.customersStore.addresses = [dependencies.customersStore.addresses[1]]
+        const wrapper = shallowMount(AddressSelector, {
+            props: { customerId: 7, mode: 'draft', autoSelectSingle: false },
+        })
+        await flushPromises()
+        expect(wrapper.emitted('addressSelected')).toBeUndefined()
+    })
+
     it('keeps a shared covered address selectable without switching branches', async () => {
         const shared = dependencies.customersStore.addresses[1]
         shared.branchServices.push({

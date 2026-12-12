@@ -2,6 +2,7 @@ import { getCurrentInstance, inject, provide, type InjectionKey, type Ref } from
 import { defineOrderDraftStore, useOrdersDraftsStore } from '@/store/ordersDrafts'
 import type { CustomerAddressFormData, CustomerCreationDraft } from '@/types/customer'
 import type { DraftOrder, Order } from '@/types/order'
+import type { WhatsAppCustomerAddressPrefill } from '@/helpers/whatsappAddressComplement'
 
 type EditorStore = ReturnType<typeof useOrdersDraftsStore>
 interface OrderEditorContext {
@@ -23,6 +24,8 @@ export const orderSidebarFormKey: InjectionKey<{
   open: Ref<OrderSidebarFormKind | null>
   saving: Ref<boolean>
   drafts: OrderSidebarDrafts
+  customerAddressInfo?: Ref<string>
+  customerAddressPrefill?: Ref<WhatsAppCustomerAddressPrefill | null>
   viewChat: () => void
 }> = Symbol('order-sidebar-form')
 
