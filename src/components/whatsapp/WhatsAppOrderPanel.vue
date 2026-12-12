@@ -108,6 +108,7 @@ import { orderApi } from '@/services/MainAPI/orderApi'
 import { whatsappApi } from '@/services/MainAPI/whatsappApi'
 import { useOrdersDataStore } from '@/store/ordersData'
 import { defaultBusinessCalendar } from '@/utils/datetime'
+import { reservationScheduleKey } from '@/helpers/orderSchedule'
 import { isCommercialOrderToday } from '@/utils/whatsappInbox'
 import type { WhatsAppCustomerAddressPrefill } from '@/helpers/whatsappAddressComplement'
 import type { OrderDetailView } from '@/types/order'
@@ -126,7 +127,7 @@ const emit = defineEmits<{
   'product-suggestion-state': [state: WhatsAppProductSuggestionState]
   'view-chat': []
 }>()
-const { editor, session, draft, loading, syncing, error, saveState, commercialStatus, editable, owned, load, start, flush, action, refreshStatus, reconcile, sendAddressChoices, sendProductChoices, canApplyProductSuggestion, addProductSuggestion, resolveDraftAddress } = useWhatsAppCommercialDraft(toRef(props, 'conversation'), props.initialDraft, async () => {
+const { editor, session, draft, loading, syncing, error, saveState, commercialStatus, editable, owned, load, start, flush, action, refreshStatus, reconcile, sendAddressChoices, sendProductChoices, canApplyProductSuggestion, addProductSuggestion, applyReservationSuggestion, resolveDraftAddress } = useWhatsAppCommercialDraft(toRef(props, 'conversation'), props.initialDraft, async () => {
   await orderLookup
   return active.value && ordersReady.value && !ordersError.value && !pendingReservations.value.length
 })
@@ -167,6 +168,8 @@ defineExpose({
   reconcile: () => Promise.all([run(() => reconcile(true)), loadOrders()]), loadOrders, sendProductChoices,
   applyProductSuggestion: (messageId: number, suggestion: WhatsAppProductSuggestion) =>
     run(() => addProductSuggestion(messageId, suggestion, () => active.value)),
+  applyReservationSuggestion: (messageId: number, suggestion: WhatsAppProductSuggestion) =>
+    run(() => applyReservationSuggestion(messageId, suggestion, () => active.value)),
   get addressSuggestion() { return addressContext.value ? addressSuggestion.value : undefined },
   get canEditAddressSuggestion() { return !!addressContext.value && editable.value && !addressBusy.value },
   saveAddressComplement,
@@ -184,6 +187,7 @@ const productSuggestionState = computed<WhatsAppProductSuggestionState>(() => ({
   version: session.value?.version ?? null,
   canApply: canApplyProductSuggestion.value && !props.finishingAttention,
   takenOrderId: owned.value && !loading.value && !syncing.value && !props.finishingAttention ? session.value?.takenOrderId : null,
+  scheduledReservation: draft.value?.type === 'reservation' ? reservationScheduleKey(draft.value) : null,
   applied: new Set(draft.value?.orderItems.filter(item => item.whatsAppSuggestionMessageId)
     .map(item => `${item.whatsAppSuggestionMessageId}:${item.productId}`)),
 }))
