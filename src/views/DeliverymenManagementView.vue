@@ -168,7 +168,8 @@ import { useToast } from '@/composables/useToast'
 import { useSignalR } from '@/composables/useSignalR'
 import { useNetworkActivityManager } from '@/composables/useNetworkActivityManager'
 import { ORDERS_SIGNALR_HUB_URL } from '@/config/signalr'
-import { deliverymanApi, type DeliverymanLastLocationDto } from '@/services/MainAPI/deliverymanApi'
+import { deliverymanApi } from '@/services/MainAPI/deliverymanApi'
+import { mergeMapLocations } from '@/utils/mergeMapLocations'
 import { orderApi } from '@/services/MainAPI/orderApi'
 import type { OrderListItem } from '@/types/order'
 import type { DeliverymanStats, DeliverymanAdvance, DeliverymanDetail, SettleDeliverymanDayResultDto } from '@/types/deliveryman'
@@ -314,44 +315,19 @@ let _orderRefreshTimer: ReturnType<typeof setTimeout> | null = null
 
 const MAP_FALLBACK_STALE_MS = 2 * 60_000
 
-/** Incorpora última ubicación del API sin pisar una marca temporal más reciente (p. ej. SignalR). */
-function mergeLastLocationFromApi(
-    prev: Record<number, DriverLocation>,
-    stat: DeliverymanStats,
-    loc: DeliverymanLastLocationDto
-): Record<number, DriverLocation> {
-    const next = { ...prev }
-    const t = new Date(loc.recordedAt).getTime()
-    const cur = next[stat.deliverymanId]
-    if (cur && cur.updatedAt.getTime() > t) return prev
-    next[stat.deliverymanId] = {
-        lat: loc.latitude,
-        lng: loc.longitude,
-        updatedAt: new Date(loc.recordedAt),
-        name: stat.deliverymanName,
-        deliveryRouteId: loc.deliveryRouteId ?? null,
-    }
-    return next
-}
-
 const mapRefresh = createSerialRefresh(async context => {
     const branchId = resolvedBranchId.value
     const date = selectedDate.value
     const stats = deliverymenStats.value
     if (!branchId || !stats.length || !liveMapActivated.value) { mapOrdersFetched.value = []; return }
-    const ids = new Set(stats.map(stat => stat.deliverymanId))
+    const ids = new Map(stats.map(stat => [stat.deliverymanId, stat.deliverymanName] as const))
     const orders: DeliveryMapOrder[] = []
     let page = 1, pages = 1
     do {
         const result = await deliverymanApi.getMap({ branchId, date, page, pageSize: 200 }, context.signal)
         if (!context.isCurrent() || branchId !== resolvedBranchId.value || date !== selectedDate.value) return
         if (page === 1) {
-            let locations = Object.fromEntries(Object.entries(driverLocations.value).filter(([id]) => ids.has(Number(id))))
-            for (const location of result.locations) {
-                const stat = stats.find(item => item.deliverymanId === location.deliverymanId)
-                if (stat) locations = mergeLastLocationFromApi(locations, stat, location)
-            }
-            driverLocations.value = locations
+            driverLocations.value = mergeMapLocations(driverLocations.value, ids, result.locations)
         }
         orders.push(...result.orders.items.filter(order => order.deliveryManId != null && ids.has(order.deliveryManId)))
         pages = result.orders.totalPages
