@@ -105,7 +105,7 @@
         </div>
 
         <template #footer>
-            <BaseButton type="button" variant="secondary" @click="close">Cancelar</BaseButton>
+            <BaseButton type="button" variant="secondary" :disabled="submitting" @click="close">Cancelar</BaseButton>
         </template>
 
         <ExpenseFormModal :is-open="showExpenseModal" :preset-deliveryman-id="detail?.deliverymanId ?? null"
@@ -134,7 +134,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-    success: [result: SettleDeliverymanDayResultDto]
+    success: [result: SettleDeliverymanDayResultDto, settlement: { mode: 1 | 2; date: string }]
     /** Tras crear un gasto puede crearse un abono automático; el padre debe refrescar detalle y listado. */
     'detail-refresh-requested': []
 }>()
@@ -144,7 +144,7 @@ function close() {
 }
 
 function onDialogToggle(v: boolean) {
-    show.value = v
+    if (!submitting.value) show.value = v
 }
 
 const { formatCurrency } = useFormatting()
@@ -242,12 +242,13 @@ async function submit(mode: 1 | 2) {
     if (mode === 2 && !canSubmitReturnBase.value) return
     if (mode === 1 && !canSubmitFull.value) return
     submitting.value = true
+    const date = props.selectedDate
     try {
         const transfers = bankRows.value
             .filter((r) => r.bankId > 0 && r.amount > 0)
             .map((r) => ({ bankId: r.bankId, amount: r.amount }))
         const result = await deliverymanApi.settleDay(props.detail.deliverymanId, {
-            date: props.selectedDate,
+            date,
             baseAmount: props.detail.baseAmount,
             cashAmount: cashCounted.value,
             bankTransfers: transfers,
@@ -257,7 +258,7 @@ async function submit(mode: 1 | 2) {
             })),
             mode,
         })
-        emit('success', result)
+        emit('success', result, { mode, date })
         close()
     } finally {
         submitting.value = false

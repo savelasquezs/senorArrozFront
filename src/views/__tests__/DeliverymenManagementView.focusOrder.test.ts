@@ -1,5 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import DeliverymanCard from '@/components/deliverymen/DeliverymanCard.vue'
 import DeliverymenManagementView from '@/views/DeliverymenManagementView.vue'
 
 const apiMocks = vi.hoisted(() => ({
@@ -294,4 +295,112 @@ describe('DeliverymenManagementView focused order navigation', () => {
 
         wrapper.unmount()
     })
+
+    it('abre un solo formulario libre y sugiere el pago del día exclusivamente al liquidar totalmente', async () => {
+        const wrapper = mount(DeliverymenManagementView, {
+            global: {
+                stubs: {
+                    BaseDatePicker: true,
+                    BaseButton: { template: '<button><slot /></button>' },
+                    BaseDialog: {
+                        props: ['modelValue'],
+                        template: '<section v-if="modelValue"><slot /><slot name="footer" /></section>',
+                    },
+                    AdvanceForm: true,
+                    AdvancesTable: true,
+                    DeliverymanCard: true,
+                    DeliverymanDetailModal: true,
+                    LiquidationWizardModal: true,
+                    DeliverymanOrdersModal: true,
+                    DeliveryMap: true,
+                    ExpenseFormModal: {
+                        name: 'ExpenseFormModal',
+                        props: ['isOpen', 'presetDeliverymanId', 'presetLine', 'skipAutoAdvance'],
+                        emits: ['close', 'submit'],
+                        template: '<div />',
+                    },
+                },
+            },
+        })
+        await flushPromises()
+
+        const buttons = () => wrapper.findAll('button')
+        const expenseForm = () => wrapper.findComponent({ name: 'ExpenseFormModal' })
+        const newExpenseButtons = buttons().filter(button => button.text() === 'Nuevo gasto')
+        expect(newExpenseButtons).toHaveLength(1)
+        await newExpenseButtons[0]!.trigger('click')
+        await vi.dynamicImportSettled()
+        expect(expenseForm().props('presetLine')).toBeNull()
+        expenseForm().vm.$emit('close')
+        await flushPromises()
+
+        const openDetail = async () => {
+            wrapper.findComponent({ name: 'DeliverymanCard' }).vm.$emit('view-detail', 8)
+            await flushPromises()
+        }
+        const wizard = wrapper.findComponent({ name: 'LiquidationWizardModal' })
+        const result = { advances: [], surplusApplied: 392000 }
+        const date = '2026-07-24'
+        await openDetail()
+        wizard.vm.$emit('success', result, { mode: 2, date })
+        await flushPromises()
+        expect(buttons().some(button => button.text() === 'Crear gasto sugerido')).toBe(false)
+        expect(apiMocks.getDaySummary).toHaveBeenCalledTimes(1)
+        await buttons().find(button => button.text() === 'Cerrar')!.trigger('click')
+
+        await openDetail()
+        apiMocks.getDaySummary.mockResolvedValueOnce({ fullDayStats: { totalDeliveryFee: 27000 }, totalDeliveryFee: 5000 })
+        wizard.vm.$emit('success', result, { mode: 1, date })
+        await flushPromises()
+        expect(apiMocks.getDaySummary).toHaveBeenLastCalledWith(8, { date })
+        const basic = wrapper.get('input[type="number"]')
+        expect(basic.element.value).toBe('60000')
+        await basic.setValue(70000)
+        await buttons().find(button => button.text() === 'Crear gasto sugerido')!.trigger('click')
+        await flushPromises()
+
+        const preset = {
+            name: 'Domiciliario adicional',
+            total: 97000,
+            notes: 'Abelardo',
+            idempotencyKey: 'domiciliario-adicional:8:2026-07-24',
+        }
+        expect(expenseForm().props()).toMatchObject({ presetDeliverymanId: 8, presetLine: preset, skipAutoAdvance: true })
+        expenseForm().vm.$emit('close')
+        await flushPromises()
+        await buttons().find(button => button.text() === 'Crear gasto sugerido')!.trigger('click')
+        expect(expenseForm().props('presetLine')).toEqual(preset)
+
+        expenseForm().vm.$emit('submit', { id: 730 })
+        await flushPromises()
+        expect(expenseForm().exists()).toBe(false)
+        expect(buttons().some(button => button.text() === 'Crear gasto sugerido')).toBe(false)
+        wrapper.unmount()
+    })
+})
+
+it('muestra el aviso de entrega en lugar del saldo y oculta el cobro cuando el día ya está liquidado', async () => {
+    const stats = {
+        deliverymanId: 8,
+        deliverymanName: 'Abelardo',
+        ordersCount: 1,
+        averageDeliveryTime: 20,
+        totalCash: 337000,
+        totalDeliveryFee: 5000,
+        totalAdvances: 0,
+        baseAmount: 55000,
+        currentBalance: 392000,
+        ordersOnTheWayCount: 2,
+    }
+    const wrapper = mount(DeliverymanCard, { props: { stats } })
+    expect(wrapper.classes()).toContain('bg-red-50')
+    expect(wrapper.text()).toContain('2 pedidos en camino')
+    expect(wrapper.text()).not.toContain('Saldo a entregar')
+
+    await wrapper.setProps({ stats: { ...stats, ordersOnTheWayCount: 0 } })
+    expect(wrapper.text()).toContain('Saldo a entregar')
+    await wrapper.setProps({ stats: { ...stats, ordersOnTheWayCount: 0, dayBlocked: true } })
+    expect(wrapper.text()).toContain('Liquidado')
+    expect(wrapper.text()).not.toContain('Saldo a entregar')
+    wrapper.unmount()
 })

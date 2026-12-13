@@ -93,10 +93,10 @@
                             <span class="font-medium text-gray-900">- {{ formatCurrency(detail.totalAdvances) }}</span>
                         </div>
                         <div class="flex justify-between text-base font-bold border-t pt-2">
-                            <span class="text-gray-700">Balance actual:</span>
-                            <span :class="[
-                                detail.currentBalance >= 0 ? 'text-green-600' : 'text-red-600'
-                            ]">
+                            <span class="text-gray-700">{{ detail.ordersOnTheWayCount ? 'Saldo parcial' : 'Balance actual' }}</span>
+                            <span :class="detail.ordersOnTheWayCount
+                                ? 'text-gray-700'
+                                : detail.currentBalance >= 0 ? 'text-green-600' : 'text-red-600'">
                                 {{ formatCurrency(detail.currentBalance) }}
                             </span>
                         </div>

@@ -97,6 +97,13 @@ export interface CreateExpenseDetailDto {
     inventoryConversionId?: number | null
 }
 
+export interface ExpenseLinePreset {
+    name: string
+    total: number
+    notes: string
+    idempotencyKey: string
+}
+
 export interface CreateExpenseBankPaymentDto {
     bankId: number
     amount: number
