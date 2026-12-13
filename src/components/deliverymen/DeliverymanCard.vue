@@ -30,11 +30,13 @@
                 </div>
                 <div class="mt-0.5 text-[10px] font-medium">Espera para liquidar</div>
             </div>
-            <div v-else
+            <div v-else-if="!stats.dayBlocked"
                 class="shrink-0 text-right"
                 :title="`Saldo a entregar: ${formatCurrency(stats.currentBalance)}`"
             >
-                <div class="text-[9px] font-medium uppercase tracking-wide text-gray-500">Saldo a entregar</div>
+                <div class="text-[9px] font-medium uppercase tracking-wide text-gray-500">
+                    {{ stats.currentBalance >= 0 ? 'Saldo a entregar' : 'Saldo' }}
+                </div>
                 <div
                     :class="[
                         'text-sm font-bold tabular-nums leading-none',

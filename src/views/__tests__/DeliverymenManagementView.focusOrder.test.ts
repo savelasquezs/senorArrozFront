@@ -1,5 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import DeliverymanCard from '@/components/deliverymen/DeliverymanCard.vue'
 import DeliverymenManagementView from '@/views/DeliverymenManagementView.vue'
 
 const apiMocks = vi.hoisted(() => ({
@@ -376,4 +377,30 @@ describe('DeliverymenManagementView focused order navigation', () => {
         expect(buttons().some(button => button.text() === 'Crear gasto sugerido')).toBe(false)
         wrapper.unmount()
     })
+})
+
+it('muestra el aviso de entrega en lugar del saldo y oculta el cobro cuando el día ya está liquidado', async () => {
+    const stats = {
+        deliverymanId: 8,
+        deliverymanName: 'Abelardo',
+        ordersCount: 1,
+        averageDeliveryTime: 20,
+        totalCash: 337000,
+        totalDeliveryFee: 5000,
+        totalAdvances: 0,
+        baseAmount: 55000,
+        currentBalance: 392000,
+        ordersOnTheWayCount: 2,
+    }
+    const wrapper = mount(DeliverymanCard, { props: { stats } })
+    expect(wrapper.classes()).toContain('bg-red-50')
+    expect(wrapper.text()).toContain('2 pedidos en camino')
+    expect(wrapper.text()).not.toContain('Saldo a entregar')
+
+    await wrapper.setProps({ stats: { ...stats, ordersOnTheWayCount: 0 } })
+    expect(wrapper.text()).toContain('Saldo a entregar')
+    await wrapper.setProps({ stats: { ...stats, ordersOnTheWayCount: 0, dayBlocked: true } })
+    expect(wrapper.text()).toContain('Liquidado')
+    expect(wrapper.text()).not.toContain('Saldo a entregar')
+    wrapper.unmount()
 })
