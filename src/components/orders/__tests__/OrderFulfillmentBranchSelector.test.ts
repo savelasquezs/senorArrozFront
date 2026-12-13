@@ -25,7 +25,7 @@ vi.mock('@/composables/useToast', () => ({
 
 import OrderFulfillmentBranchSelector from '../OrderFulfillmentBranchSelector.vue'
 
-function draft(branchId = 1, tabId = 'tab-1'): DraftOrder {
+function draft(branchId: number | null = 1, tabId = 'tab-1'): DraftOrder {
     return {
         tabId, branchId, workspaceBranchId: 1, type: 'onsite',
         addressId: null, bankPayments: [], appPayment: null, paidInStoreCash: false,
@@ -71,6 +71,22 @@ describe('OrderFulfillmentBranchSelector', () => {
         wrapper.getComponent(BaseSelect).vm.$emit('update:modelValue', 3)
         await flushPromises()
         expect(mocks.changeOperationalBranch).toHaveBeenCalledWith(3)
+    })
+
+    it.each([1, 2])('offers both branches for an unrouted draft and accepts branch %i', async branchId => {
+        const wrapper = shallowMount(OrderFulfillmentBranchSelector, {
+            props: { order: { ...draft(null), type: 'delivery' } },
+        })
+        await flushPromises()
+
+        const selector = wrapper.getComponent(BaseSelect)
+        expect(selector.props('options')).toEqual([
+            { id: 1, name: 'Santander' }, { id: 2, name: 'Manrique' },
+        ])
+        expect(mocks.changeOperationalBranch).not.toHaveBeenCalled()
+        selector.vm.$emit('update:modelValue', branchId)
+        await flushPromises()
+        expect(mocks.changeOperationalBranch).toHaveBeenCalledExactlyOnceWith(branchId)
     })
 
     it('restores the origin for a remote order without changing the authenticated branch', async () => {

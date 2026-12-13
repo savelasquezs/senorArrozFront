@@ -11,7 +11,7 @@ const dependencies = vi.hoisted(() => ({
         createAddress: vi.fn(),
     },
     draftStore: {
-        currentOrder: { branchId: 1, type: 'delivery' },
+        currentOrder: { branchId: 1 as number | null, type: 'delivery' },
         changeOperationalBranch: vi.fn(),
     },
     dataStore: { current: null },
@@ -145,6 +145,25 @@ describe('AddressSelector branch coverage', () => {
         expect(dependencies.showError).not.toHaveBeenCalled()
         expect(dependencies.draftStore.changeOperationalBranch).not.toHaveBeenCalled()
         expect(wrapper.emitted('addressSelected')).toBeUndefined()
+    })
+
+    it('waits for the dispatch branch before offering a customer’s addresses and fees', async () => {
+        dependencies.draftStore.currentOrder.branchId = null
+        const wrapper = shallowMount(AddressSelector, {
+            props: { customerId: 7, mode: 'draft', branchId: 1, autoSelectSingle: false },
+        })
+        await flushPromises()
+        expect(wrapper.text()).toContain('Selecciona la sucursal para elegir la dirección')
+        expect(dependencies.customersStore.fetchAddresses).not.toHaveBeenCalled()
+        expect(wrapper.findAll('.cursor-pointer')).toHaveLength(0)
+
+        await wrapper.setProps({ operationBranchId: 2 })
+        await flushPromises()
+        const [manrique, santander] = wrapper.findAll('.cursor-pointer')
+        expect(manrique.text()).toContain('5.000')
+        expect(santander.text()).toContain('Calcular domicilio')
+        await manrique.trigger('click')
+        expect(wrapper.emitted('addressSelected')?.[0]?.[0]).toMatchObject({ id: 10 })
     })
 
     it('leaves a single covered address unselected when automatic selection is disabled', async () => {

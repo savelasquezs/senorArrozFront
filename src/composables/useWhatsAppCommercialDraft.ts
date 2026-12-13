@@ -417,7 +417,12 @@ export function useWhatsAppCommercialDraft(conversation: Ref<WhatsAppConversatio
       saveState.value = 'saved'
       return
     }
-    const payload = { ...versions(), order: transformDraftToCreateDto(draft.value), editor: JSON.parse(JSON.stringify(draft.value)), commercialStatus: commercialStatus.value }
+    const payload = {
+      ...versions(),
+      order: transformDraftToCreateDto(draft.value, { allowUnassignedWhatsAppBranch: true }),
+      editor: JSON.parse(JSON.stringify(draft.value)),
+      commercialStatus: commercialStatus.value,
+    }
     saveState.value = 'saving'
     let choiceMerged = false
     pendingSave = (async () => {
@@ -577,6 +582,7 @@ export function useWhatsAppCommercialDraft(conversation: Ref<WhatsAppConversatio
   }
 
   async function submit(_draft: DraftOrder): Promise<Order> {
+    if (!draft.value?.branchId) throw new Error('Selecciona la sucursal que prepara el pedido.')
     await saveForAction('Revisa el estado de guardado y la atención antes de confirmar.')
     const request = versions()
     try {

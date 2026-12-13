@@ -13,12 +13,12 @@ export function useOrderSubmission() {
     /**
      * Transform DraftOrder to CreateOrderDto for backend submission
      */
-    const transformDraftToCreateDto = (draft: DraftOrder): CreateOrderDto => {
+    const transformDraftToCreateDto = (draft: DraftOrder, { allowUnassignedWhatsAppBranch = false } = {}): CreateOrderDto => {
         // Get user and branch info
         const takenById = authStore.user?.id
-        const branchId = draft.whatsappConversationId ? draft.branchId : draft.branchId || authStore.branchId
+        const branchId = draft.whatsappConversationId ? draft.branchId ?? 0 : draft.branchId || authStore.branchId
 
-        if (!takenById || !branchId) {
+        if (!takenById || branchId == null || (!branchId && !(allowUnassignedWhatsAppBranch && draft.whatsappConversationId))) {
             throw new Error('Usuario o sucursal no disponible')
         }
 

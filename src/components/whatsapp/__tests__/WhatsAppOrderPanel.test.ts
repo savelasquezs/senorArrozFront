@@ -11,6 +11,7 @@ import { useOrdersDataStore } from '@/store/ordersData'
 import { useAuthStore } from '@/store/auth'
 import { useWhatsAppAssistanceStore } from '@/store/whatsappAssistance'
 import { createOrderDraft } from '@/helpers/orderDraft'
+import type { CustomerAddress } from '@/types/customer'
 import type { WhatsAppCommercialDraft, WhatsAppConversation } from '@/types/whatsapp'
 import type { OrderDetailView } from '@/types/order'
 import { UserRole } from '@/types/auth'
@@ -328,6 +329,36 @@ it('requires an explicit destination on an unrouted central conversation', async
   shared.order.branchId = 0
   await panel({ operationalBranchId: null })
   expect(editor.currentOrder?.branchId).toBeNull()
+})
+
+it.each([1, 2])('saves an unrouted draft, then confirms the address and tariff for branch %i', async branchId => {
+  shared.order = { ...shared.order, branchId: 0, addressId: undefined, deliveryFee: 0 }
+  const addresses: CustomerAddress[] = [1, 2].map(branch => ({
+    id: 30 + branch, customerId: 12, address: `Dirección ${branch}`, neighborhoodId: 20 + branch,
+    isPrimary: branch === 1, deliveryFee: 1000, createdAt: today, updatedAt: today,
+    branchServices: [{ branchId: branch, deliveryFee: 3000 * branch, isCovered: true }],
+  }))
+  customer.getCustomerById.mockResolvedValue({ data: { id: 12, name: 'Cliente', addresses } })
+  api.saveCommercialDraft.mockImplementation(async (_id, payload) => {
+    shared = { ...shared, order: payload.order, editor: payload.editor, version: shared.version + 1 }
+    return { data: shared }
+  })
+  const view = await panel({ operationalBranchId: null })
+
+  editor.updateGuestName('Quien recibe')
+  await view.vm.saveBeforeFinishing()
+  expect(shared.order).toMatchObject({ branchId: 0, guestName: 'Quien recibe' })
+  await click('Confirmar pedido')
+  expect(api.commercialDraftAction).not.toHaveBeenCalled()
+
+  await editor.changeOperationalBranch(branchId)
+  editor.updateAddress(addresses[branchId - 1])
+  await click('Confirmar pedido')
+  expect(shared.order).toMatchObject({ branchId, addressId: 30 + branchId, deliveryFee: 3000 * branchId })
+  expect(api.commercialDraftAction).toHaveBeenCalledExactlyOnceWith(44, 'confirm', {
+    sessionId: 81, expectedVersion: 5, attentionVersion: 6,
+  })
+  expect(useAuthStore().branchId).toBe(1)
 })
 
 it('restores the preparation branch when the older editor snapshot has no branch', async () => {
