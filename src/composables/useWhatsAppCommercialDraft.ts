@@ -7,6 +7,7 @@ import { customerApi } from '@/services/MainAPI/customerApi'
 import { useProductsStore } from '@/store/products'
 import { useAuthStore } from '@/store/auth'
 import { useBranchContextStore } from '@/store/branchContext'
+import { assistanceCoversChat, useWhatsAppAssistanceStore } from '@/store/whatsappAssistance'
 import { provideOrderEditor } from './useOrderEditor'
 import { useOrderSubmission } from './useOrderSubmission'
 import { appendOrderProducts, createOrderDraft } from '@/helpers/orderDraft'
@@ -30,6 +31,7 @@ export function useWhatsAppCommercialDraft(conversation: Ref<WhatsAppConversatio
   const auth = useAuthStore()
   const conversationId = conversation.value.id
   const context = useBranchContextStore()
+  const assistance = useWhatsAppAssistanceStore()
   const cacheKey = `${auth.user?.id}:${auth.user?.role}:${context.selectedBranchId ?? auth.branchId}:${conversationId}`
   mountedDrafts.set(cacheKey, (mountedDrafts.get(cacheKey) ?? 0) + 1)
   const userId = auth.user?.id
@@ -53,6 +55,23 @@ export function useWhatsAppCommercialDraft(conversation: Ref<WhatsAppConversatio
   let queuedReconciliation = false
   let reconciledAt = 0, reconciledAttention: number | undefined
   const draft = computed(() => editor.currentOrder)
+  const lineSupport = computed(() => assistance.active.find(entry => assistanceCoversChat(entry, conversation.value)))
+  const eligibleOrigins = computed(() => conversation.value.isCentralChannel || conversation.value.branchId !== assistance.branch
+    ? [] : assistance.active.filter(entry => entry.receiverDispatches && entry.receivingBranchId === assistance.branch))
+  const assistedRoute = computed(() => lineSupport.value || eligibleOrigins.value.find(entry =>
+    entry.sourceBranchId === draft.value?.whatsAppAssistanceSourceBranchId))
+
+  watch([assistedRoute, () => draft.value?.tabId], () => {
+    const order = draft.value
+    if (!order) return
+    const agreement = assistedRoute.value
+    const tariffBranch = agreement?.receiverDispatches ? agreement.sourceBranchId : null
+    if ((order.whatsAppAssistanceTariffBranchId ?? null) === tariffBranch) return
+    const destinationFee = !tariffBranch && order.addressId && editor.getCustomer(order.customerId)?.addresses?.find(address => address.id === order.addressId)
+      ?.branchServices?.find(service => service.branchId === order.branchId && service.isCovered)?.deliveryFee
+    editor.recalculateTotals({ ...order, whatsAppAssistanceTariffBranchId: tariffBranch,
+      deliveryFee: typeof destinationFee === 'number' ? destinationFee : order.deliveryFee })
+  })
   const snapshot = () => JSON.stringify({ order: draft.value, status: commercialStatus.value })
   let savedSnapshot = ''
   const versions = () => ({ sessionId: session.value?.sessionId ?? 0, expectedVersion: session.value?.version ?? 0, attentionVersion: conversation.value.attentionRevision ?? 0 })
@@ -118,6 +137,9 @@ export function useWhatsAppCommercialDraft(conversation: Ref<WhatsAppConversatio
     if (!order.branchId || order.branchId <= 0) order.branchId = value.order.branchId || null
     order.workspaceBranchId = editor.activeBranchId
     order.whatsappConversationId = conversationId
+    order.whatsAppAssistanceSourceBranchId = value.order.whatsAppAssistanceSourceBranchId ?? null
+    const agreement = lineSupport.value || eligibleOrigins.value.find(entry => entry.sourceBranchId === order.whatsAppAssistanceSourceBranchId)
+    order.whatsAppAssistanceTariffBranchId = agreement?.receiverDispatches ? agreement.sourceBranchId : null
     order.source = 'WhatsApp'
     order.posCreationKey = value.attemptId
     editor.draftOrders.clear()
@@ -557,7 +579,15 @@ export function useWhatsAppCommercialDraft(conversation: Ref<WhatsAppConversatio
     await saveForAction('Revisa el estado de guardado y la atención antes de confirmar.')
     const request = versions()
     try {
-      const result = await whatsappApi.commercialDraftAction(conversationId, 'confirm', request)
+      const assisted = assistedRoute.value || draft.value?.whatsAppAssistanceSourceBranchId
+      let reviewedFingerprint: string | undefined
+      if (assisted) {
+        const quote = (await whatsappApi.quoteCommercialDraft(conversationId, request)).data
+        if (!quote?.fingerprint || quote.errors.length) throw new Error(quote?.errors.join(' ') || 'No se pudo revisar la cotización.')
+        reviewedFingerprint = quote.fingerprint
+      }
+      const result = await whatsappApi.commercialDraftAction(conversationId, 'confirm',
+        { ...request, ...(reviewedFingerprint ? { reviewedFingerprint } : {}) })
       session.value = result.data!
     } catch (cause) {
       const recovered = await whatsappApi.getCommercialDraft(conversationId).catch(() => null)
@@ -594,7 +624,7 @@ export function useWhatsAppCommercialDraft(conversation: Ref<WhatsAppConversatio
     retireClean()
     generation++
   })
-  return { editor, session, draft, loading, syncing, error, saveState, commercialStatus, editable, owned, load, start, flush, action, submit, refreshStatus, reconcile, sendAddressChoices, sendProductChoices, canApplyProductSuggestion, addProductSuggestion, applyReservationSuggestion, resolveDraftAddress }
+  return { editor, session, draft, lineSupport, eligibleOrigins, assistedRoute, loading, syncing, error, saveState, commercialStatus, editable, owned, load, start, flush, action, submit, refreshStatus, reconcile, sendAddressChoices, sendProductChoices, canApplyProductSuggestion, addProductSuggestion, applyReservationSuggestion, resolveDraftAddress }
 }
 
 function message(cause: unknown) { return cause instanceof Error ? cause.message : 'No se pudo guardar el pedido. Reintenta.' }

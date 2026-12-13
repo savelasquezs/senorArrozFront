@@ -1,7 +1,7 @@
 <template>
   <div class="contents">
     <div ref="workspace" class="wa-workspace flex h-full min-h-0 flex-col" :data-wa-theme="whatsappTheme">
-      <header v-if="whatsappStore.enabled" class="wa-module-header">
+      <header v-if="whatsappStore.enabled || authStore.isAdmin || authStore.isSuperadmin" class="wa-module-header">
         <h1 class="inline-flex items-center gap-1.5 font-semibold"><ChatBubbleLeftRightIcon class="size-4 text-emerald-700" aria-hidden="true" />WhatsApp</h1>
         <div class="wa-module-actions">
           <span class="wa-connection" :class="signalRStatusClasses" :title="signalRError || signalRStatusLabel">
@@ -15,6 +15,13 @@
           <BaseButton variant="ghost" size="xs" :loading="whatsappStore.isLoadingConversations" @click="refreshOrderWorkspace">Actualizar</BaseButton>
         </div>
       </header>
+      <WhatsAppAssistancePanel ref="assistancePanel" />
+      <div v-if="assistance.blocked" role="status" class="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900">
+        <p>{{ assistance.blocked.receiverName }} está atendiendo y despachando los pedidos de tu línea de WhatsApp.</p>
+        <BaseButton v-if="authStore.isAdmin || authStore.isSuperadmin" size="xs" variant="outline" :loading="assistance.busy"
+          @click="assistance.respond(assistance.blocked.id, 'resume')">Retomar atención</BaseButton>
+        <p v-if="assistance.error" role="alert">{{ assistance.error }}</p>
+      </div>
       <div
         v-if="statusLoadError && whatsappStore.status"
         class="flex items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900"
@@ -70,7 +77,7 @@
               <input v-model="search" type="search" class="wa-inbox-search min-w-0" aria-label="Buscar conversaciones"
                 name="whatsapp-conversation-search" autocomplete="off" spellcheck="false"
                 placeholder="Nombre, teléfono o usuario" @input="onSearchInput" />
-              <button type="button" class="wa-start-chat" title="Nueva conversación" aria-label="Nueva conversación" aria-haspopup="dialog"
+              <button type="button" class="wa-start-chat" title="Nueva conversación" aria-label="Nueva conversación" aria-haspopup="dialog" :disabled="!!assistance.blocked"
                 @click="openConversationStarter()">
                 <UserPlusIcon class="size-4" aria-hidden="true" />
               </button>
@@ -106,7 +113,8 @@
                 </summary>
                 <div class="inbox-control-panel !p-1.5" role="region" aria-label="Herramientas de la bandeja">
                   <button v-for="tool in inboxTools" :key="tool.label" type="button" class="inbox-tool"
-                    :disabled="tool.disabled" :title="tool.title" @click="tool.run">
+                    :disabled="tool.disabled" :title="tool.title" :aria-haspopup="tool.dialog ? 'dialog' : undefined"
+                    :aria-busy="tool.busy" @click="runInboxTool(tool, $event)">
                     <component :is="tool.icon" class="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true" />
                     <span>{{ tool.label }}</span>
                     <span v-if="tool.label === 'Estado de la IA'" class="ml-auto truncate rounded-md border px-1.5 py-0.5 text-[10px]" :class="aiStatusChipClasses">
@@ -125,12 +133,6 @@
                   title="Proveedores" :aria-pressed="quickContactFilter === 'suppliers'"
                   @click="toggleQuickContactFilter('suppliers')">
                   <BuildingStorefrontIcon class="size-3.5" aria-hidden="true" />
-                </button>
-                <button v-if="canConfirmReservations" type="button" class="inbox-control"
-                  title="Enviar la confirmación de las reservas con domicilio de hoy"
-                  aria-haspopup="dialog" :aria-busy="confirmingReservations" @click="openReservationConfirmation">
-                  <CalendarDaysIcon class="size-3.5 shrink-0" aria-hidden="true" />
-                  <span>Confirmar reservas</span>
                 </button>
               </div>
               <button v-if="inboxFilterCount" type="button" class="inbox-control" aria-label="Restablecer filtros"
@@ -1120,6 +1122,7 @@ import {
   TagIcon,
   TruckIcon,
   UserCircleIcon,
+  UserGroupIcon,
   UserPlusIcon,
   ViewfinderCircleIcon,
   WrenchScrewdriverIcon,
@@ -1142,6 +1145,8 @@ import { useWhatsAppTextQueue } from '@/composables/useWhatsAppTextQueue'
 import WhatsAppForwardDialog from '@/components/whatsapp/WhatsAppForwardDialog.vue'
 import { useWhatsAppStore } from '@/store/whatsapp'
 import { useAuthStore } from '@/store/auth'
+import WhatsAppAssistancePanel from '@/components/whatsapp/WhatsAppAssistancePanel.vue'
+import { assistanceCoversChat, useWhatsAppAssistanceStore } from '@/store/whatsappAssistance'
 import { useBranchContextStore } from '@/store/branchContext'
 import { useWhatsAppComposer, type WhatsAppComposerDraft } from '@/composables/useWhatsAppComposer'
 import { useWhatsAppSavedStickers, whatsappStickerKey, type WhatsAppSavedSticker } from '@/composables/useWhatsAppSavedStickers'
@@ -1243,6 +1248,8 @@ const loadingStatus = ref(true)
 const statusLoadError = ref('')
 const inboxError = ref('')
 const selectedConversation = ref<WhatsAppConversation | null>(null)
+const assistance = useWhatsAppAssistanceStore()
+const assistancePanel = ref<InstanceType<typeof WhatsAppAssistancePanel> | null>(null)
 const editorScope = computed(() => `${authStore.user?.id}:${authStore.user?.role}:${workContext.selectedBranchId ?? authStore.branchId}`)
 const sidebarDrafts = ref(createOrderSidebarDrafts())
 watch(editorScope, () => { sidebarDrafts.value = createOrderSidebarDrafts() }, { flush: 'sync' })
@@ -1322,7 +1329,7 @@ const quickContactFilter = ref<QuickContactFilter>('')
 const loadedQuickContactFilter = ref<QuickContactFilter>('')
 const showAllInbox = computed(() => !!searchTerm.value || !!quickContactFilter.value || selectedLabel.value === 'reservation')
 const inboxDayKey = computed(() => Math.floor((clockNow.value - 5 * 3_600_000) / 86_400_000))
-const unreadOnly = ref(false)
+const unreadOnly = ref(route.query.unread === '1')
 const { draft, attachments, addFiles, removeAttachment, takeDraft, restoreDraft, resetComposer } =
   useWhatsAppComposer(computed(() => selectedConversation.value?.id ?? null))
 const { stickers: savedStickers, savedKeys: savedStickerKeys, saving: savingSticker, loadFailed: stickerLibraryFailed,
@@ -1367,7 +1374,7 @@ const { leftWidth, rightWidth, resize, step } = useResizableColumns(columnsConta
 const showQuickRepliesModal = ref(false)
 const showClosedDayReplies = ref(false)
 const showReservationConfirmation = ref(false)
-const canConfirmReservations = computed(() => ['Admin', 'Superadmin', 'Cashier'].includes(authStore.user?.role ?? ''))
+const canUseBranchTools = computed(() => ['Admin', 'Superadmin', 'Cashier'].includes(authStore.user?.role ?? ''))
 const { confirmingReservations, reservationConfirmationSummary, reservationConfirmationIssues, confirmTodayReservations } = useReservationConfirmations()
 
 function openReservationConfirmation() {
@@ -1470,6 +1477,13 @@ const inboxTools = computed(() => [
   { label: 'Responder por descanso', icon: MoonIcon, run: () => { showClosedDayReplies.value = true } },
   ...(diagnosticsBranchId.value ? [{ label: 'Estado de la IA', icon: CpuChipIcon, run: openAiDiagnostics,
     title: currentAiDiagnostics.value?.summary || whatsappStore.aiDiagnosticsError || 'Abrir actividad de la IA' }] : []),
+  ...(canUseBranchTools.value ? [
+    { label: 'Confirmar reservas', icon: CalendarDaysIcon, dialog: true, busy: confirmingReservations.value,
+      disabled: confirmingReservations.value, title: 'Enviar la confirmación de las reservas con domicilio de hoy',
+      run: openReservationConfirmation },
+    { label: 'Ayuda entre sedes', icon: UserGroupIcon, dialog: true,
+      run: () => { void assistancePanel.value?.open() } },
+  ] : []),
 ])
 
 const currentMessages = computed<WhatsAppMessage[]>(() =>
@@ -2256,6 +2270,15 @@ function closeWorkspaceMenus(keep?: HTMLDetailsElement, path: EventTarget[] = []
   if (!path.some(target => target instanceof HTMLElement && target.classList.contains('message-tools'))) {
     reactionPickerId.value = null
   }
+}
+
+function runInboxTool(tool: { run: () => void; dialog?: boolean }, event: MouseEvent) {
+  if (tool.dialog) {
+    closeWorkspaceMenus()
+    const trigger = (event.currentTarget as HTMLButtonElement).closest('details')?.querySelector('summary')
+    trigger?.focus()
+  }
+  tool.run()
 }
 
 function onDetailsToggle(event: Event) {
@@ -3929,6 +3952,38 @@ watch(sessionKey, () => {
   changingOperationalBranch.value = false
   if (viewActive && authStore.user) void retryWhatsAppStatus()
 }, { flush: 'sync' })
+
+watch([() => route.query.assistance, assistancePanel], ([show, panel]) => {
+  if (show === '1' && panel) {
+    void panel.open()
+    const { assistance: _assistance, ...query } = route.query
+    void router.replace({ query })
+  }
+}, { immediate: true })
+
+watch(() => route.query.unread, value => {
+  if (value === '1' && !unreadOnly.value) {
+    unreadOnly.value = true
+    void reloadConversations()
+  }
+})
+
+watch(() => assistance.signature, () => {
+  const selected = selectedConversation.value
+  if (selected && !selected.isCentralChannel) {
+    if (assistance.blocked && assistanceCoversChat(assistance.blocked, selected)
+      || selected.branchId !== assistance.branch && !assistance.active.some(r => assistanceCoversChat(r, selected) && r.receivingBranchId === assistance.branch)) {
+      whatsappStore.forgetConversation(selected.id)
+      selectedConversation.value = null
+      resetComposer()
+    } else {
+      void whatsappStore.fetchConversation(selected.id).then(current => {
+        if (current && selectedConversation.value?.id === selected.id) selectedConversation.value = current
+      }).catch(() => {})
+    }
+  }
+  if (viewActive && authStore.user) void retryWhatsAppStatus()
+})
 
 watch(
   () => route.query.conversationId,

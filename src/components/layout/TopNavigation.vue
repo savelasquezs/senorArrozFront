@@ -50,7 +50,8 @@
 					<span class="whitespace-nowrap">Nuevo pedido</span>
 				</RouterLink>
 			</template>
-			<OperationalChecklist v-if="canAccessOrders" />
+			<OperationalChecklist v-if="canAccessOrders" ref="checklist" />
+			<NotificationBell @reminder="period => checklist?.open(period)" />
 			<EmployeeLunchControl />
 			<UserMenu />
 		</div>
@@ -73,6 +74,7 @@ import BranchSelector from './BranchSelector.vue';
 import UserMenu from './UserMenu.vue';
 import EmployeeLunchControl from '@/components/users/EmployeeLunchControl.vue';
 import OperationalChecklist from '@/components/operationalChecklist/OperationalChecklist.vue';
+import NotificationBell from './NotificationBell.vue';
 import DailyPromotionModal from '@/components/dailyPromotion/DailyPromotionModal.vue';
 import { useAuthStore } from '@/store/auth';
 import { useWhatsAppStore } from '@/store/whatsapp';
@@ -85,6 +87,7 @@ const whatsappStore = useWhatsAppStore();
 const dailyPromotionStore = useDailyPromotionStore();
 const branchContext = useBranchContextStore();
 const showDailyPromotionModal = ref(false);
+const checklist = ref<InstanceType<typeof OperationalChecklist> | null>(null);
 
 const canAccessOrders = computed(
 	() => authStore.isSuperadmin || authStore.isAdmin || authStore.isCashier,

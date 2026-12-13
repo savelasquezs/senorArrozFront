@@ -57,6 +57,10 @@ class IntegrationApi extends BaseApi {
     return this.post<ApiResponse<{ queued: boolean }>>(`/branches/${branchId}/integrations/apps/rappi/availability/reconcile`, {})
   }
 
+  getOperationalNotificationSummary() {
+    return this.get<{ payments: number; tracking: number; transfers: number }>('/operational-notifications/summary')
+  }
+
   getOperationalStatus(branchId?: number | null) {
     return this.get<ApiResponse<{ rappi?: RappiConnection | null; pending: number }>>('/integrations/apps/status', {
       params: branchId ? { branchId } : {},

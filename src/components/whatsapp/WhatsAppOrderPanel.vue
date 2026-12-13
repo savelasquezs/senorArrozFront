@@ -64,9 +64,32 @@
     </div>
     <template v-else>
       <div v-show="sidebarForm" ref="sidebarFormTarget" class="min-h-0 min-w-0 flex-1" />
-      <fieldset v-show="!sidebarForm" :disabled="orderEditorDisabled" class="min-h-0 min-w-0 w-full flex-1 overflow-hidden border-0 p-0 disabled:opacity-65">
-        <OrderSidebar chat-actions :whatsapp-contact="conversation" :can-send-address-choices="canSendChoices && !sendingChoices"
-          @send-address-choices="sendChoices" @draft-message="text => emit('draft-message', conversation.id, text)" />
+      <fieldset v-show="!sidebarForm" :disabled="orderEditorDisabled" class="flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden border-0 p-0 disabled:opacity-65">
+        <div v-if="assistedRoute || eligibleOrigins.length || draft?.whatsAppAssistanceSourceBranchId" class="space-y-2 border-b px-3 py-2 text-xs">
+          <label v-if="!lineSupport" class="block">Procedencia del pedido
+            <select :value="draft?.whatsAppAssistanceSourceBranchId ?? ''" class="mt-1 block w-full rounded border border-gray-300 bg-white p-1.5"
+              @change="changeOrigin(($event.target as HTMLSelectElement).value)">
+              <option value="">Esta sucursal</option>
+              <option v-for="entry in eligibleOrigins" :key="entry.id" :value="entry.sourceBranchId">{{ entry.sourceName }}</option>
+            </select>
+          </label>
+          <template v-if="assistedRoute">
+            <p><strong>{{ assistedRoute.sourceName }}</strong> · Despacha {{ assistedRoute.receiverDispatches ? assistedRoute.receiverName : assistedRoute.sourceName }}</p>
+            <p v-if="assistedRoute.deliverySurcharge && draft?.type !== 'onsite'">Adicional al domiciliario: {{ pesos.format(assistedRoute.deliverySurcharge) }}</p>
+            <BaseButton v-if="draft && draft.branchId !== dispatchBranch" type="button" size="xs" variant="outline"
+              @click="changeDispatch">Actualizar sede de despacho</BaseButton>
+          </template>
+          <p v-else-if="draft?.whatsAppAssistanceSourceBranchId" role="alert">El apoyo finalizó. Actualiza la procedencia del pedido.</p>
+        </div>
+        <OrderSidebar class="flex-1 !h-auto" chat-actions :whatsapp-contact="conversation" :assistance-dispatch-locked="!!assistedRoute" :can-send-address-choices="canSendChoices && !sendingChoices"
+          @send-address-choices="sendChoices" @draft-message="text => emit('draft-message', conversation.id, text)">
+          <template #pickup-notice>
+            <p v-if="lineSupport && lineSupport.receiverDispatches && draft?.type === 'onsite'"
+              role="alert" class="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-100">
+              Recuerda indicarle al cliente que debe recoger en <strong>{{ lineSupport.receiverName }}</strong>, la sede que despacha por {{ lineSupport.sourceName }}.
+            </p>
+          </template>
+        </OrderSidebar>
       </fieldset>
     </template>
     <BaseDialog v-model="showNotes" title="Notas internas · nunca se envían al cliente" size="md">
@@ -127,10 +150,24 @@ const emit = defineEmits<{
   'product-suggestion-state': [state: WhatsAppProductSuggestionState]
   'view-chat': []
 }>()
-const { editor, session, draft, loading, syncing, error, saveState, commercialStatus, editable, owned, load, start, flush, action, refreshStatus, reconcile, sendAddressChoices, sendProductChoices, canApplyProductSuggestion, addProductSuggestion, applyReservationSuggestion, resolveDraftAddress } = useWhatsAppCommercialDraft(toRef(props, 'conversation'), props.initialDraft, async () => {
+const { editor, session, draft, lineSupport, eligibleOrigins, assistedRoute, loading, syncing, error, saveState, commercialStatus, editable, owned, load, start, flush, action, refreshStatus, reconcile, sendAddressChoices, sendProductChoices, canApplyProductSuggestion, addProductSuggestion, applyReservationSuggestion, resolveDraftAddress } = useWhatsAppCommercialDraft(toRef(props, 'conversation'), props.initialDraft, async () => {
   await orderLookup
   return active.value && ordersReady.value && !ordersError.value && !pendingReservations.value.length
 })
+const dispatchBranch = computed(() => assistedRoute.value
+  ? (assistedRoute.value.receiverDispatches ? assistedRoute.value.receivingBranchId : assistedRoute.value.sourceBranchId) : null)
+const pesos = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 })
+
+function changeDispatch() {
+  if (dispatchBranch.value) void editor.changeOperationalBranch(dispatchBranch.value)
+}
+
+function changeOrigin(value: string) {
+  if (!draft.value) return
+  draft.value.whatsAppAssistanceSourceBranchId = value ? Number(value) : null
+  changeDispatch()
+}
+
 const sidebarFormTarget = ref<HTMLElement | null>(null)
 const sidebarForm = ref<OrderSidebarFormKind | null>(null)
 const sidebarFormSaving = ref(false)

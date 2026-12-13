@@ -5,11 +5,13 @@ import type { EmployeeLunchState } from '@/services/MainAPI/employeeLunchApi';
 
 const mocks = vi.hoisted(() => ({
   api: { me: vi.fn(), branch: vi.fn(), change: vi.fn() },
-  auth: { isKitchen: false, user: { id: 1, role: 'Cashier', accountType: 'personal' }, logout: vi.fn() },
+  auth: { isKitchen: false, isCashier: true, user: { id: 1, role: 'Cashier', accountType: 'personal' }, logout: vi.fn() },
+  assistance: { data: { lines: [{ id: 1 }], branches: [{ id: 2 }] }, outgoing: null as { id: number } | null },
   route: { path: '/orders' }, push: vi.fn(),
   signalR: { on: vi.fn(), off: vi.fn() },
 }));
 vi.mock('@/store/auth', () => ({ useAuthStore: () => mocks.auth }));
+vi.mock('@/store/whatsappAssistance', () => ({ useWhatsAppAssistanceStore: () => mocks.assistance }));
 vi.mock('@/store/branchContext', () => ({ useBranchContextStore: () => ({ selectedBranchId: 1 }) }));
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: mocks.push }), useRoute: () => mocks.route }));
 vi.mock('@/composables/useSignalR', () => ({ useSignalR: () => ({ on: mocks.signalR.on, off: mocks.signalR.off, connectionState: { value: 'disconnected' } }) }));
@@ -25,6 +27,7 @@ let wrapper: VueWrapper;
 beforeEach(() => {
   vi.clearAllMocks(); mocks.api.me.mockReset(); mocks.api.branch.mockReset(); mocks.api.change.mockReset(); mocks.auth.isKitchen = false;
   mocks.auth.user = { id: 1, role: 'Cashier', accountType: 'personal' };
+  mocks.assistance.outgoing = null;
   mocks.route.path = '/orders'; document.body.innerHTML = '<div id="app"></div>';
 });
 afterEach(() => { wrapper?.unmount(); document.body.innerHTML = ''; });
@@ -37,6 +40,24 @@ const password = async () => {
 const submit = async () => { document.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await flushPromises(); };
 
 describe('almuerzos', () => {
+  it('ofrece al cajero abrir la solicitud de apoyo antes de registrar la salida', async () => {
+    mocks.api.me.mockResolvedValue(idle());
+    await show(); await wrapper.get('button').trigger('click'); await flushPromises();
+    const option = Array.from(document.querySelectorAll('button')).find(button => button.textContent?.trim() === 'Pedir apoyo por WhatsApp');
+    expect(option).toBeDefined();
+    option!.click();
+    await flushPromises();
+    expect(mocks.push).toHaveBeenCalledWith({ path: '/whatsapp', query: { assistance: '1' } });
+    expect(mocks.api.change).not.toHaveBeenCalled();
+  });
+
+  it('omite la sugerencia si la sucursal ya tiene una solicitud o apoyo', async () => {
+    mocks.assistance.outgoing = { id: 11 };
+    mocks.api.me.mockResolvedValue(idle());
+    await show(); await wrapper.get('button').trigger('click'); await flushPromises();
+    expect(document.body.textContent).not.toContain('Pedir apoyo por WhatsApp');
+  });
+
   it('no bloquea la operación si falla la consulta inicial de almuerzo', async () => {
     mocks.api.me.mockRejectedValue(new Error('Error interno del servidor'));
     await show();

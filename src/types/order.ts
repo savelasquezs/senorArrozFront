@@ -117,6 +117,8 @@ export interface DraftOrder {
     branchId?: number | null
     source?: 'WhatsApp' | null
     whatsappConversationId?: number | null
+    whatsAppAssistanceSourceBranchId?: number | null
+    whatsAppAssistanceTariffBranchId?: number | null
     type: OrderType
     customerId: number | null
     customerName: string | null
@@ -489,6 +491,7 @@ export interface CreateOrderDto {
     branchId: number
     posCreationKey?: string
     whatsappConversationId?: number
+    whatsAppAssistanceSourceBranchId?: number | null
     takenById: number
     customerId?: number
     addressId?: number
