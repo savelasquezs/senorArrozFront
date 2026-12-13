@@ -268,7 +268,10 @@
             </div>
 
             <!-- Abono a domiciliario -->
-            <div v-if="skipAutoAdvance && presetDeliverymanId" class="border-t border-gray-200 pt-3">
+            <div v-if="presetLine && presetDeliverymanId" class="border-t border-gray-200 pt-3">
+                <p class="text-sm text-gray-700">Pago del domiciliario <strong>{{ presetLine.notes }}</strong></p>
+            </div>
+            <div v-else-if="skipAutoAdvance && presetDeliverymanId" class="border-t border-gray-200 pt-3">
                 <p class="text-xs text-blue-900 bg-blue-50 border border-blue-100 rounded-lg p-3">
                     Gasto imputado al domiciliario en liquidación. El abono contable se registra al confirmar la liquidación.
                 </p>
@@ -425,6 +428,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import type { ExpenseHeader, CreateExpenseHeaderDto, UpdateExpenseHeaderDto, CreateExpenseDetailDto, CreateExpenseBankPaymentDto, SupplierExpenseSuggestion, ExpenseCategory, CreateExpenseCategoryDto, CreateExpenseDto, Expense } from '@/types/expense'
+import type { ExpenseLinePreset } from '@/types/expense'
 import type { Supplier, CreateSupplierDto } from '@/types/supplier'
 import { expenseHeaderApi } from '@/services/MainAPI/expenseHeaderApi'
 import { bankApi } from '@/services/MainAPI/bankApi'
@@ -465,6 +469,7 @@ interface Props {
     focusDetailId?: number | null
     /** Pre-asigna domiciliario (p. ej. liquidación). */
     presetDeliverymanId?: number | null
+    presetLine?: ExpenseLinePreset | null
     /** No crear abono automático al guardar (el abono va en la liquidación). */
     skipAutoAdvance?: boolean
     /** Permite eliminar el ExpenseHeader completo al editar. */
@@ -591,7 +596,7 @@ const draftReady = ref(false)
 const referencesReady = ref(false)
 
 const isExpenseDraftEnabled = computed(() =>
-    !props.editingExpense && !props.presetDeliverymanId && !props.skipAutoAdvance && !props.informalLoanId,
+    !props.editingExpense && !props.presetDeliverymanId && !props.presetLine && !props.skipAutoAdvance && !props.informalLoanId,
 )
 
 function getExpenseDraftScope(): ExpenseFormDraftScope | null {
@@ -699,7 +704,7 @@ function closeForm() {
 function requestClose() {
     if (savingExpense.value) return
     if (!isExpenseDraftEnabled.value || !hasCurrentExpenseDraftContent()) {
-        discardExpenseDraft()
+        if (isExpenseDraftEnabled.value) discardExpenseDraft()
         closeForm()
         return
     }
@@ -1035,7 +1040,7 @@ const initializeForm = async () => {
         }
         await ensureSupplierOption(DEFAULT_GENERAL_SUPPLIER_ID)
         const restored = restoreExpenseDraft()
-        if (!restored && props.presetDeliverymanId) {
+        if (!restored && props.presetDeliverymanId && !props.skipAutoAdvance) {
             selectedDeliverymanId.value = props.presetDeliverymanId
             isDeliverymanAdvance.value = true
         } else if (!restored) {
@@ -1043,6 +1048,7 @@ const initializeForm = async () => {
             isDeliverymanAdvance.value = false
         }
         await ensureSupplierOption(formData.value.supplierId)
+        if (props.presetLine) addPresetLine(props.presetLine)
         syncLineNotesVisibilityFromDetails()
     }
     draftReady.value = true
@@ -1421,6 +1427,25 @@ const addDetail = () => {
     })
 }
 
+function addPresetLine(preset: ExpenseLinePreset) {
+    const name = preset.name.trim().toLocaleLowerCase('es')
+    const matches = expenseInventoryCatalog.value.filter(expense =>
+        !expense.tracksInventory && expense.name.trim().toLocaleLowerCase('es') === name,
+    )
+    const expense = matches.length === 1 ? matches[0] : undefined
+    addDetail()
+    const line = formData.value.expenseDetails[0]!
+    Object.assign(line, {
+        expenseId: expense?.id ?? 0,
+        expenseName: expense ? `${expense.name} - ${expense.unitDisplay}` : '',
+        expenseUnit: expense?.unitDisplay,
+        amount: Math.round(preset.total),
+        total: roundMoney(preset.total),
+        notes: preset.notes,
+    })
+    if (!expense) error('Selecciona el concepto del gasto', `No se pudo preseleccionar «${preset.name}» del catálogo.`)
+}
+
 const removeDetail = (index: number) => {
     const row = formData.value.expenseDetails[index]
     if (row) {
@@ -1493,6 +1518,7 @@ async function onConfirmExpenseAdvanceSync() {
 }
 
 const handleSubmit = async () => {
+    if (savingExpense.value) return
     if (props.editingExpense && !canSaveEditingExpense.value) {
         error('Edición no permitida', 'El cajero solo puede modificar gastos de la fecha actual.')
         return
@@ -1533,7 +1559,7 @@ async function executeExpenseSave() {
             supplierId: formData.value.supplierId!,
             ...(deliverymanForHeader ? { deliverymanId: deliverymanForHeader } : {}),
             includeVat: applyVat.value,
-            idempotencyKey: crypto.randomUUID(),
+            idempotencyKey: props.presetLine?.idempotencyKey ?? crypto.randomUUID(),
             ...(headerNotes ? { notes: headerNotes.slice(0, 2000) } : { notes: null }),
             expenseDetails: formData.value.expenseDetails.map(d => {
                 const userTotal = roundMoney(Number(d.total ?? 0) || 0)
@@ -1566,6 +1592,10 @@ async function executeExpenseSave() {
             result = await expenseHeaderApi.updateExpenseHeader(props.editingExpense.id, payload as UpdateExpenseHeaderDto)
         } else {
             result = await expenseHeaderApi.createExpenseHeader(payload as CreateExpenseHeaderDto)
+        }
+
+        if (props.presetLine && roundMoney(Number(result.total)) !== roundMoney(invoiceGrossTotal.value)) {
+            error('El cierre ya tiene un gasto', `Se conservó el gasto #${result.id} por ${formatCurrency(Number(result.total))}.`)
         }
 
         const deliverymanForAdvance = selectedDeliverymanId.value

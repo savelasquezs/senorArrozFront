@@ -1,9 +1,13 @@
 <template>
     <div
-        class="group rounded-lg border bg-white p-2 sm:p-2.5 transition-shadow touch-manipulation"
-        :class="stats.dayBlocked
-            ? 'border-amber-200 ring-1 ring-amber-200/80 shadow-sm'
-            : 'border-gray-200 shadow-sm hover:shadow-md hover:border-gray-300'"
+        class="group rounded-lg border p-2 sm:p-2.5 transition-shadow touch-manipulation"
+        :class="
+            pendingDeliveries
+                ? 'border-red-400 bg-red-50 ring-1 ring-red-200 shadow-sm'
+                : stats.dayBlocked
+                    ? 'border-amber-200 bg-white ring-1 ring-amber-200/80 shadow-sm'
+                    : 'border-gray-200 bg-white shadow-sm hover:shadow-md hover:border-gray-300'
+        "
     >
         <!-- Fila 1: identidad + saldo -->
         <div class="flex items-start gap-2 min-w-0">
@@ -20,11 +24,17 @@
                     </span>
                 </div>
             </div>
-            <div
+            <div v-if="pendingDeliveries" class="text-right text-red-800 leading-tight">
+                <div class="text-xs font-bold">
+                    {{ pendingDeliveries }} {{ pendingDeliveries === 1 ? 'pedido en camino' : 'pedidos en camino' }}
+                </div>
+                <div class="mt-0.5 text-[10px] font-medium">Espera para liquidar</div>
+            </div>
+            <div v-else
                 class="shrink-0 text-right"
                 :title="`Saldo a entregar: ${formatCurrency(stats.currentBalance)}`"
             >
-                <div class="text-[9px] font-medium uppercase tracking-wide text-gray-400">Saldo</div>
+                <div class="text-[9px] font-medium uppercase tracking-wide text-gray-500">Saldo a entregar</div>
                 <div
                     :class="[
                         'text-sm font-bold tabular-nums leading-none',
@@ -108,7 +118,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { DeliverymanStats } from '@/types/deliveryman'
 import { useFormatting } from '@/composables/useFormatting'
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -126,6 +136,7 @@ const emit = defineEmits<{
 }>()
 
 const { formatCurrency } = useFormatting()
+const pendingDeliveries = computed(() => props.stats.ordersOnTheWayCount ?? 0)
 const localBaseAmount = ref(props.stats.baseAmount)
 
 watch(

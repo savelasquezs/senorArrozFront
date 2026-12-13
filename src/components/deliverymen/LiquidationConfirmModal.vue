@@ -1,21 +1,6 @@
 <template>
     <BaseDialog :model-value="isOpen" @update:model-value="$emit('close')" title="Liquidación completada" size="md" icon-variant="success">
         <div class="space-y-4">
-            <div class="flex items-center justify-center">
-                <div class="w-16 h-16 bg-green-100 rounded-full flex items-center justify-center">
-                    <CheckCircleIcon class="w-10 h-10 text-green-600" />
-                </div>
-            </div>
-
-            <div class="text-center">
-                <h3 class="text-lg font-semibold text-gray-900 mb-2">
-                    ¡Domiciliario liquidado exitosamente!
-                </h3>
-                <p class="text-gray-600">
-                    Se ha creado un abono de <span class="font-semibold">{{ formatCurrency(amount) }}</span>
-                </p>
-            </div>
-
             <div class="bg-gray-50 rounded-lg p-4 space-y-2">
                 <div class="flex justify-between text-sm">
                     <span class="text-gray-600">Domiciliario:</span>
@@ -25,23 +10,19 @@
                     <span class="text-gray-600">Monto liquidado:</span>
                     <span class="font-semibold text-green-600">{{ formatCurrency(amount) }}</span>
                 </div>
-                <div class="flex justify-between text-sm">
-                    <span class="text-gray-600">Balance final:</span>
-                    <span class="font-medium text-gray-900">{{ formatCurrency(baseAmount) }}</span>
-                </div>
             </div>
 
-            <div class="border-t pt-4">
-                <p class="text-sm text-gray-600 text-center mb-4">
-                    ¿Deseas registrar este monto como gasto en el sistema?
-                </p>
-                <div class="bg-blue-50 border border-blue-200 rounded-lg p-3">
-                    <div class="flex items-start">
-                        <InformationCircleIcon class="w-5 h-5 text-blue-600 mt-0.5 mr-2 flex-shrink-0" />
-                        <p class="text-sm text-blue-800">
-                            Puedes crear el gasto ahora o hacerlo más tarde desde la sección de gastos.
-                        </p>
-                    </div>
+            <p v-if="loadingDeliveryFees" class="text-sm text-gray-600">Cargando tarifas de la jornada…</p>
+            <div v-else-if="deliveryFees != null" class="border-t pt-4 space-y-3 text-sm">
+                <h3 class="font-semibold text-gray-900">Gasto sugerido · Domiciliario adicional</h3>
+                <BaseInput v-model="basicPay" label="Básico del domiciliario" type="number" :min="0" :step="1" />
+                <div class="flex justify-between gap-2">
+                    <span class="text-gray-600">Tarifas de domicilios entregados</span>
+                    <span>{{ formatCurrency(deliveryFees) }}</span>
+                </div>
+                <div class="flex justify-between gap-2 font-semibold">
+                    <span>Total sugerido</span>
+                    <span>{{ formatCurrency(suggestedTotal ?? 0) }}</span>
                 </div>
             </div>
         </div>
@@ -50,31 +31,46 @@
             <BaseButton @click="$emit('close')" variant="secondary">
                 Cerrar
             </BaseButton>
-            <BaseButton @click="$emit('go-to-expenses')" variant="primary">
-                Ir a Gastos
+            <BaseButton v-if="deliveryFees != null" variant="primary" :disabled="suggestedTotal == null"
+                @click="openSuggestedExpense">
+                Crear gasto sugerido
             </BaseButton>
         </template>
     </BaseDialog>
 </template>
 
 <script setup lang="ts">
+import { computed, ref } from 'vue'
 import { useFormatting } from '@/composables/useFormatting'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
-import { CheckCircleIcon, InformationCircleIcon } from '@heroicons/vue/24/outline'
+import BaseInput from '@/components/ui/BaseInput.vue'
 
 interface Props {
     isOpen: boolean
     deliverymanName: string
     amount: number
-    baseAmount: number
+    deliveryFees: number | null
+    loadingDeliveryFees: boolean
 }
 
-defineProps<Props>()
-defineEmits<{
+const props = defineProps<Props>()
+const emit = defineEmits<{
     'close': []
-    'go-to-expenses': []
+    'create-expense': [total: number]
 }>()
+
+const basicPay = ref<string | number | null>(60000)
+const suggestedTotal = computed(() => {
+    const basic = basicPay.value
+    if (typeof basic !== 'number' || !Number.isSafeInteger(basic) || basic < 0 || props.deliveryFees == null) return null
+    const total = basic + props.deliveryFees
+    return total > 0 ? total : null
+})
+
+function openSuggestedExpense() {
+    if (suggestedTotal.value != null) emit('create-expense', suggestedTotal.value)
+}
 
 const { formatCurrency } = useFormatting()
 </script>

@@ -2,14 +2,14 @@
     <div class="contents">
         <div class="p-6 space-y-6">
             <!-- Header -->
-            <div class="flex items-center justify-between">
+            <div class="flex flex-wrap items-center justify-between gap-3">
                 <div>
                     <h1 class="text-2xl font-bold text-gray-900">Gestión de Domiciliarios</h1>
                     <p class="text-sm text-gray-500 mt-1">Control de efectivo y abonos del día</p>
                 </div>
                 
                 <!-- Filtro de fecha -->
-                <div class="flex items-center gap-3">
+                <div class="flex flex-wrap items-center gap-3">
                     <BaseDatePicker
                         v-model="selectedDate"
                         variant="compact"
@@ -18,6 +18,9 @@
                     />
                     <BaseButton @click="loadData" variant="outline" size="sm" :loading="loading">
                         <ArrowPathIcon class="w-4 h-4" />
+                    </BaseButton>
+                    <BaseButton variant="primary" size="sm" @click="showExpenseForm = true">
+                        <PlusIcon class="w-4 h-4 mr-1" /> Nuevo gasto
                     </BaseButton>
                 </div>
             </div>
@@ -139,12 +142,24 @@
         />
 
         <LiquidationConfirmModal
+            v-if="liquidatedDeliveryman"
             :is-open="showLiquidationModal"
-            :deliveryman-name="liquidatedDeliveryman?.name || ''"
-            :amount="liquidatedDeliveryman?.amount || 0"
-            :base-amount="liquidatedDeliveryman?.baseAmount || 0"
+            :deliveryman-name="liquidatedDeliveryman.name"
+            :amount="liquidatedDeliveryman.amount"
+            :delivery-fees="liquidatedDeliveryman.deliveryFees"
+            :loading-delivery-fees="liquidatedDeliveryman.loadingDeliveryFees"
             @close="closeLiquidationModal"
-            @go-to-expenses="goToExpenses"
+            @create-expense="openSuggestedExpense"
+        />
+
+        <ExpenseFormModal
+            v-if="showExpenseForm"
+            :is-open="showExpenseForm"
+            :preset-deliveryman-id="suggestedExpense ? liquidatedDeliveryman?.id : null"
+            :preset-line="suggestedExpense"
+            :skip-auto-advance="suggestedExpense != null"
+            @close="closeExpenseForm"
+            @submit="handleExpenseCreated"
         />
 
         <DeliverymanOrdersModal
@@ -171,6 +186,7 @@ import { ORDERS_SIGNALR_HUB_URL } from '@/config/signalr'
 import { deliverymanApi, type DeliverymanLastLocationDto } from '@/services/MainAPI/deliverymanApi'
 import { orderApi } from '@/services/MainAPI/orderApi'
 import type { OrderListItem } from '@/types/order'
+import type { ExpenseHeader, ExpenseLinePreset } from '@/types/expense'
 import type { DeliverymanStats, DeliverymanAdvance, DeliverymanDetail, SettleDeliverymanDayResultDto } from '@/types/deliveryman'
 import { useOrdersDraftsStore } from '@/store/ordersDrafts'
 import BaseDatePicker from '@/components/ui/BaseDatePicker.vue'
@@ -183,11 +199,12 @@ import LiquidationWizardModal from '@/components/deliverymen/LiquidationWizardMo
 import LiquidationConfirmModal from '@/components/deliverymen/LiquidationConfirmModal.vue'
 import DeliverymanOrdersModal from '@/components/deliverymen/DeliverymanOrdersModal.vue'
 import type { DriverLocation } from '@/components/delivery/DeliveryMap.vue'
-import { ArrowPathIcon, TruckIcon } from '@heroicons/vue/24/outline'
+import { ArrowPathIcon, PlusIcon, TruckIcon } from '@heroicons/vue/24/outline'
 import { defaultBusinessCalendar, todayYmd } from '@/utils/datetime'
 import { ordersForCurrentDeliveryRoutes } from '@/utils/deliveryMapRoutes'
 
 const DeliveryMapAsync = defineAsyncComponent(() => import('@/components/delivery/DeliveryMap.vue'))
+const ExpenseFormModal = defineAsyncComponent(() => import('@/components/expenses/ExpenseFormModal.vue'))
 
 const route = useRoute()
 const router = useRouter()
@@ -237,10 +254,19 @@ const showDetailModal = ref(false)
 const showOrdersModal = ref(false)
 const showLiquidationModal = ref(false)
 const showLiquidationWizard = ref(false)
+const showExpenseForm = ref(false)
 const ordersModalDeliveryman = ref<{ id: number; name: string } | null>(null)
 const editingAdvance = ref<DeliverymanAdvance | null>(null)
 const selectedDeliverymanDetail = ref<DeliverymanDetail | null>(null)
-const liquidatedDeliveryman = ref<{ name: string; amount: number; baseAmount: number } | null>(null)
+const liquidatedDeliveryman = ref<{
+    id: number
+    date: string
+    name: string
+    amount: number
+    deliveryFees: number | null
+    loadingDeliveryFees: boolean
+} | null>(null)
+const suggestedExpense = ref<ExpenseLinePreset | null>(null)
 
 /** Mapa: montaje del componente (chunk) y APIs GPS/pedidos solo tras el clic del usuario. */
 const liveMapActivated = ref(false)
@@ -587,18 +613,41 @@ const openLiquidationWizard = () => {
     showLiquidationWizard.value = true
 }
 
-const handleSettleSuccess = async (result: SettleDeliverymanDayResultDto) => {
+const handleSettleSuccess = async (
+    result: SettleDeliverymanDayResultDto,
+    { mode, date }: { mode: 1 | 2; date: string },
+) => {
     const d = selectedDeliverymanDetail.value
-    liquidatedDeliveryman.value = d
-        ? {
-              name: d.deliverymanName,
-              amount: result.surplusApplied,
-              baseAmount: d.baseAmount,
-          }
-        : null
+    if (!d) return
+    liquidatedDeliveryman.value = {
+        id: d.deliverymanId,
+        date,
+        name: d.deliverymanName,
+        amount: result.surplusApplied,
+        deliveryFees: null,
+        loadingDeliveryFees: mode === 1,
+    }
+    const settlement = liquidatedDeliveryman.value
     showLiquidationModal.value = true
     closeDetailModal()
-    await loadData()
+    const refresh = loadData()
+    if (settlement.loadingDeliveryFees) {
+        try {
+            const summary = await deliverymanApi.getDaySummary(settlement.id, { date })
+            const fees = summary.fullDayStats?.totalDeliveryFee
+            if (fees == null || !Number.isFinite(fees) || fees < 0) {
+                throw new Error('El resumen no incluye las tarifas del día.')
+            }
+            settlement.deliveryFees = fees
+        } catch (err) {
+            if (settlement === liquidatedDeliveryman.value) {
+                error('No se pudo calcular el gasto sugerido', err instanceof Error ? err.message : undefined)
+            }
+        } finally {
+            settlement.loadingDeliveryFees = false
+        }
+    }
+    await refresh
 }
 
 const handleUnlockDay = async (deliverymanId: number) => {
@@ -684,9 +733,31 @@ const closeLiquidationModal = () => {
     liquidatedDeliveryman.value = null
 }
 
-const goToExpenses = () => {
+const openSuggestedExpense = (total: number) => {
+    const settlement = liquidatedDeliveryman.value
+    if (!settlement || settlement.deliveryFees == null) return
+    suggestedExpense.value = {
+        name: 'Domiciliario adicional',
+        total,
+        notes: settlement.name,
+        idempotencyKey: `domiciliario-adicional:${settlement.id}:${settlement.date}`,
+    }
+    showLiquidationModal.value = false
+    showExpenseForm.value = true
+}
+
+const closeExpenseForm = () => {
+    showExpenseForm.value = false
+    if (suggestedExpense.value) showLiquidationModal.value = true
+    suggestedExpense.value = null
+}
+
+const handleExpenseCreated = async (expense: ExpenseHeader) => {
+    showExpenseForm.value = false
+    suggestedExpense.value = null
     closeLiquidationModal()
-    router.push('/expenses')
+    success('Gasto registrado', 5000, `Comprobante #${expense.id}`)
+    await loadData()
 }
 
 onMounted(() => {
