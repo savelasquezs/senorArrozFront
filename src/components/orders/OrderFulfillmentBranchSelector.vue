@@ -6,6 +6,10 @@
             {{ loadError }}
             <button type="button" class="ml-2 underline" @click="loadBranches">Reintentar</button>
         </div>
+        <BaseSelect v-else-if="!order.branchId" :model-value="null" :options="branches"
+            :label="branchLabel" size="sm" value-key="id" display-key="name"
+            placeholder="Selecciona la sucursal" :disabled="changingBranch"
+            @update:model-value="selectBranch" />
         <template v-else-if="otherBranches.length">
             <button type="button" class="inline-flex min-h-7 items-center gap-1 text-left text-xs text-gray-500 underline-offset-2 hover:text-emerald-700 hover:underline disabled:opacity-50"
                 :class="{ 'font-medium text-emerald-700': isRemote }" :disabled="changingBranch" :aria-expanded="alternativeEnabled"
@@ -14,7 +18,7 @@
             </button>
             <div v-if="alternativeEnabled" class="mt-1.5 rounded-lg border border-gray-200 bg-gray-50 p-2">
                 <BaseSelect :model-value="selectedRemoteBranchId" :options="otherBranches"
-                    :label="order.type === 'onsite' ? 'Sucursal donde se recoge' : 'Sucursal que prepara y entrega'"
+                    :label="branchLabel"
                     size="sm" value-key="id" display-key="name"
                     placeholder="Selecciona la sucursal" :disabled="changingBranch"
                     @update:model-value="selectBranch" />
@@ -47,6 +51,7 @@ const alternativeEnabled = ref(false)
 let loadVersion = 0
 
 const workspaceBranchId = computed(() => props.order.workspaceBranchId ?? drafts.activeBranchId)
+const branchLabel = computed(() => props.order.type === 'onsite' ? 'Sucursal donde se recoge' : 'Sucursal que prepara y entrega')
 const otherBranches = computed(() => branches.value.filter(branch => branch.id !== workspaceBranchId.value))
 const isRemote = computed(() => props.order.branchId != null
     && props.order.branchId !== workspaceBranchId.value)

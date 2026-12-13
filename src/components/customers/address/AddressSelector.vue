@@ -5,7 +5,9 @@
         </div>
 
         <div class="space-y-3">
-            <div v-if="isLoading" class="text-center py-4">
+            <p v-if="waitingForBranch" class="text-sm text-gray-500">Selecciona la sucursal para elegir la dirección y consultar su tarifa.</p>
+
+            <div v-else-if="isLoading" class="text-center py-4">
                 <BaseLoading text="Cargando direcciones..." size="sm" />
             </div>
 
@@ -212,15 +214,17 @@ const showDeliveryFeeModal = ref(false)
 const deliveryFeeAddress = ref<CustomerAddress | null>(null)
 
 const effectiveBranchId = computed<number | null>(() => {
-    const orderBranchId = props.mode === 'draft'
-        ? draftStore.currentOrder?.branchId
-        : dataStore.current?.branchId
-    return props.operationBranchId ?? orderBranchId
+    if (props.mode === 'draft' && draftStore.currentOrder) {
+        return props.operationBranchId ?? draftStore.currentOrder.branchId ?? null
+    }
+    return props.operationBranchId
+        ?? (props.mode === 'persisted' ? dataStore.current?.branchId : undefined)
         ?? branchContext.selectedBranchId
         ?? authStore.branchId
         ?? props.branchId
         ?? null
 })
+const waitingForBranch = computed(() => props.mode === 'draft' && !effectiveBranchId.value)
 
 const emptyAddressForm = (): CustomerAddressFormData => ({
     neighborhoodId: 0,
@@ -272,6 +276,7 @@ const selectedAddress = computed(() => {
 })
 
 const errorMessage = computed(() => {
+    if (waitingForBranch.value) return null
     const orderType = props.mode === 'draft'
         ? draftStore?.currentOrder?.type
         : dataStore?.current?.type
@@ -510,6 +515,7 @@ const closeEditModal = () => {
 }
 
 watch(() => [props.customerId, effectiveBranchId.value], ([newCustomerId]) => {
+    if (waitingForBranch.value) return
     if (newCustomerId) {
         loadCustomerAddresses()
     } else {
