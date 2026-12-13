@@ -14,6 +14,7 @@ vi.mock('@/composables/useWhatsAppCommercialDraft', async () => {
     const state = {
       session: ref({ sessionId: conversation.value.id, status: 'active', internalNotes: [] }),
       draft: ref(null), canApplyProductSuggestion: ref(true),
+      lineSupport: ref(undefined), eligibleOrigins: ref([]), assistedRoute: ref(undefined),
       loading: ref(false), syncing: ref(false), error: ref(''), saveState: ref('saved'),
       commercialStatus: ref('in_progress'), editable: ref(true), owned: ref(true),
       load: vi.fn().mockResolvedValue(undefined), start: vi.fn(), flush: vi.fn().mockResolvedValue(undefined),

@@ -601,6 +601,35 @@ export interface WhatsAppDraftWrite {
   editor?: import('./order').DraftOrder
   commercialStatus?: string
   note?: string
+  reviewedFingerprint?: string
 }
 
+export interface WhatsAppAssistanceInput {
+  branchLineId: number
+  receivingBranchId: number
+  receiverDispatches: boolean
+  deliverySurcharge: number
+}
+export interface WhatsAppAssistanceRequest extends WhatsAppAssistanceInput {
+  id: number
+  coexistenceEnabled: boolean
+  sourceBranchId: number
+  sourceName: string
+  receiverName: string
+  status: 'pending' | 'active' | 'ended' | 'rejected' | 'cancelled'
+  updatedAt: string
+}
+export interface WhatsAppAssistanceSnapshot {
+  branchId?: number
+  requests: WhatsAppAssistanceRequest[]
+  branches: { id: number; name: string }[]
+  lines: { id: number; name: string }[]
+  defaultSurcharge: number
+}
+export interface WhatsAppDraftQuote {
+  fingerprint: string
+  total: number
+  changes: string[]
+  errors: string[]
+}
 export interface WhatsAppConversationPage { items: WhatsAppConversation[]; nextCursor: string | null; hasMore: boolean }

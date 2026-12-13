@@ -14,7 +14,7 @@ const m = vi.hoisted(() => ({
   rows: [] as WhatsAppConversation[],
   handlers: new Map<string, (payload: unknown) => void>(),
   confirm: vi.fn(), success: vi.fn(), error: vi.fn(), reconcile: vi.fn(), sendProductChoices: vi.fn(), applyProductSuggestion: vi.fn(),
-  hasDraftProducts: false, saveBeforeFinishing: vi.fn(), loadOrders: vi.fn(),
+  hasDraftProducts: false, saveBeforeFinishing: vi.fn(), loadOrders: vi.fn(), openAssistance: vi.fn(),
   api: { getStatus: vi.fn(), getConversations: vi.fn(), getConversation: vi.fn(), getUnreadSummary: vi.fn(), getOperationalBranches: vi.fn(),
     getConversationStartOptions: vi.fn(), startConversation: vi.fn(), getOrderConversation: vi.fn(), getOrderDeliverymanContact: vi.fn(),
     getInboxLabels: vi.fn(), getInboxSummary: vi.fn(), setInboxLabel: vi.fn(),
@@ -102,6 +102,7 @@ function mountView(realTabs = false, attachTo?: HTMLElement) {
     WhatsAppInboxTabs: !realTabs,
     WhatsAppMessageActions: false,
     WhatsAppConversationStarter: false,
+    WhatsAppAssistancePanel: { methods: { open: m.openAssistance }, template: '<div />' },
     BaseDialog: { props: ['modelValue', 'title'], template: '<div v-if="modelValue" :aria-label="title"><slot /></div>' },
     WhatsAppOrderPanel: { props: ['conversation'], data: () => ({ hasDraftProducts: m.hasDraftProducts }), mounted() {
       this.$emit('product-suggestion-state', { conversationId: this.conversation.id, branchId: null, version: null,
@@ -204,7 +205,7 @@ describe('M38-F04 view + real Pinia store integration', () => {
     expect(wrapper.get('[role="tab"][aria-selected="true"]').text()).toContain('Míos')
   })
 
-  it('confirms today’s reservations from the tools next to suppliers and shows the results', async () => {
+  it('confirms today’s reservations from the inbox tools and shows the results', async () => {
     useAuthStore().user!.role = 'Cashier'
     const batch = deferred<{ data: { date: string; orderIds: number[] } }>()
     m.api.getReservationConfirmations.mockReturnValue(batch.promise)
@@ -214,14 +215,18 @@ describe('M38-F04 view + real Pinia store integration', () => {
 
     const { wrapper } = mountView()
     await flushPromises()
-    const suppliers = wrapper.get('button[aria-label="Proveedores"]')
-    const button = wrapper.findAll('button').find(item => item.text() === 'Confirmar reservas')!
-    expect(suppliers.element.nextElementSibling).toBe(button.element)
+    const tools = wrapper.get('[aria-label="Herramientas de la bandeja"]')
+    const menu = tools.element.closest('details')!
+    const button = tools.findAll('button').find(item => item.text() === 'Confirmar reservas')!
+    expect(menu.open).toBe(false)
+    expect(wrapper.findAll('button').filter(item => item.text() === 'Confirmar reservas')).toHaveLength(1)
+    menu.open = true
     expect(m.api.getReservationConfirmations).not.toHaveBeenCalled()
     await button.trigger('click')
     await button.trigger('click')
 
     const dialog = wrapper.get('[aria-label="Confirmar reservas"]')
+    expect(menu.open).toBe(false)
     expect(dialog.text()).toContain('Buscando las reservas con domicilio de hoy')
     expect(m.api.getReservationConfirmations).toHaveBeenCalledTimes(1)
     batch.resolve(reply({ date: '2026-12-09', orderIds: [31, 32] }))
@@ -229,6 +234,25 @@ describe('M38-F04 view + real Pinia store integration', () => {
     expect(m.api.sendReservationConfirmation.mock.calls).toEqual([[31, '2026-12-09'], [32, '2026-12-09']])
     expect(dialog.text()).toContain('Enviadas: 1. Ya enviadas: 0. Por revisar: 1.')
     expect(dialog.text()).toContain('#32 · Meta no confirmó el envío.')
+  })
+
+  it('opens branch assistance from the inbox tools and keeps the direct link available', async () => {
+    useAuthStore().user!.role = 'Cashier'
+    const { wrapper } = mountView()
+    await flushPromises()
+    const tools = wrapper.get('[aria-label="Herramientas de la bandeja"]')
+    const menu = tools.element.closest('details')!
+    const button = tools.findAll('button').find(item => item.text() === 'Ayuda entre sedes')!
+    expect(wrapper.findAll('button').filter(item => item.text() === 'Ayuda entre sedes')).toHaveLength(1)
+    menu.open = true
+    await button.trigger('click')
+    expect(menu.open).toBe(false)
+    expect(m.openAssistance).toHaveBeenCalledTimes(1)
+
+    m.route.query = { assistance: '1' }
+    await flushPromises()
+    expect(m.openAssistance).toHaveBeenCalledTimes(2)
+    expect(m.route.query.assistance).toBeUndefined()
   })
 
   it('opens the deliveryman chat or prepares the contact only in the current customer composer', async () => {

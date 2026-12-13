@@ -46,6 +46,10 @@
       </template>
       <p v-if="selected?.activeLunch" class="text-center text-3xl font-semibold tabular-nums">{{ lunchDuration(selected.activeLunch, now + offset) }}</p>
       <p v-if="selected?.activeLunch" class="text-sm text-gray-600">Tiempo de almuerzo · horas:minutos</p>
+      <div v-if="canSuggestWhatsAppHelp" class="space-y-2 rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-900">
+        <p>Otra sede puede atender WhatsApp mientras almuerzas. Tu sede sigue despachando.</p>
+        <button type="button" class="font-semibold underline" :disabled="busy" @click="openWhatsAppHelp">Pedir apoyo por WhatsApp</button>
+      </div>
       <label for="lunch-password" class="block text-sm font-medium">Contraseña personal</label>
       <input id="lunch-password" ref="passwordInput" v-model="password" type="password" autocomplete="current-password" maxlength="256" required class="w-full rounded-md border p-2" :disabled="busy || loading" />
       <p v-if="error" role="alert" class="text-sm text-red-700">{{ error }}</p>
@@ -62,6 +66,7 @@ import { useRoute, useRouter } from 'vue-router';
 import BaseDialog from '@/components/ui/BaseDialog.vue';
 import { ClockIcon, ChevronDownIcon } from '@heroicons/vue/24/outline';
 import { useAuthStore } from '@/store/auth';
+import { useWhatsAppAssistanceStore } from '@/store/whatsappAssistance';
 import { useBranchContextStore } from '@/store/branchContext';
 import { useEmployeeLunch } from '@/composables/useEmployeeLunch';
 import { useSignalR } from '@/composables/useSignalR';
@@ -69,6 +74,7 @@ import { isTerminalAccount } from '@/helpers/employeeAccountAccess';
 import { ORDERS_SIGNALR_HUB_URL } from '@/config/signalr';
 import { employeeLunchApi, lunchDuration, type EmployeeLunch, type EmployeeLunchState } from '@/services/MainAPI/employeeLunchApi';
 const auth = useAuthStore(), branch = useBranchContextStore(), router = useRouter(), route = useRoute();
+const assistance = useWhatsAppAssistanceStore();
 const { self, error, busy, uncertain, needsReconciliation, offset, refresh, change, reset } = useEmployeeLunch();
 const { on, off, connectionState } = useSignalR(ORDERS_SIGNALR_HUB_URL);
 const opened = ref(false), password = ref(''), selectedId = ref(0), people = ref<EmployeeLunchState[]>([]);
@@ -79,6 +85,9 @@ const permissionsPage = computed(() => route.path === '/permisos' || route.path.
 const blocked = computed(() => !terminal.value && !permissionsPage.value && (!!self.value?.activeLunch || needsReconciliation.value));
 const selected = computed(() => terminal.value ? people.value.find(p => p.userId === selectedId.value) : self.value);
 const activeKitchenLunches = computed(() => terminal.value ? people.value.filter(person => person.activeLunch) : []);
+const canSuggestWhatsAppHelp = computed(() => auth.isCashier && !terminal.value && !blocked.value && !!self.value
+  && !self.value.activeLunch && !assistance.outgoing
+  && !!assistance.data?.lines.length && !!assistance.data.branches.length);
 let timer: ReturnType<typeof setInterval>, peopleGeneration = 0;
 
 function kitchenLunchDuration(lunch: EmployeeLunch) {
@@ -126,6 +135,11 @@ async function submit() {
   const value = password.value; password.value = '';
   const saved = await change(selected.value, value, terminal.value, terminal.value ? () => loadPeople() : undefined);
   if (saved) opened.value = false;
+}
+async function openWhatsAppHelp() {
+  opened.value = false;
+  password.value = '';
+  await router.push({ path: '/whatsapp', query: { assistance: '1' } });
 }
 async function openPermissions() { opened.value = false; password.value = ''; await router.push('/permisos'); }
 async function logout() {

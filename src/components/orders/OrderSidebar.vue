@@ -21,7 +21,8 @@
                     :order-type="currentOrder.type" :operation-branch-id="currentOrder.branchId ?? undefined" mode="draft"
                     @view-customer-detail="handleViewCustomerDetail">
                     <template #order-branch-selector>
-                        <OrderFulfillmentBranchSelector :order="currentOrder" />
+                        <slot name="pickup-notice" />
+                        <OrderFulfillmentBranchSelector v-if="!assistanceDispatchLocked" :order="currentOrder" />
                     </template>
                 </CustomerSection>
                 <BaseInput :model-value="currentOrder.guestName || ''" size="sm" label-position="left"
@@ -337,7 +338,7 @@ import { useOrderEditorContext } from '@/composables/useOrderEditor'
 const AddProductModal = defineAsyncComponent(() => import('./AddProductModal.vue'))
 import type { OrderProductAddition } from '@/types/order'
 const editor = useOrderEditorContext()
-const props = defineProps<{ chatActions?: boolean; canSendAddressChoices?: boolean; whatsappContact?: import('@/types/whatsapp').WhatsAppContactPrefill }>()
+const props = defineProps<{ assistanceDispatchLocked?: boolean; chatActions?: boolean; canSendAddressChoices?: boolean; whatsappContact?: import('@/types/whatsapp').WhatsAppContactPrefill }>()
 const emit = defineEmits<{ 'send-address-choices': []; 'draft-message': [text: string] }>()
 const showProductModal = ref(false)
 

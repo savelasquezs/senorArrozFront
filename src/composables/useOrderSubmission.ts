@@ -64,6 +64,8 @@ export function useOrderSubmission() {
             branchId,
             posCreationKey: draft.posCreationKey ?? undefined,
             whatsappConversationId: draft.whatsappConversationId ?? undefined,
+            ...(draft.whatsappConversationId && draft.whatsAppAssistanceSourceBranchId
+                ? { whatsAppAssistanceSourceBranchId: draft.whatsAppAssistanceSourceBranchId } : {}),
             takenById,
             type: draft.type,
             status: 'taken',

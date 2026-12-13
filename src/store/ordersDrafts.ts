@@ -592,7 +592,11 @@ export const defineOrderDraftStore = (id: string, persistent = true) => defineSt
 
     // Helper Methods - COPIAR líneas 468-521
     const recalculateTotals = (order: DraftOrder) => {
-        const withFd = applyFreeDeliveryToOrder(order)
+        const sourceTariff = order.whatsAppAssistanceTariffBranchId && order.addressId && order.type !== 'onsite'
+            ? customers.value.find(customer => customer.id === order.customerId)?.addresses?.find(address => address.id === order.addressId)
+                ?.branchServices?.find(service => service.branchId === order.whatsAppAssistanceTariffBranchId && service.isCovered)
+            : null
+        const withFd = applyFreeDeliveryToOrder(sourceTariff ? { ...order, deliveryFee: sourceTariff.deliveryFee } : order)
         const subtotal = withFd.orderItems.reduce((sum, item) => sum + item.subtotal, 0)
         const discountTotal = withFd.orderItems.reduce(
             (sum, item) => sum + item.discount + linePromotionDiscount(item) + (item.freeDeliveryDiscount ?? 0),

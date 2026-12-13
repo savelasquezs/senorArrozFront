@@ -80,6 +80,8 @@ let timer: ReturnType<typeof setTimeout> | undefined, disposed = false
 const handled = new Map<string, string>()
 function setTrigger(period: ReminderPeriod, value: any) { if (value?.$el) triggers[period] = value.$el }
 function closePanel() { const last = opened.value; opened.value = null; if (last) triggers[last]?.focus() }
+defineExpose({ open })
+
 async function open(period: ReminderPeriod) {
   if (opened.value === period) { closePanel(); return }
   panelPositioned.value = false; opened.value = period; await positionPanel(); panel.value?.focus(); await store.load(); await positionPanel(); schedule()

@@ -5,9 +5,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import WhatsAppOrderPanel from '../WhatsAppOrderPanel.vue'
 import { useOrderEditorStore } from '@/composables/useOrderEditor'
 import { useOrderSubmission } from '@/composables/useOrderSubmission'
+import { useOrderTabs } from '@/composables/useOrderTabs'
 import { useOrdersDraftsStore } from '@/store/ordersDrafts'
 import { useOrdersDataStore } from '@/store/ordersData'
 import { useAuthStore } from '@/store/auth'
+import { useWhatsAppAssistanceStore } from '@/store/whatsappAssistance'
 import { createOrderDraft } from '@/helpers/orderDraft'
 import type { WhatsAppCommercialDraft, WhatsAppConversation } from '@/types/whatsapp'
 import type { OrderDetailView } from '@/types/order'
@@ -27,12 +29,18 @@ vi.mock('@/store/branchPosSettings', () => ({ useBranchPosSettingsStore: () => (
 vi.mock('@/store/products', () => ({ useProductsStore: () => ({ ensureCatalogLoaded: vi.fn(), catalogProducts: [] }) }))
 vi.mock('@/services/MainAPI/orderApi', () => ({ orderApi: details }))
 
-const Editor = defineComponent({ setup() {
+const Editor = defineComponent({ setup(_, { slots }) {
   editor = useOrderEditorStore()
   const { submitOrder } = useOrderSubmission()
-  return () => h('button', {
-    onClick: () => editor.currentOrder && submitOrder(editor.currentOrder).catch(() => {}),
-  }, 'Confirmar pedido')
+  const { updateOrderType } = useOrderTabs()
+  return () => h('div', [
+    h('button', { onClick: () => updateOrderType('onsite') }, 'En el local'),
+    h('button', { onClick: () => updateOrderType('delivery') }, 'Domicilio'),
+    slots['pickup-notice']?.(),
+    h('button', {
+      onClick: () => editor.currentOrder && submitOrder(editor.currentOrder).catch(() => {}),
+    }, 'Confirmar pedido'),
+  ])
 } })
 const Dialog = { props: ['modelValue'], template: '<div v-if="modelValue" role="dialog"><slot /></div>' }
 
@@ -108,6 +116,35 @@ it('confirms the shared order in one click and preserves the POS draft', async (
   expect(wrapper!.text()).toContain('Pedido tomado · #501')
   expect(wrapper!.text()).not.toContain('Confirmación por WhatsApp')
   expect(pos.currentTabId).toBe('pos')
+})
+
+it.each([
+  { label: 'la línea asistida con despacho delegado', receiverDispatches: true, chatBranchId: 9, branchLineId: 40, visible: true },
+  { label: 'la línea asistida en modo solo atención', receiverDispatches: false, chatBranchId: 9, branchLineId: 40, visible: false },
+  { label: 'otra línea de la misma sede', receiverDispatches: true, chatBranchId: 9, branchLineId: 41, visible: false },
+  { label: 'un chat propio con procedencia marcada', receiverDispatches: true, chatBranchId: 2, branchLineId: 41, visible: false },
+])('muestra el aviso de recogida según el acuerdo para $label', async ({ receiverDispatches, chatBranchId, branchLineId, visible }) => {
+  useWhatsAppAssistanceStore().data = {
+    branchId: 2, lines: [], branches: [], defaultSurcharge: 4000,
+    requests: [{
+      id: 31, sourceBranchId: 9, sourceName: 'Manrique', receivingBranchId: 2, receiverName: 'Santander',
+      branchLineId: 40, coexistenceEnabled: true, receiverDispatches, deliverySurcharge: 4000,
+      status: 'active', updatedAt: today,
+    }],
+  }
+  if (chatBranchId === 2) shared.order.whatsAppAssistanceSourceBranchId = 9
+  const view = await panel({ branchId: chatBranchId, branchLineId, isCentralChannel: false })
+  const notice = () => view.findAll('[role="alert"]').find(alert => alert.text().includes('debe recoger en'))
+  expect(notice()).toBeUndefined()
+
+  await click('En el local')
+  expect(editor.currentOrder?.type).toBe('onsite')
+  if (visible) expect(notice()?.text()).toContain('debe recoger en Santander, la sede que despacha por Manrique')
+  else expect(notice()).toBeUndefined()
+  expect(view.text()).not.toContain('Adicional al domiciliario')
+
+  await click('Domicilio')
+  expect(notice()).toBeUndefined()
 })
 
 it('recovers an already persisted order after a confirmation timeout', async () => {

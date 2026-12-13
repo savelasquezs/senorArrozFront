@@ -1,6 +1,7 @@
 import { generatePosCreationKey } from '@/utils/posCreationKey'
 import type { WhatsAppConversationPage, WhatsAppCommercialDraft, WhatsAppCommercialOrder, WhatsAppDraftAddressSuggestion, WhatsAppDraftWrite } from '@/types/whatsapp'
 import { BaseApi } from './baseApi'
+import type { WhatsAppAssistanceSnapshot, WhatsAppAssistanceInput, WhatsAppDraftQuote } from '@/types/whatsapp'
 import type { CoexistenceStatus } from '@/composables/useWhatsAppCoexistence'
 import { formatWhatsAppOperationError, resolveWhatsAppOperation } from '@/helpers/whatsappOperation'
 import type { ApiResponse } from '@/types/common'
@@ -68,6 +69,18 @@ export function whatsappWebhookUrl(): string {
 }
 
 class WhatsAppApi extends BaseApi {
+  getAssistance() {
+    return this.get<WhatsAppAssistanceSnapshot>('/whatsapp/branch-assistance')
+  }
+  requestAssistance(input: WhatsAppAssistanceInput) {
+    return this.post<{ id: number }>('/whatsapp/branch-assistance', input)
+  }
+  respondToAssistance(id: number, action: 'accept' | 'reject' | 'resume' | 'cancel') {
+    return this.post<void>(`/whatsapp/branch-assistance/${id}/${action}`, {})
+  }
+  quoteCommercialDraft(id: number, request: WhatsAppDraftWrite) {
+    return this.post<ApiResponse<WhatsAppDraftQuote>>(`/whatsapp/conversations/${id}/commercial-draft/quote`, request)
+  }
   async recordProductSuggestionActivity(conversationId: number, action: WhatsAppProductSuggestionAction, ids: (string | null | undefined)[]) {
     const suggestionIds = [...new Set(ids.filter((id): id is string => Boolean(id)))]
     if (!suggestionIds.length) return
