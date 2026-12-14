@@ -2167,9 +2167,9 @@ const headerBranchLabel = computed(() => {
   return authStore.user?.branchName
 })
 
-const quickReplyBranchId = computed(() => selectedConversation.value?.isCentralChannel
+const quickReplyBranchId = computed(() => selectedConversation.value
   ? workContext.selectedBranchId ?? authStore.user?.branchId
-  : selectedConversation.value?.branchId)
+  : undefined)
 const activeQuickRepliesForConversation = computed(() => {
   if (!quickReplyBranchId.value) return []
   return whatsappStore.quickReplies

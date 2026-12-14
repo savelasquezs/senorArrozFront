@@ -1142,10 +1142,14 @@ describe('M38-F04 view + real Pinia store integration', () => {
     expect(composer.element.value).toBe('Te confirmo enseguida.')
   })
 
-  it.each(['library', 'suggestion', 'Enter', 'Tab'])('lets a cashier quote a message using %s', async (method) => {
+  it.each(['library', 'suggestion', 'Enter', 'Tab'].flatMap(method => [
+    { method, assisted: false }, { method, assisted: true },
+  ]))('uses the cashier’s saved reply via $method (assisted chat: $assisted)', async ({ method, assisted }) => {
     useAuthStore().user!.role = 'Cashier'
     useAuthStore().user!.branchId = 2
-    const chat: WhatsAppConversation = { ...m.rows[0]!, operationalBranchId: 2, customerServiceWindowExpiresAt: '2099-01-01T00:00:00Z' }
+    const chat: WhatsAppConversation = { ...m.rows[0]!, isCentralChannel: !assisted,
+      operationalBranchId: assisted ? null : 2, branchLineId: assisted ? 42 : undefined,
+      customerServiceWindowExpiresAt: '2099-01-01T00:00:00Z' }
     m.rows = [chat]
     m.api.getQuickReplies.mockResolvedValue(reply([
       { id: 12, branchId: 2, shortcut: 'recibido', messageTemplate: 'Listo, recibido.', isActive: true, usageCount: 0 },
@@ -1461,7 +1465,7 @@ describe('M38-F04 view + real Pinia store integration', () => {
     expect(m.api.getConversations).toHaveBeenCalledTimes(requests)
   })
 
-  it('prioritizes the exact editable conchi shortcut and inserts its quote without sending', async () => {
+  it.each([false, true])('prepares the exact editable conchi shortcut without sending (assisted chat: %s)', async (assisted) => {
     m.api.getQuickReplies.mockResolvedValue(reply([
       { id: 13, branchId: 1, shortcut: 'conchi', messageTemplate: '', replyMode: 'chicharron_quote', isActive: true, usageCount: 0 },
     ]))
@@ -1473,7 +1477,8 @@ describe('M38-F04 view + real Pinia store integration', () => {
     m.api.previewQuickReply.mockResolvedValue(reply({ text }))
     const { wrapper, vm } = mountView()
     await flushPromises()
-    await vm.selectConversation({ ...m.rows[0]!, customerServiceWindowExpiresAt: '2099-01-01T00:00:00Z' })
+    await vm.selectConversation({ ...m.rows[0]!, branchId: assisted ? 2 : 1, isCentralChannel: !assisted,
+      branchLineId: assisted ? 42 : undefined, customerServiceWindowExpiresAt: '2099-01-01T00:00:00Z' })
     const input = wrapper.get<HTMLTextAreaElement>('textarea[placeholder="Escribe un mensaje"]')
     await input.setValue('/con')
     const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
