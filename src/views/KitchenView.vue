@@ -244,6 +244,9 @@ import { useToast } from '@/composables/useToast'
 import { buildKitchenHourlySummary, buildKitchenDailyCategorySummary } from '@/composables/useKitchenHourlySummary'
 import { KitchenService } from '@/services/domain/KitchenService'
 import { orderApi } from '@/services/MainAPI/orderApi'
+import { isOrderVersionConflict } from '@/services/MainAPI/orderMutation'
+import type { OrderManagementChange } from '@/composables/useOrderManagementUpdates'
+import { createRefreshRetry } from '@/utils/serialRefresh'
 import type { KitchenOrderModificationSummary } from '@/types/kitchenModification'
 import { printJobsApi } from '@/services/MainAPI/printJobsApi'
 import type { OrderListItem, OrderDetailItem, OrderStatus, KitchenSummaryOrder } from '@/types/order'
@@ -343,11 +346,17 @@ const KITCHEN_PAGE_SIZE = 100
 let kitchenLoadInFlight: Promise<void> | null = null
 let kitchenReloadRequested = false
 
+const kitchenRetry = createRefreshRetry(() => {
+    if (kitchenMounted && navigator.onLine && document.visibilityState !== 'hidden') void loadOrders()
+})
+
 const loadKitchenPage = async () => {
+    const branchId = kitchenBranchId.value
+    kitchenRetry.cancel()
     try {
         isLoading.value = true
         const filters = {
-            branchId: kitchenBranchId.value,
+            branchId,
             page: 1,
             pageSize: KITCHEN_PAGE_SIZE,
             sortBy: 'id',
@@ -367,6 +376,8 @@ const loadKitchenPage = async () => {
         }
 
         // Publish one complete snapshot, rather than flashing a partial first page.
+        if (!kitchenMounted || branchId !== kitchenBranchId.value) return
+        kitchenRetry.reset()
         const complete = [...byId.values()]
         ordersStore.list = { ...first, items: complete }
         await loadOrderDetails()
@@ -378,7 +389,9 @@ const loadKitchenPage = async () => {
         )
         if (activeTab.value === 'hourly_summary') await loadSummaryOrders()
     } catch (err: any) {
-        error('Error al cargar pedidos', err.message)
+        if (!kitchenMounted || branchId !== kitchenBranchId.value || err?.code === 'ERR_CANCELED') return
+        if (kitchenRetry.attempts === 3) error('Error al cargar pedidos', err.message)
+        if (navigator.onLine && document.visibilityState !== 'hidden') kitchenRetry.schedule()
     } finally {
         isLoading.value = false
     }
@@ -621,18 +634,24 @@ const syncVoiceEvents = (): Promise<void> => {
 let scheduledEventRefresh: Promise<void> | null = null
 const refreshAfterKitchenEvent = (): Promise<void> => {
     if (scheduledEventRefresh) return scheduledEventRefresh
-    const pending = Promise.resolve().then(() => loadOrders())
-    scheduledEventRefresh = pending
-    void pending.then(
-        () => { if (scheduledEventRefresh === pending) scheduledEventRefresh = null },
-        () => { if (scheduledEventRefresh === pending) scheduledEventRefresh = null },
-    )
-    return pending
+    scheduledEventRefresh = Promise.resolve().then(() => {
+        scheduledEventRefresh = null
+        if (kitchenMounted) return loadOrders()
+    })
+    return scheduledEventRefresh
 }
 
 const handleNewOrder = async (_orderData: any) => {
     void syncVoiceEvents()
     await refreshAfterKitchenEvent()
+}
+
+const handleOrderManagementChanged = (event: OrderManagementChange) => {
+    if (!Number.isSafeInteger(event?.orderId) || !Number.isSafeInteger(event?.managementVersion)) return
+    const displayed = allOrders.value.find(order => order.id === event.orderId)
+    if (event.branchId !== kitchenBranchId.value && !displayed) return
+    if (displayed && (displayed.managementVersion ?? 0) >= event.managementVersion) return
+    void refreshAfterKitchenEvent()
 }
 
 const handleReservationReady = async (orderData: any) => {
@@ -765,7 +784,8 @@ const executeStatusChange = async (orderIds: number[], newStatus: OrderStatus) =
         isLoading.value = true
 
         for (const orderId of orderIds) {
-            await ordersStore.updateStatus(orderId, newStatus)
+            const order = allOrders.value.find(item => item.id === orderId)
+            if (order) await ordersStore.updateStatus(orderId, newStatus, { order })
         }
 
         success(`${orderIds.length} pedido(s) actualizado(s)`, 5000)
@@ -775,7 +795,10 @@ const executeStatusChange = async (orderIds: number[], newStatus: OrderStatus) =
             cardGridRef.value.clearSelection()
         }
     } catch (err: any) {
-        error('Error al cambiar estado', err.message)
+        await refreshAfterKitchenEvent()
+        error('Error al cambiar estado', isOrderVersionConflict(err)
+            ? 'El pedido cambió durante la operación. Revisa el estado en el tablero.'
+            : err.message)
     } finally {
         isLoading.value = false
     }
@@ -863,6 +886,7 @@ onMounted(async () => {
     on('OrderModified', handleOrderModified)
     on('OrderCancelled', handleOrderCancelled)
     on('OrderTransferred', handleOrderTransferred)
+    on('KitchenOrderChanged', handleOrderManagementChanged)
     voiceCheckTimer = window.setInterval(() => {
         if (soundReady.value) void syncVoiceEvents()
         else void bootstrapVoiceCursor()
@@ -889,6 +913,7 @@ watch(isConnected, connected => {
 // The shared websocket must join the new branch group after Superadmin switches.
 watch(() => branchStore.revision, async () => {
     if (!kitchenMounted || !authStore.isSuperadmin) return
+    kitchenRetry.reset()
     cancel()
     soundReady.value = false
     soundEnabled.value = false
@@ -900,6 +925,7 @@ watch(() => branchStore.revision, async () => {
 
 onUnmounted(() => {
     kitchenMounted = false
+    kitchenRetry.reset()
     if (voiceCheckTimer !== undefined) window.clearInterval(voiceCheckTimer)
     window.removeEventListener('online', resumeKitchenAlerts)
     document.removeEventListener('visibilitychange', resumeKitchenAlerts)
@@ -908,6 +934,7 @@ onUnmounted(() => {
     off('OrderModified', handleOrderModified)
     off('OrderCancelled', handleOrderCancelled)
     off('OrderTransferred', handleOrderTransferred)
+    off('KitchenOrderChanged', handleOrderManagementChanged)
     cancel()
 })
 

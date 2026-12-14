@@ -3,6 +3,27 @@ export interface RefreshContext {
   isCurrent: () => boolean;
 }
 
+const refreshRetryDelays = [1_000, 3_000, 8_000, 15_000];
+
+export function createRefreshRetry(run: () => void) {
+  let timer: number | undefined;
+  let attempts = 0;
+  function cancel() {
+    window.clearTimeout(timer);
+    timer = undefined;
+  }
+  return {
+    get attempts() { return attempts; },
+    schedule() {
+      if (timer !== undefined) return;
+      const delay = refreshRetryDelays[Math.min(attempts++, refreshRetryDelays.length - 1)]!;
+      timer = window.setTimeout(() => { timer = undefined; run(); }, delay);
+    },
+    cancel,
+    reset() { cancel(); attempts = 0; },
+  };
+}
+
 /** Shares reads, but retains one trailing read when a newer invalidation arrives. */
 export function createSerialRefresh(run: (context: RefreshContext) => void | Promise<void>) {
   let pending: Promise<void> | undefined;

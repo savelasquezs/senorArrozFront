@@ -53,6 +53,7 @@ describe('OrderDetailContent presentation and reservation delivery fee', () => {
         })
         deps.store = reactive({
             current: fixture(), update: deps.update,
+            setCurrent: (latest: OrderDetailView) => { deps.store.current = latest },
             updateCurrent: (patch: Partial<OrderDetailView>) => { Object.assign(deps.store.current, patch) },
         })
         vi.spyOn(orderApi, 'fetchDetail').mockResolvedValue(fixture())
@@ -167,6 +168,26 @@ describe('OrderDetailContent presentation and reservation delivery fee', () => {
         expect(wrapper.find('[role="status"]').exists()).toBe(false)
         expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('Borrador sin guardar')
         expect(deps.store.current.notes).toBe('Nota original')
+        wrapper.unmount()
+    })
+
+    it.each(['Admin', 'Cashier'])('refreshes a clean %s order in place after SignalR or an order conflict', async role => {
+        deps.role = role
+        const wrapper = mountDetail()
+        await flushPromises()
+        const notes = () => wrapper.get('section[aria-label="Información del pedido"]').text()
+        const [changed, , conflict] = vi.mocked(useOrderManagementUpdates).mock.lastCall!
+        vi.mocked(orderApi.fetchDetail).mockResolvedValue(fixture({ managementVersion: 2, notes: 'Nota actualizada' }))
+        changed({ orderId: 81, branchId: 1, managementVersion: 2 })
+        await flushPromises()
+        expect(notes()).toContain('Nota actualizada')
+        expect(wrapper.find('[role="status"]').exists()).toBe(false)
+        vi.mocked(orderApi.fetchDetail).mockResolvedValue(fixture({ managementVersion: 3, notes: 'Nota posterior' }))
+        conflict(81)
+        await flushPromises()
+        expect(notes()).toContain('Nota posterior')
+        expect(wrapper.find('[role="status"]').exists()).toBe(false)
+        expect(orderApi.fetchDetail).toHaveBeenCalledTimes(2)
         wrapper.unmount()
     })
 
