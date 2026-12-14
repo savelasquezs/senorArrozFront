@@ -148,6 +148,7 @@
                     <BaseInput v-model.number="paymentAmount" type="number" :max="maxPaymentAmount" placeholder="0"
                         size="lg" autofocus />
                 </div>
+                <p v-if="stale" role="alert" class="text-sm text-amber-800">El pedido cambió. Cierra este formulario para ver los pagos actualizados.</p>
             </div>
 
             <template #footer>
@@ -178,6 +179,7 @@
                     <BaseInput v-model.number="paymentAmount" type="number" :max="maxPaymentAmount" placeholder="0"
                         size="lg" autofocus />
                 </div>
+                <p v-if="stale" role="alert" class="text-sm text-amber-800">El pedido cambió. Cierra este formulario para ver los pagos actualizados.</p>
             </div>
 
             <template #footer>

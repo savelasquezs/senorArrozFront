@@ -532,7 +532,7 @@
         @update:model-value="value => { if (!value) detailEditor = null }">
         <OrderScheduleFields v-if="detailEditor === 'schedule'" :prepare-at="editablePrepareAtDate" :reserved-for="editableReservedForDate"
             :disabled="savingSchedule || savingPrepareNow || staleSnapshot" @change="updateEditableSchedule" />
-        <p v-if="staleSnapshot" role="alert" class="mt-3 text-sm text-amber-800">El pedido cambió. Cierra este editor y actualiza el pedido antes de guardar.</p>
+        <p v-if="staleSnapshot" role="alert" class="mt-3 text-sm text-amber-800">El pedido cambió. Cierra este editor para ver los horarios actualizados.</p>
         <p v-if="editorSaveError" role="alert" class="mt-3 text-sm text-red-600">{{ editorSaveError }}</p>
         <template #footer>
             <BaseButton variant="secondary" :disabled="savingSchedule || savingPrepareNow" @click="detailEditor = null">Cancelar</BaseButton>

@@ -219,6 +219,23 @@ describe('OrderDetailContent presentation and reservation delivery fee', () => {
         wrapper.unmount()
     })
 
+    it('automatically applies an update after closing the protected notes draft', async () => {
+        const wrapper = mountDetail()
+        await flushPromises()
+        await wrapper.get('[aria-label="Editar notas del pedido"]').trigger('click')
+        await wrapper.get('textarea').setValue('Nota local')
+        vi.mocked(orderApi.fetchDetail).mockResolvedValue(fixture({ notes: 'Nota de otra caja', managementVersion: 2 }))
+        vi.mocked(useOrderManagementUpdates).mock.lastCall![0]({ orderId: 81, branchId: 1, managementVersion: 2 })
+        await flushPromises()
+        expect(orderApi.fetchDetail).not.toHaveBeenCalled()
+        await wrapper.get('[role="dialog"]').findAll('button').find(button => button.text() === 'Cancelar')!.trigger('click')
+        await flushPromises()
+        expect(wrapper.get('section[aria-label="Información del pedido"]').text()).toContain('Nota de otra caja')
+        expect(wrapper.find('[role="status"]').exists()).toBe(false)
+        expect(deps.update).not.toHaveBeenCalled()
+        wrapper.unmount()
+    })
+
     it('keeps product quantities in progress while confirming an external change', async () => {
         const wrapper = mountDetail()
         await flushPromises()
