@@ -2387,7 +2387,7 @@ async function refreshInboxTotals(signal?: AbortSignal) {
 }
 
 const inboxTotalsRefresh = useDebouncedCallback(() => {
-  if (whatsappStore.enabled) void refreshInboxTotals().catch(() => {})
+  if (viewActive && whatsappStore.enabled) void refreshInboxTotals().catch(() => {})
 }, 350)
 const inboxLabelsRefresh = useDebouncedCallback(() => {
   if (whatsappStore.enabled) void reloadConversations()
@@ -2480,7 +2480,9 @@ async function readConversations(context: RefreshContext) {
   const initialSelection = !previousSelected && route.query.conversationId
     ? selectConversationFromRoute().catch(() => {}) : undefined
   void whatsappStore.fetchUnreadSummary().catch(() => {})
-  void refreshInboxTotals().catch(() => inboxTotalsRefresh.schedule())
+  void refreshInboxTotals().catch(() => {
+    if (viewActive && context.isCurrent()) inboxTotalsRefresh.schedule()
+  })
   await whatsappStore.fetchConversations({
     branchId: selectedBranchId.value || undefined,
     search: requestedSearch || undefined,
@@ -2557,8 +2559,9 @@ function stopRealtimeFallback() {
 async function reconcileWhatsApp() {
   const id = selectedConversation.value?.id
   await Promise.all([reloadConversations(), loadInboxLabels().catch(() => {})])
+  if (!viewActive) return
   if (id && selectedConversation.value?.id === id) await whatsappStore.fetchMessages(id).catch(() => {})
-  await commercialPanel.value?.reconcile().catch(() => {})
+  if (viewActive) await commercialPanel.value?.reconcile().catch(() => {})
 }
 function startRealtimeFallback() {
   if (!viewActive || realtimeFallbackId || connectionState.value === 'connected') return
