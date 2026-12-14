@@ -101,35 +101,23 @@ export const useOrdersDataStore = defineStore('ordersData', () => {
         return run(async () => {
             const snapshot = opts?.order ?? (current.value?.id === id ? current.value : list.value?.items.find(o => o.id === id))
             const response = await orderApi.updateStatus(id, status, undefined, snapshot)
-
-            if (list.value) {
-                const index = list.value.items.findIndex((item) => item.id === id)
-                if (index !== -1) {
-                    const merged = {
-                        ...list.value.items[index],
-                        status,
-                        allowedStatusTransitions: response.allowedStatusTransitions,
-                        statusDisplayName: getOrderStatusDisplayName(status),
-                        ...(response.subtotal !== undefined && { subtotal: response.subtotal }),
-                        ...(response.discountTotal !== undefined && { discountTotal: response.discountTotal }),
-                        ...(response.total !== undefined && { total: response.total }),
-                        updatedAt: response.updatedAt,
-                    } as unknown as OrderListItem
-                    replacePagedItem(list, merged)
-                }
+            const version = response.managementVersion ?? snapshot?.managementVersion
+            const update = {
+                status: response.status ?? status,
+                statusDisplayName: getOrderStatusDisplayName(response.status ?? status),
+                allowedStatusTransitions: response.allowedStatusTransitions,
+                ...(response.subtotal !== undefined && { subtotal: response.subtotal }),
+                ...(response.discountTotal !== undefined && { discountTotal: response.discountTotal }),
+                ...(response.total !== undefined && { total: response.total }),
+                ...(version !== undefined && { managementVersion: version }),
+                updatedAt: response.updatedAt,
             }
+            const canApply = (order: OrderMutationSnapshot) =>
+                version === undefined || version >= (order.managementVersion ?? 0)
 
-            if (current.value?.id === id) {
-                current.value = {
-                    ...current.value,
-                    status,
-                    allowedStatusTransitions: response.allowedStatusTransitions,
-                    ...(response.subtotal !== undefined && { subtotal: response.subtotal }),
-                    ...(response.discountTotal !== undefined && { discountTotal: response.discountTotal }),
-                    ...(response.total !== undefined && { total: response.total }),
-                    updatedAt: response.updatedAt,
-                }
-            }
+            const item = list.value?.items.find(order => order.id === id)
+            if (item && canApply(item)) replacePagedItem(list, { ...item, ...update })
+            if (current.value?.id === id && canApply(current.value)) current.value = { ...current.value, ...update }
 
             return response
         }, { ...opts, errorMessage: 'Error al actualizar estado' })

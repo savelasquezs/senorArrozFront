@@ -148,6 +148,7 @@
                     <BaseInput v-model.number="paymentAmount" type="number" :max="maxPaymentAmount" placeholder="0"
                         size="lg" autofocus />
                 </div>
+                <p v-if="stale" role="alert" class="text-sm text-amber-800">El pedido cambió. Cierra este formulario para ver los pagos actualizados.</p>
             </div>
 
             <template #footer>
@@ -155,7 +156,7 @@
                     Cancelar
                 </BaseButton>
                 <BaseButton @click="saveAppPayment" variant="primary" size="sm"
-                    :disabled="!selectedAppId && !editingAppPayment">
+                    :disabled="stale || (!selectedAppId && !editingAppPayment)">
                     Guardar
                 </BaseButton>
             </template>
@@ -178,6 +179,7 @@
                     <BaseInput v-model.number="paymentAmount" type="number" :max="maxPaymentAmount" placeholder="0"
                         size="lg" autofocus />
                 </div>
+                <p v-if="stale" role="alert" class="text-sm text-amber-800">El pedido cambió. Cierra este formulario para ver los pagos actualizados.</p>
             </div>
 
             <template #footer>
@@ -185,7 +187,7 @@
                     Cancelar
                 </BaseButton>
                 <BaseButton @click="saveBankPayment" variant="primary" size="sm"
-                    :disabled="!selectedBankId && !editingBankPayment">
+                    :disabled="stale || (!selectedBankId && !editingBankPayment)">
                     Guardar
                 </BaseButton>
             </template>
@@ -225,6 +227,7 @@ interface Props {
     bankOptions: { value: number; label: string }[]
     appOptions: { value: number; label: string }[]
     compact?: boolean
+    stale?: boolean
 }
 
 const props = defineProps<Props>()
@@ -275,6 +278,7 @@ const canUnsettle = computed(() => permissions.canUnsettleAppPayments())
 // State
 const showAppModal = ref(false)
 const showBankModal = ref(false)
+defineExpose({ editing: computed(() => showAppModal.value || showBankModal.value) })
 const selectedAppId = ref<number | null>(null)
 const selectedBankId = ref<number | null>(null)
 const paymentAmount = ref(0)
@@ -312,6 +316,7 @@ const handleRemoveAppPayment = (paymentId: number) => {
 }
 
 const saveAppPayment = () => {
+    if (props.stale) return
     if (editingAppPayment.value) {
         updateAppPaymentInternal(editingAppPayment.value.id, paymentAmount.value)
     } else if (selectedAppId.value) {
@@ -348,6 +353,7 @@ const onRemoveBankPaymentRow = (payment: OrderBankPaymentDetail) => {
 }
 
 const saveBankPayment = () => {
+    if (props.stale) return
     if (editingBankPayment.value) {
         updateBankPaymentInternal(editingBankPayment.value.id, paymentAmount.value)
     } else if (selectedBankId.value) {

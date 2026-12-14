@@ -4,7 +4,7 @@ import { getAccessToken, refreshAccessToken } from '@/services/auth/authSession'
 import { getStoredUser } from '@/services/auth/authSession';
 import { getSelectedBranchIdForRequest } from '@/services/branchContextSession';
 import { UserRole } from '@/types/auth';
-import { beginOrderMutation, notifyOrderConflict } from './orderMutation';
+import { beginOrderMutation, notifyOrderConflict, ORDER_VERSION_CONFLICT } from './orderMutation';
 import { WEB_CLIENT_HEADER, WEB_CLIENT_HEADER_VALUE } from '@/constants/deliveryApp';
 
 export type BranchScope = 'selected' | 'all' | 'none';
@@ -98,7 +98,7 @@ export class BaseApi {
 				originalRequest?._finishOrderMutation?.();
 				if (originalRequest) delete originalRequest._finishOrderMutation;
                 const url = String(originalRequest?.url ?? '');
-                if (error.response?.status === 409 && error.response?.data?.code === 'ORDER_VERSION_CONFLICT') {
+                if (error.response?.status === 409 && error.response?.data?.code === ORDER_VERSION_CONFLICT) {
                     notifyOrderConflict(Number(originalRequest?.headers?.['X-Order-Id']));
                 }
 
@@ -147,6 +147,9 @@ export class BaseApi {
 			const status: number = error.response.status;
 			const message = [data?.message, data?.error, status < 500 ? data?.detail : undefined]
 				.find((value): value is string => typeof value === 'string' && value.trim().length > 0);
+			if (status === 409 && data?.code === ORDER_VERSION_CONFLICT) {
+				return Object.assign(new Error(message ?? 'El pedido cambió mientras lo atendías.'), { code: ORDER_VERSION_CONFLICT });
+			}
 			const fallback: Record<number, string> = {
 				400: 'Revisa los datos del formulario e inténtalo de nuevo.',
 				401: 'Vuelve a iniciar sesión para continuar.',

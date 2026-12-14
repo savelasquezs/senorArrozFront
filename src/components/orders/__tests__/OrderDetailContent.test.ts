@@ -53,6 +53,7 @@ describe('OrderDetailContent presentation and reservation delivery fee', () => {
         })
         deps.store = reactive({
             current: fixture(), update: deps.update,
+            setCurrent: (latest: OrderDetailView) => { deps.store.current = latest },
             updateCurrent: (patch: Partial<OrderDetailView>) => { Object.assign(deps.store.current, patch) },
         })
         vi.spyOn(orderApi, 'fetchDetail').mockResolvedValue(fixture())
@@ -170,6 +171,26 @@ describe('OrderDetailContent presentation and reservation delivery fee', () => {
         wrapper.unmount()
     })
 
+    it.each(['Admin', 'Cashier'])('refreshes a clean %s order in place after SignalR or an order conflict', async role => {
+        deps.role = role
+        const wrapper = mountDetail()
+        await flushPromises()
+        const notes = () => wrapper.get('section[aria-label="Información del pedido"]').text()
+        const [changed, , conflict] = vi.mocked(useOrderManagementUpdates).mock.lastCall!
+        vi.mocked(orderApi.fetchDetail).mockResolvedValue(fixture({ managementVersion: 2, notes: 'Nota actualizada' }))
+        changed({ orderId: 81, branchId: 1, managementVersion: 2 })
+        await flushPromises()
+        expect(notes()).toContain('Nota actualizada')
+        expect(wrapper.find('[role="status"]').exists()).toBe(false)
+        vi.mocked(orderApi.fetchDetail).mockResolvedValue(fixture({ managementVersion: 3, notes: 'Nota posterior' }))
+        conflict(81)
+        await flushPromises()
+        expect(notes()).toContain('Nota posterior')
+        expect(wrapper.find('[role="status"]').exists()).toBe(false)
+        expect(orderApi.fetchDetail).toHaveBeenCalledTimes(2)
+        wrapper.unmount()
+    })
+
     it('preserves the draft for a confirmed external change until explicit discard and refresh', async () => {
         deps.store.current = fixture({ notes: 'Nota original' })
         deps.store.fetchById = vi.fn(async () => {
@@ -195,6 +216,23 @@ describe('OrderDetailContent presentation and reservation delivery fee', () => {
         expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
         await wrapper.get('[aria-label="Editar notas del pedido"]').trigger('click')
         expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('Nota remota')
+        wrapper.unmount()
+    })
+
+    it('automatically applies an update after closing the protected notes draft', async () => {
+        const wrapper = mountDetail()
+        await flushPromises()
+        await wrapper.get('[aria-label="Editar notas del pedido"]').trigger('click')
+        await wrapper.get('textarea').setValue('Nota local')
+        vi.mocked(orderApi.fetchDetail).mockResolvedValue(fixture({ notes: 'Nota de otra caja', managementVersion: 2 }))
+        vi.mocked(useOrderManagementUpdates).mock.lastCall![0]({ orderId: 81, branchId: 1, managementVersion: 2 })
+        await flushPromises()
+        expect(orderApi.fetchDetail).not.toHaveBeenCalled()
+        await wrapper.get('[role="dialog"]').findAll('button').find(button => button.text() === 'Cancelar')!.trigger('click')
+        await flushPromises()
+        expect(wrapper.get('section[aria-label="Información del pedido"]').text()).toContain('Nota de otra caja')
+        expect(wrapper.find('[role="status"]').exists()).toBe(false)
+        expect(deps.update).not.toHaveBeenCalled()
         wrapper.unmount()
     })
 

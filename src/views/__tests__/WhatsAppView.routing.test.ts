@@ -54,7 +54,7 @@ vi.mock('@/composables/useSignalR', async () => {
     off: (name: string) => m.handlers.delete(name) }) }
 })
 vi.mock('@/composables/useNetworkActivityManager', async () => {
-  const { ref } = await import('vue'); return { useNetworkActivityManager: () => ({ isPageVisible: ref(true), isUserActive: ref(true) }) }
+  const { ref } = await import('vue'); return { useNetworkActivityManager: () => ({ isPageVisible: ref(true), isUserActive: ref(true), isOnline: ref(true) }) }
 })
 vi.mock('@/composables/useResizableColumns', async () => {
   const { ref } = await import('vue'); return { useResizableColumns: () => ({ leftWidth: ref(320), rightWidth: ref(360), resize: vi.fn(), step: vi.fn() }) }
@@ -1720,7 +1720,7 @@ describe('M38-F04 view + real Pinia store integration', () => {
     expect(vm.inboxError).toBe('')
   })
 
-  it('keeps a confirmed transfer when its follow-up read fails, with a retryable warning', async () => {
+  it('recovers a failed read after a confirmed transfer without warning or repeating the transfer', async () => {
     const { vm } = mountView(); await flushPromises(); await vm.selectConversation(useWhatsAppStore().conversations[0]!)
     m.api.updateOperationalBranch.mockImplementation(async () => { m.rows[0] = conversation(1, 2); return reply(m.rows[0]!) })
     m.api.getConversations.mockRejectedValueOnce(new Error('GET failed'))
@@ -1728,10 +1728,23 @@ describe('M38-F04 view + real Pinia store integration', () => {
     await vm.changeOperationalBranch(event); await flushPromises()
     expect(vm.selectedConversation?.operationalBranchId).toBe(2); expect(input.value).toBe('2')
     expect(m.success).toHaveBeenCalledWith('Sucursal operativa actualizada', 2200)
-    expect(m.error).toHaveBeenCalledWith('Sucursal actualizada', expect.stringContaining('El cambio se guardó'))
-    expect(vm.inboxError).not.toBe('')
-    await vm.reloadConversations(); expect(vm.inboxError).toBe('')
+    expect(m.error).not.toHaveBeenCalled()
+    expect(vm.inboxError).toBe('')
+    expect(m.api.getConversations).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(1000); await flushPromises()
+    expect(m.api.getConversations).toHaveBeenCalledTimes(3)
+    expect(vm.inboxError).toBe('')
     expect(m.api.updateOperationalBranch).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders the conversation page while inbox counters fail and retries the counters independently', async () => {
+    m.api.getInboxSummary.mockRejectedValueOnce(new Error('GET summary failed'))
+    const { vm } = mountView(); await flushPromises()
+    expect(useWhatsAppStore().conversations).toHaveLength(m.rows.length)
+    expect(vm.inboxError).toBe('')
+    await vi.advanceTimersByTimeAsync(350); await flushPromises()
+    expect(m.api.getInboxSummary).toHaveBeenCalledTimes(2)
+    expect(m.api.getConversations).toHaveBeenCalledTimes(1)
   })
 
   it('stops the initial-load continuation after leaving the page', async () => {

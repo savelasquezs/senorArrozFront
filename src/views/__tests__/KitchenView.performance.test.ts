@@ -138,6 +138,40 @@ describe('KitchenView batched requests and event refresh', () => {
         expect(cache.get(1)?.[0]?.quantity).toBe(3)
     })
 
+    it('applies versioned updates for the kitchen branch and ignores an event for another branch', async () => {
+        mocks.getOrders.mockResolvedValue(paged([{ ...order(1), managementVersion: 1 }], 1))
+        mount()
+        await flushPromises()
+        mocks.getOrders.mockResolvedValue(paged([{ ...order(1, 4), managementVersion: 2 }], 1))
+        mocks.callbacks.KitchenOrderChanged!({ orderId: 2, branchId: 2, managementVersion: 2 })
+        await flushPromises()
+        expect(mocks.getOrders).toHaveBeenCalledTimes(1)
+        mocks.callbacks.KitchenOrderChanged!({ orderId: 1, branchId: 1, managementVersion: 2 })
+        await flushPromises()
+        const cache = wrapper.findComponent(OrderCardGrid).props('orderItemsMap') as Map<number, any[]>
+        expect(cache.get(1)?.[0]?.quantity).toBe(4)
+        mocks.callbacks.KitchenOrderChanged!({ orderId: 1, branchId: 1, managementVersion: 2 })
+        await flushPromises()
+        expect(mocks.getOrders).toHaveBeenCalledTimes(2)
+    })
+
+    it('reads again when a newer kitchen event arrives during an existing read', async () => {
+        mount()
+        await flushPromises()
+        let finishRead!: (value: ReturnType<typeof paged>) => void
+        mocks.getOrders.mockImplementationOnce(() => new Promise(resolve => { finishRead = resolve }))
+        mocks.getOrders.mockResolvedValue(paged([{ ...order(1, 5), managementVersion: 3 }], 1))
+        mocks.callbacks.KitchenOrderChanged!({ orderId: 1, branchId: 1, managementVersion: 2 })
+        await flushPromises()
+        mocks.callbacks.KitchenOrderChanged!({ orderId: 1, branchId: 1, managementVersion: 3 })
+        await flushPromises()
+        expect(mocks.getOrders).toHaveBeenCalledTimes(2)
+        finishRead(paged([{ ...order(1, 2), managementVersion: 2 }], 1))
+        await flushPromises()
+        expect(mocks.getOrders).toHaveBeenCalledTimes(3)
+        expect(store.list.items[0].kitchenDetails[0].quantity).toBe(5)
+    })
+
     it('loads the selected-day summary without scanning historical order pages', async () => {
         mocks.summary.mockResolvedValue([{
             id: 1, status: 'taken', prepareAt: null,

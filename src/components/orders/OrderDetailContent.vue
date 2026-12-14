@@ -4,7 +4,7 @@
             Pedido tomado desde esta sede · prepara y despacha <strong>{{ order.branchName }}</strong>.
             Los pagos ya registrados conservan sus bancos y aplicaciones originales.
         </div>
-        <div v-if="staleSnapshot" role="status" class="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+        <div v-if="staleSnapshot && editingSnapshot" role="status" class="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
             Este pedido cambió desde que lo abriste. Tus cambios sin guardar se conservan hasta que decidas actualizar.
             <BaseButton size="sm" variant="outline" :loading="refreshingOrder" @click="reloadOrder">Descartar cambios y actualizar</BaseButton>
         </div>
@@ -70,7 +70,7 @@
                 <details v-if="permissions.canCancel(order) || canTransferBranch || canManageInvoices" class="relative">
                     <summary class="cursor-pointer rounded-lg px-3 py-2 text-sm hover:bg-gray-50">Más acciones</summary>
                     <div class="absolute right-0 z-20 mt-1 flex flex-col items-stretch whitespace-nowrap rounded-lg border border-gray-200 bg-white p-1 shadow-lg">
-                        <OrderElectronicInvoicing v-if="canManageInvoices" :order-id="order.id" :customer-id="order.customerId" :status="order.status" :order="order" :stale="staleSnapshot" />
+                        <OrderElectronicInvoicing v-if="canManageInvoices" ref="invoiceEditor" :order-id="order.id" :customer-id="order.customerId" :status="order.status" :order="order" :stale="staleSnapshot" />
                         <button v-if="canTransferBranch" type="button" :disabled="staleSnapshot" @click="showTransferBranchDialog = true"
                             class="flex w-full items-center justify-end gap-3 rounded-lg px-3 py-2 text-right text-sm font-normal text-gray-700 transition-colors hover:bg-gray-100 hover:text-gray-900 focus-visible:bg-gray-100 focus-visible:outline-emerald-600">
                             <span>Cambiar sucursal</span><span class="w-4 shrink-0" aria-hidden="true"></span>
@@ -342,7 +342,7 @@
 						@editing-change="editingProducts = $event"
 					>
 						<template #delivery-fee="{ editingProducts }">
-							<OrderDeliveryFeeEditor :key="order.id" :delivery-fee="order.deliveryFee ?? 0" :total="order.total"
+							<OrderDeliveryFeeEditor ref="feeEditor" :key="order.id" :delivery-fee="order.deliveryFee ?? 0" :total="order.total"
 								:can-edit="permissions.canEditDeliveryFee(order)" :saving="savingDeliveryFee"
 								:disabled="staleSnapshot || editingProducts || savingProducts" :error="deliveryFeeSaveError"
 								@edit="deliveryFeeSaveError = ''" @save="updateDeliveryFee" />
@@ -419,7 +419,9 @@
 						/>
 						<PersistedPaymentSelector
 							v-if="order"
+							ref="paymentEditor"
 							:order="order"
+							:stale="staleSnapshot"
 							:bank-options="bankOptions"
 							:app-options="appOptions"
                                 compact
@@ -530,7 +532,7 @@
         @update:model-value="value => { if (!value) detailEditor = null }">
         <OrderScheduleFields v-if="detailEditor === 'schedule'" :prepare-at="editablePrepareAtDate" :reserved-for="editableReservedForDate"
             :disabled="savingSchedule || savingPrepareNow || staleSnapshot" @change="updateEditableSchedule" />
-        <p v-if="staleSnapshot" role="alert" class="mt-3 text-sm text-amber-800">El pedido cambió. Cierra este editor y actualiza el pedido antes de guardar.</p>
+        <p v-if="staleSnapshot" role="alert" class="mt-3 text-sm text-amber-800">El pedido cambió. Cierra este editor para ver los horarios actualizados.</p>
         <p v-if="editorSaveError" role="alert" class="mt-3 text-sm text-red-600">{{ editorSaveError }}</p>
         <template #footer>
             <BaseButton variant="secondary" :disabled="savingSchedule || savingPrepareNow" @click="detailEditor = null">Cancelar</BaseButton>
@@ -859,7 +861,25 @@ const emit = defineEmits<{
 }>();
 
 const order = ref<OrderDetailView | null>(null);
-const { staleSnapshot, checkForChanges, markRefreshed } = useOrderSnapshotUpdates(order);
+const feeEditor = ref<{ editing: boolean } | null>(null);
+const paymentEditor = ref<{ editing: boolean } | null>(null);
+const invoiceEditor = ref<{ editing: boolean } | null>(null);
+const editingSnapshot = computed(() => !!order.value && (
+    editingProducts.value || detailEditor.value !== null || feeEditor.value?.editing ||
+    paymentEditor.value?.editing || invoiceEditor.value?.editing ||
+    editableGuestName.value !== (order.value.guestName ?? '') || showEditCustomerModal.value ||
+    showEditOrderTypeModal.value || showAssignDeliveryModal.value || showTransferBranchDialog.value ||
+    showCancelModal.value || showUncancelConfirm.value || showKitchenScheduleConfirm.value ||
+    showPrepareNowConfirm.value || showBankSyncDialog.value || showEditPaidInStoreDetailDialog.value ||
+    showRemovePaidInStoreDetailDialog.value
+));
+const autoApplyOrder = computed(() => !editingSnapshot.value && !refreshingOrder.value);
+const { staleSnapshot, checkForChanges, markRefreshed } = useOrderSnapshotUpdates(order, {
+    canApply: autoApplyOrder,
+    apply: latest => {
+        if (ordersDataStore.current?.id === latest.id) ordersDataStore.setCurrent(latest);
+    },
+});
 const canTransferBranch = computed(() => order.value != null && permissions.canTransferBranch(order.value));
 const canSelectStatus = (status: OrderStatus) =>
     order.value != null && order.value.status !== status && permissions.canChangeStatus(order.value, status);
@@ -1510,7 +1530,7 @@ const ordersDataStoreCurrent = computed(() =>
 );
 watch(
 	ordersDataStoreCurrent,
-	(newOrder) => {
+	(newOrder, previousOrder) => {
 		if (!newOrder) {
 			order.value = null;
 			return;
@@ -1522,9 +1542,9 @@ watch(
 			editableReservedForDate.value = parseOrderDate(newOrder.reservedFor);
 			editablePrepareAtDate.value = parseOrderDate(newOrder.prepareAt);
 		}
-		if (newOrder.customerId) {
+		if (newOrder.customerId && newOrder.customerId !== previousOrder?.customerId) {
 			void loadCustomer(newOrder.customerId);
-		} else {
+		} else if (!newOrder.customerId) {
 			customer.value = null;
 		}
 	},
@@ -1550,7 +1570,7 @@ async function loadOperationOptions() {
         if (request === optionsRequest) optionsLoading.value = false;
     }
 }
-watch(() => order.value?.id, () => { void loadOperationOptions(); }, { immediate: true });
+watch([() => order.value?.id, () => order.value?.branchId], () => { void loadOperationOptions(); }, { immediate: true });
 onMounted(() => {
     if (canGrantManualGift.value) void productsStore.ensureCatalogLoaded(order.value?.branchId).catch(() => { detailBenefitError.value = 'No se pudieron cargar los regalos. Reabre el pedido para reintentar.'; });
 });
@@ -1633,7 +1653,7 @@ const handleDeliverOrder = async () => {
 };
 
 const updateGuestName = async () => {
-	if (!order.value || editableGuestName.value === order.value.guestName) return;
+	if (!order.value || staleSnapshot.value || editableGuestName.value === (order.value.guestName ?? '')) return;
 
 	try {
 		await ordersDataStore.update(order.value.id, {

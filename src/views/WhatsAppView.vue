@@ -1164,7 +1164,7 @@ import { useNetworkActivityManager } from '@/composables/useNetworkActivityManag
 import { createWhatsAppRoutingRefresh } from '@/utils/whatsappRoutingRefresh'
 import { defaultBusinessCalendar as calendar } from '@/utils/datetime'
 import { reservationScheduleKey } from '@/helpers/orderSchedule'
-import type { RefreshContext } from '@/utils/serialRefresh'
+import { createRefreshRetry, type RefreshContext } from '@/utils/serialRefresh'
 import { WHATSAPP_SIGNALR_HUB_URL } from '@/config/signalr'
 import type {
   WhatsAppAiDiagnostics,
@@ -1243,7 +1243,7 @@ const {
   on: onSignalR,
   off: offSignalR,
 } = useSignalR(WHATSAPP_SIGNALR_HUB_URL)
-const { isPageVisible, isUserActive } = useNetworkActivityManager()
+const { isPageVisible, isUserActive, isOnline } = useNetworkActivityManager()
 const loadingStatus = ref(true)
 const statusLoadError = ref('')
 const inboxError = ref('')
@@ -1946,11 +1946,7 @@ async function changeOperationalBranch(event: Event) {
     if (!updated || !current()) return
     if (stillSelected()) selectedConversation.value = updated
     success('Sucursal operativa actualizada', 2200)
-    // A failed GET cannot undo a confirmed PUT or report it as an unsuccessful transfer.
-    const refreshed = await reloadConversations()
-    if (current() && !refreshed && inboxError.value) {
-      showError('Sucursal actualizada', 'El cambio se guardó, pero no se pudo actualizar la bandeja. Pulsa Reintentar.')
-    }
+    await reloadConversations()
   } catch (error: any) {
     if (!current()) return
     if (stillSelected()) input.value = String(selectedConversation.value?.operationalBranchId ?? previousBranchId ?? 0)
@@ -2391,7 +2387,7 @@ async function refreshInboxTotals(signal?: AbortSignal) {
 }
 
 const inboxTotalsRefresh = useDebouncedCallback(() => {
-  if (whatsappStore.enabled) void refreshInboxTotals().catch(() => {})
+  if (viewActive && whatsappStore.enabled) void refreshInboxTotals().catch(() => {})
 }, 350)
 const inboxLabelsRefresh = useDebouncedCallback(() => {
   if (whatsappStore.enabled) void reloadConversations()
@@ -2482,8 +2478,12 @@ async function readConversations(context: RefreshContext) {
   const requestedContactFilter = quickContactFilter.value
   const previousSelected = selectedConversation.value
   const initialSelection = !previousSelected && route.query.conversationId
-    ? selectConversationFromRoute() : Promise.resolve()
-  const results = await Promise.allSettled([whatsappStore.fetchConversations({
+    ? selectConversationFromRoute().catch(() => {}) : undefined
+  void whatsappStore.fetchUnreadSummary().catch(() => {})
+  void refreshInboxTotals().catch(() => {
+    if (viewActive && context.isCurrent()) inboxTotalsRefresh.schedule()
+  })
+  await whatsappStore.fetchConversations({
     branchId: selectedBranchId.value || undefined,
     search: requestedSearch || undefined,
     unreadOnly: unreadOnly.value || undefined,
@@ -2492,12 +2492,10 @@ async function readConversations(context: RefreshContext) {
     label: selectedLabel.value || undefined,
     ...(requestedContactFilter === 'deliverymen' ? { deliverymenAssignedToday: true } : {}),
     ...(requestedContactFilter === 'suppliers' ? { suppliersOnly: true } : {}),
-  }, context.signal), whatsappStore.fetchUnreadSummary(), refreshInboxTotals(context.signal), initialSelection])
+  }, context.signal)
   if (!viewActive || !context.isCurrent() || generation !== conversationsGeneration) return
-  if (results[0]?.status === 'fulfilled') {
-    loadedSearch.value = requestedSearch
-    loadedQuickContactFilter.value = requestedContactFilter
-  }
+  loadedSearch.value = requestedSearch
+  loadedQuickContactFilter.value = requestedContactFilter
   if (previousSelected && selectedConversation.value?.id === previousSelected.id) {
     const refreshed = whatsappStore.conversations.find(c => c.id === previousSelected.id)
     if (refreshed) selectedConversation.value = refreshed
@@ -2507,26 +2505,46 @@ async function readConversations(context: RefreshContext) {
         && detail?.data?.labels) selectedConversation.value.labels = detail.data.labels
     }
   }
-  if (!selectionRoute.isPending()) await selectConversationFromRoute()
-  for (const result of results) {
-    if (result.status === 'rejected') throw result.reason
+  const reconcileSelection = () => {
+    if (context.isCurrent() && !selectionRoute.isPending()) void selectConversationFromRoute().catch(() => {})
   }
+  if (initialSelection) void initialSelection.then(reconcileSelection)
+  else reconcileSelection()
 }
 
 const routingRefresh = createWhatsAppRoutingRefresh(readConversations)
+const canRecoverInbox = computed(() => whatsappStore.enabled && isPageVisible.value && isUserActive.value && isOnline.value)
+let inboxRecoveryNeeded = false
+let monitoredInboxRefresh: Promise<boolean> | undefined
+const inboxRetry = createRefreshRetry(() => {
+  if (inboxRecoveryNeeded && canRecoverInbox.value) void reloadConversations()
+})
 
-async function reloadConversations(): Promise<boolean> {
-  if (!viewActive) return false
+function reloadConversations(): Promise<boolean> {
+  if (!viewActive) return Promise.resolve(false)
   const scope = inboxScope.value
-  inboxError.value = ''
-  try {
-    await routingRefresh.invalidate(scope)
-    return viewActive && scope === inboxScope.value
-  } catch {
-    if (viewActive && scope === inboxScope.value)
+  const read = routingRefresh.invalidate(scope)
+  if (monitoredInboxRefresh) return monitoredInboxRefresh
+  inboxRetry.cancel()
+  const current = () => viewActive && scope === inboxScope.value && monitoredInboxRefresh === refresh
+  const refresh = read.then(() => {
+    if (!current()) return false
+    inboxRecoveryNeeded = false
+    inboxRetry.reset()
+    inboxError.value = ''
+    return true
+  }, (failure: { code?: string; status?: number } | undefined) => {
+    if (!current() || failure?.code === 'ERR_CANCELED') return false
+    const status = failure?.status
+    const canRetry = !status || status === 408 || status === 429 || status >= 500
+    inboxRecoveryNeeded = canRetry
+    if (!canRetry || inboxRetry.attempts >= 3)
       inboxError.value = 'No se pudo actualizar la bandeja. Intenta nuevamente.'
+    if (canRetry && canRecoverInbox.value) inboxRetry.schedule()
     return false
-  }
+  }).finally(() => { if (monitoredInboxRefresh === refresh) monitoredInboxRefresh = undefined })
+  monitoredInboxRefresh = refresh
+  return refresh
 }
 
 let realtimeFallbackId: number | undefined
@@ -2541,8 +2559,9 @@ function stopRealtimeFallback() {
 async function reconcileWhatsApp() {
   const id = selectedConversation.value?.id
   await Promise.all([reloadConversations(), loadInboxLabels().catch(() => {})])
-  if (id && selectedConversation.value?.id === id) await whatsappStore.fetchMessages(id)
-  await commercialPanel.value?.reconcile()
+  if (!viewActive) return
+  if (id && selectedConversation.value?.id === id) await whatsappStore.fetchMessages(id).catch(() => {})
+  if (viewActive) await commercialPanel.value?.reconcile().catch(() => {})
 }
 function startRealtimeFallback() {
   if (!viewActive || realtimeFallbackId || connectionState.value === 'connected') return
@@ -3880,6 +3899,7 @@ onBeforeUnmount(() => {
   viewActive = false
   productChoicesRequest?.controller.abort()
   routingRefresh.dispose()
+  inboxRetry.reset()
   inboxTotalsRefresh.cancel()
   inboxLabelsRefresh.cancel()
   chatOrdersRefresh.cancel()
@@ -3898,9 +3918,17 @@ onBeforeUnmount(() => {
 
 watch(inboxScope, () => {
   routingRefresh.cancel()
+  monitoredInboxRefresh = undefined
+  inboxRecoveryNeeded = false
+  inboxRetry.reset()
   conversationsGeneration++
   inboxError.value = ''
 }, { flush: 'sync' })
+
+watch(canRecoverInbox, ready => {
+  if (ready && inboxRecoveryNeeded) void reloadConversations()
+  else if (!ready) inboxRetry.cancel()
+})
 
 watch(whatsAppTabScope, () => {
   orderConversationRequest?.abort()

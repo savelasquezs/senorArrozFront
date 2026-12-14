@@ -55,7 +55,7 @@
         </div><template #footer><BaseButton variant="outline" @click="showHistory = false">Cerrar detalle</BaseButton></template>
         </BaseDialog>
         <BaseDialog v-model="requestConfirm" :dismissible="!busy" title="Revisar y confirmar factura" size="3xl" scroll-body z-class="z-[80]">
-            <div class="space-y-4 text-sm"><div class="rounded-xl bg-slate-50 p-4"><p class="text-xs uppercase tracking-wide text-slate-500">Destinatario de la factura</p><p class="mt-1 font-semibold">{{ recipient?.name }} · {{ recipient?.identification }}</p><p class="break-all text-slate-600">{{ recipient?.email || 'Sin correo: podrás descargar el PDF al validarse.' }}</p></div><InvoiceOrderSummary v-if="order" :summary="invoiceOrderSummary(order)" /><p class="text-xs text-slate-500">Vista previa del pedido guardado. La fecha fiscal será la de emisión; los pedidos programados esperan a la entrega. Los descuentos se incorporan a los precios finales y las líneas en $0 se omiten de la factura. El domicilio permanece separado. El PDF personalizado con QR y CUFE estará disponible tras la validación DIAN.</p><p v-if="stale" role="alert" class="text-amber-800">El pedido cambió. Cierra esta vista y actualízalo antes de confirmar.</p><p v-if="error" role="alert" class="text-red-700">{{ error }}</p></div>
+            <div class="space-y-4 text-sm"><div class="rounded-xl bg-slate-50 p-4"><p class="text-xs uppercase tracking-wide text-slate-500">Destinatario de la factura</p><p class="mt-1 font-semibold">{{ recipient?.name }} · {{ recipient?.identification }}</p><p class="break-all text-slate-600">{{ recipient?.email || 'Sin correo: podrás descargar el PDF al validarse.' }}</p></div><InvoiceOrderSummary v-if="order" :summary="invoiceOrderSummary(order)" /><p class="text-xs text-slate-500">Vista previa del pedido guardado. La fecha fiscal será la de emisión; los pedidos programados esperan a la entrega. Los descuentos se incorporan a los precios finales y las líneas en $0 se omiten de la factura. El domicilio permanece separado. El PDF personalizado con QR y CUFE estará disponible tras la validación DIAN.</p><p v-if="stale" role="alert" class="text-amber-800">El pedido cambió. Cierra esta vista para ver el pedido actualizado.</p><p v-if="error" role="alert" class="text-red-700">{{ error }}</p></div>
             <template #footer><p v-if="order" class="mr-auto self-center text-sm text-slate-500">Total a facturar <strong class="ml-2 whitespace-nowrap text-lg text-slate-900">{{ new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(order.total) }}</strong></p><BaseButton variant="outline" :disabled="busy" @click="requestConfirm = false">Volver</BaseButton><BaseButton :loading="busy" :disabled="stale || !order" @click="request">Confirmar factura</BaseButton></template>
         </BaseDialog>
         <BaseDialog :model-value="!!creditDocument" @update:model-value="creditDocument = null" :dismissible="!busy" title="Autorizar nota crédito total" z-class="z-[90]">
@@ -94,6 +94,7 @@ const tracking = useInvoiceTracking()
 const canCredit = computed(() => auth.isSuperadmin || auth.userRole === 'Admin')
 const recipient = ref<BillingRecipient | null>(null), documents = ref<InvoiceDocument[]>([])
 const loading = ref(false), busy = ref(false), enabled = ref(false), error = ref(''), message = ref(''), requestConfirm = ref(false)
+defineExpose({ editing: requestConfirm })
 const creditDocument = ref<InvoiceDocument | null>(null), creditReason = ref('')
 const emailDocument = ref<InvoiceDocument | null>(null)
 const activeInvoice = computed(() => documents.value.some(d => d.kind === 'invoice' && !['credited', 'cancelled'].includes(d.status)))
@@ -104,7 +105,7 @@ const sendDisabledReason = computed(() => {
     if (busy.value) return 'Espera a que termine la operación actual.'
     if (documents.value.length) return ''
     if (!billingRecipientComplete(recipient.value)) return 'Debes configurar primero los datos de facturación.'
-    if (props.stale) return 'Actualiza el pedido antes de enviar la factura electrónica.'
+    if (props.stale) return 'El pedido cambió. Revisa la versión actualizada antes de enviar la factura electrónica.'
     if (props.status === 'cancelled') return 'El pedido está cancelado.'
     if (!enabled.value) return error.value || 'La facturación electrónica no está activada.'
     if (!props.order) return 'No se pudo cargar el detalle del pedido.'

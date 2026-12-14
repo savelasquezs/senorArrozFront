@@ -1,7 +1,7 @@
 import { ref } from 'vue'
 import type { OrderListItem, OrderStatus, Order } from '@/types/order'
 import { orderApi } from '@/services/MainAPI/orderApi'
-import type { OrderMutationSnapshot } from '@/services/MainAPI/orderMutation'
+import { isOrderVersionConflict, type OrderMutationSnapshot } from '@/services/MainAPI/orderMutation'
 import { useOrderPermissions } from '@/composables/useOrderPermissions'
 import { useToast } from '@/composables/useToast'
 
@@ -72,7 +72,9 @@ export function useOrderStatusChange() {
                 onSuccess(updatedOrder)
             }
         } catch (err: any) {
-            error('Error al cambiar estado', err.message)
+            error('Error al cambiar estado', isOrderVersionConflict(err)
+                ? 'El pedido cambió durante la operación. Revisa el estado en pantalla.'
+                : err.message)
         }
     }
 

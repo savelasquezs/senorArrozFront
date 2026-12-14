@@ -8,7 +8,12 @@ export interface OrderMutationSnapshot {
 }
 
 export const ORDER_CONFLICT_EVENT = 'order-management-conflict'
+export const ORDER_VERSION_CONFLICT = 'ORDER_VERSION_CONFLICT'
 const pendingMutations = reactive(new Map<number, number>())
+
+export function isOrderVersionConflict(error: unknown): boolean {
+    return (error as { code?: string } | null)?.code === ORDER_VERSION_CONFLICT
+}
 
 export function isOrderMutationPending(orderId: number): boolean {
     return (pendingMutations.get(orderId) ?? 0) > 0

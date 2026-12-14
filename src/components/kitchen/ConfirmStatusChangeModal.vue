@@ -53,6 +53,7 @@ import type { OrderListItem, OrderDetailItem, OrderStatus } from '@/types/order'
 import { useOrdersDataStore } from '@/store/ordersData'
 import { useToast } from '@/composables/useToast'
 import { applyMarkReadySequence } from '@/composables/kitchenMarkReadySequence'
+import { isOrderVersionConflict } from '@/services/MainAPI/orderMutation'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseBadge from '@/components/ui/BaseBadge.vue'
@@ -91,18 +92,21 @@ const getStatusForId = (id: number): OrderListItem['status'] | undefined => {
     return props.orders.find((o) => o.id === id)?.status
 }
 
+function updateStatus(id: number, status: OrderStatus) {
+    const order = ordersStore.list?.items.find(item => item.id === id) ?? props.orders.find(item => item.id === id)
+    return ordersStore.updateStatus(id, status, { order })
+}
+
 const confirmAndUpdate = async () => {
     try {
         isLoading.value = true
 
         const ids = props.orders.map((o) => o.id)
         if (props.chainTakenToReady) {
-            await applyMarkReadySequence(ids, getStatusForId, (id, s: OrderStatus) =>
-                ordersStore.updateStatus(id, s)
-            )
+            await applyMarkReadySequence(ids, getStatusForId, updateStatus)
         } else {
             for (const order of props.orders) {
-                await ordersStore.updateStatus(order.id, 'ready')
+                await updateStatus(order.id, 'ready')
             }
         }
 
@@ -111,7 +115,13 @@ const confirmAndUpdate = async () => {
         emit('updated')
         emit('close')
     } catch (err: any) {
-        error('Error al cambiar estado', err.message)
+        emit('updated')
+        if (isOrderVersionConflict(err)) {
+            emit('close')
+            error('Error al cambiar estado', 'El pedido cambió durante la operación. Revisa el estado en el tablero.')
+        } else {
+            error('Error al cambiar estado', err.message)
+        }
     } finally {
         isLoading.value = false
     }
