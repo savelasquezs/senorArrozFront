@@ -119,8 +119,11 @@ class CustomerApi extends BaseApi {
         });
     }
 
-    async createNeighborhood(payload: { name: string; deliveryFee: number; branchId: number }): Promise<ApiResponse<Neighborhood>> {
-        return this.post<ApiResponse<Neighborhood>>(`/branches/${payload.branchId}/neighborhoods`, payload);
+    async createNeighborhood(payload: { name: string; deliveryFee: number; branchId: number; assistanceConversationId?: number }): Promise<ApiResponse<Neighborhood>> {
+        const { assistanceConversationId, ...neighborhood } = payload;
+        return this.post<ApiResponse<Neighborhood>>(`/branches/${neighborhood.branchId}/neighborhoods`, neighborhood, {
+            params: assistanceConversationId ? { assistanceConversationId } : undefined,
+        });
     }
 }
 

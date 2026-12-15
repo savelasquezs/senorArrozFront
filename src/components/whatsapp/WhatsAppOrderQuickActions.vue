@@ -90,7 +90,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, toRef, useId, watch } from 'vue'
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, toRef, useId, watch } from 'vue'
 import { BanknotesIcon, ChatBubbleLeftRightIcon, ChevronDownIcon, IdentificationIcon, MapPinIcon, XMarkIcon } from '@heroicons/vue/24/outline'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
@@ -108,7 +108,7 @@ const props = withDefaults(defineProps<{
   showDeliverymanContact?: boolean; canShareDeliverymanContact?: boolean
 }>(), { active: true })
 const emit = defineEmits<{ manage: []; 'contact-customer': []; 'contact-deliveryman': [action: 'open' | 'share'] }>()
-const OrderTrackingDialog = defineAsyncComponent(() => import('@/components/orders/OrderTrackingDialog.vue'))
+import OrderTrackingDialog from '@/components/orders/OrderTrackingDialog.vue'
 const activated = ref(true)
 const enabled = computed(() => props.active && activated.value)
 const loadOnDemand = ref(false)

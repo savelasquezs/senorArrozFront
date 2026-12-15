@@ -17,15 +17,16 @@
         </div>
 
         <!-- Create Neighborhood Dialog -->
-        <BaseDialog v-model="showCreateForm" title="Crear Nuevo Barrio" :icon="PlusIcon" size="md">
+        <BaseDialog v-model="showCreateForm" title="Crear Nuevo Barrio" :icon="PlusIcon" size="md"
+            :dismissible="!createLoading" z-class="z-[70]">
             <NeighborhoodForm :neighborhood="createFormData" :loading="createLoading" @submit="handleCreateNeighborhood"
-                @cancel="showCreateForm = false" />
+                @cancel="!createLoading && (showCreateForm = false)" />
         </BaseDialog>
     </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
+import { ref, computed, onBeforeUnmount, watch } from 'vue'
 import BaseSelect from '@/components/ui/BaseSelect.vue'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
 import NeighborhoodForm from '@/components/neighborhoods/NeighborhoodForm.vue'
@@ -52,6 +53,7 @@ interface Props {
     branchId?: number | null
     allowCreate?: boolean
     forOrderAddress?: boolean
+    assistanceConversationId?: number
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -63,6 +65,7 @@ const props = withDefaults(defineProps<Props>(), {
 
 const emit = defineEmits<{
     'update:modelValue': [value: number | null]
+    created: [deliveryFee: number]
 }>()
 const branchesStore = useBranchesStore()
 const customersStore = useCustomersStore()
@@ -75,6 +78,12 @@ const selectedNeighborhoodId = ref<number | null>(null)
 const showCreateForm = ref(false)
 const createLoading = ref(false)
 const createFormData = ref<NeighborhoodFormData | null>(null)
+let creationScope = 0
+watch([branchId, () => props.assistanceConversationId, () => props.allowCreate], () => {
+    creationScope++
+    showCreateForm.value = false
+}, { flush: 'sync' })
+onBeforeUnmount(() => { creationScope++ })
 
 // Barrios: GET /customers/neighborhoods (todos los roles con sucursal). Fallback a sucursal cargada en branchesStore.
 const neighborhoodOptions = computed(() => {
@@ -114,7 +123,7 @@ const handleSelection = (value: number | null) => {
 }
 
 const handleCreateRequest = (searchValue: string) => {
-    // Store the search value to pre-fill the form
+    if (!props.allowCreate || !branchId.value || createLoading.value) return
     createFormData.value = {
         name: searchValue,
         deliveryFee: 0
@@ -123,20 +132,24 @@ const handleCreateRequest = (searchValue: string) => {
 }
 
 const handleCreateNeighborhood = async (data: NeighborhoodFormData) => {
+    const targetBranch = branchId.value
+    if (!props.allowCreate || !targetBranch || createLoading.value || !showCreateForm.value) return
+    const scope = creationScope
     try {
         createLoading.value = true
-
         const newNeighborhood = await customersStore.createNeighborhood({
             ...data,
-            branchId: branchId.value || 0,
+            branchId: targetBranch,
+            assistanceConversationId: props.assistanceConversationId,
         })
+        if (scope !== creationScope) return
 
-        if (branchesStore.current?.neighborhoods) {
+        if (branchesStore.current?.id === targetBranch && branchesStore.current.neighborhoods) {
             const exists = branchesStore.current.neighborhoods.some((n) => n.id === newNeighborhood.id)
             if (!exists) {
                 branchesStore.current.neighborhoods.push({
                     id: newNeighborhood.id,
-                    branchId: newNeighborhood.branchId ?? branchId.value ?? 0,
+                    branchId: targetBranch,
                     name: newNeighborhood.name,
                     deliveryFee: newNeighborhood.deliveryFee,
                     createdAt: newNeighborhood.createdAt ?? '',
@@ -147,16 +160,15 @@ const handleCreateNeighborhood = async (data: NeighborhoodFormData) => {
             }
         }
 
-        // Select the newly created neighborhood
-        selectedNeighborhoodId.value = newNeighborhood.id
         showCreateForm.value = false
-
-        emit('update:modelValue', newNeighborhood.id)
+        handleSelection(newNeighborhood.id)
+        emit('created', newNeighborhood.deliveryFee)
         success('Barrio Creado', 3000, `El barrio "${newNeighborhood.name}" ha sido creado correctamente.`)
 
     } catch (error) {
-        console.error('Error creating neighborhood:', error)
-        showError('Error al Crear', 'No se pudo crear el barrio. Intenta nuevamente.')
+        if (scope === creationScope) {
+            showError('Error al Crear', error instanceof Error ? error.message : 'No se pudo crear el barrio. Intenta nuevamente.')
+        }
     } finally {
         createLoading.value = false
     }

@@ -122,7 +122,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onActivated, onBeforeUnmount, onDeactivated, onMounted, provide, reactive, ref, toRef, watch } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, provide, reactive, ref, toRef, watch } from 'vue'
 import { ArrowPathIcon, CheckCircleIcon, ClockIcon, ExclamationCircleIcon } from '@heroicons/vue/24/outline'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
@@ -144,7 +144,7 @@ import type { Customer } from '@/types/customer'
 import type { WhatsAppCommercialDraft, WhatsAppCommercialOrder, WhatsAppConversation, WhatsAppDraftAddressSuggestion, WhatsAppMessage, WhatsAppProductSuggestion, WhatsAppProductSuggestionState } from '@/types/whatsapp'
 
 const props = defineProps<{ conversation: WhatsAppConversation; businessDay?: string; initialDraft?: Promise<WhatsAppCommercialDraft | null | undefined>; controlsTarget?: HTMLElement | null; saveTarget?: HTMLElement | null; canSendChoices?: boolean; finishingAttention?: boolean; sidebarDrafts?: OrderSidebarDrafts; addressMessageContext?: string }>()
-const OrderDetailContent = defineAsyncComponent(() => import('@/components/orders/OrderDetailContent.vue'))
+import OrderDetailContent from '@/components/orders/OrderDetailContent.vue'
 const ordersDataStore = useOrdersDataStore()
 const emit = defineEmits<{
   change: [draft: WhatsAppCommercialDraft]
@@ -192,6 +192,8 @@ provide(orderSidebarFormKey, {
   drafts: props.sidebarDrafts ?? reactive(createOrderSidebarDrafts()),
   customerAddressInfo,
   customerAddressPrefill,
+  neighborhoodAssistance: computed(() => assistedRoute.value && !orderEditorDisabled.value
+    ? { conversationId: props.conversation.id, branchId: assistedRoute.value.sourceBranchId } : null),
   viewChat: () => emit('view-chat'),
 })
 const hasDraftProducts = computed(() => session.value?.status === 'active' && !!draft.value?.orderItems.length)

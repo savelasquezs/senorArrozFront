@@ -89,7 +89,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, inject, nextTick, ref, watch, onBeforeUnmount } from 'vue'
+import { computed, inject, nextTick, ref, watch, onBeforeUnmount } from 'vue'
 import { useCustomersStore } from '@/store/customers'
 import { useAuthStore } from '@/store/auth'
 import { useBranchContextStore } from '@/store/branchContext'
@@ -105,7 +105,7 @@ import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
 import OrderSidebarForm from '@/components/orders/OrderSidebarForm.vue'
-const CustomerForm = defineAsyncComponent(() => import('@/components/customers/CustomerForm.vue'))
+import CustomerForm from '@/components/customers/CustomerForm.vue'
 import { MagnifyingGlassIcon, UserCircleIcon, UserPlusIcon, PlusIcon, ChevronRightIcon, CheckCircleIcon, LinkIcon } from '@heroicons/vue/24/outline'
 
 interface Props {

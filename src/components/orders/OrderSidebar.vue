@@ -337,7 +337,7 @@ import { appendOrderProducts } from '@/helpers/orderDraft'
 
 import { useOrderPermissions } from '@/composables/useOrderPermissions'
 import { useOrderEditorContext } from '@/composables/useOrderEditor'
-const AddProductModal = defineAsyncComponent(() => import('./AddProductModal.vue'))
+import AddProductModal from './AddProductModal.vue'
 import type { OrderProductAddition } from '@/types/order'
 const editor = useOrderEditorContext()
 const props = defineProps<{ assistanceDispatchLocked?: boolean; chatActions?: boolean; canSendAddressChoices?: boolean; whatsappContact?: import('@/types/whatsapp').WhatsAppContactPrefill }>()
@@ -348,7 +348,7 @@ import BillingRecipientAccess from '@/components/customers/BillingRecipientAcces
 import { billingRecipientComplete } from '@/composables/useBillingRecipients'
 import { useInvoiceResources } from '@/composables/useInvoiceResources'
 import type { BillingRecipient } from '@/types/electronicInvoicing'
-import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useOrderPersistence } from '@/composables/useOrderPersistence'
 import { useOrderValidation } from '@/composables/useOrderValidation'
 import { useOrderTabs } from '@/composables/useOrderTabs'
@@ -379,7 +379,7 @@ import OrderItemList from '@/components/orders/OrderItemList.vue'
 import BaseTimePicker from '@/components/ui/BaseTimePicker.vue'
 import CustomerSection from '@/components/customers/CustomerSection.vue'
 import OrderFulfillmentBranchSelector from '@/components/orders/OrderFulfillmentBranchSelector.vue'
-const CustomerDetailModal = defineAsyncComponent(() => import('@/components/customers/CustomerDetailModal.vue'))
+import CustomerDetailModal from '@/components/customers/CustomerDetailModal.vue'
 import PaymentSelector from '@/components/payments/PaymentSelector.vue'
 
 // Icons
@@ -392,7 +392,7 @@ import {
 } from '@heroicons/vue/24/outline'
 import type { LocalHour } from '@/types/common'
 import { DateTimeService } from '@/services/domain/DateTimeService'
-const OrderScheduleFields = defineAsyncComponent(() => import('./OrderScheduleFields.vue'))
+import OrderScheduleFields from './OrderScheduleFields.vue'
 import { defaultBusinessCalendar as calendar } from '@/utils/datetime'
 import { getServerOrderPastScheduleError, orderCreationScheduleError, orderPastScheduleError, parseOrderTime, suggestedOrderDelivery } from '@/helpers/orderSchedule'
 

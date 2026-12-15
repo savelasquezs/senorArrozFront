@@ -22,8 +22,9 @@
         <NeighborhoodSearch v-if="effectiveServiceBranchId" v-model="localForm.neighborhoodId"
             :required="true" :error="errors.neighborhoodId"
             :branch-id="effectiveServiceBranchId" :for-order-address="canUseCrossBranchNeighborhoods"
-            :allow-create="effectiveServiceBranchId === sessionBranchId"
-            @update:model-value="validateNeighborhood" />
+            :allow-create="effectiveServiceBranchId === sessionBranchId || assistanceConversationId != null"
+            :assistance-conversation-id="assistanceConversationId"
+            @update:model-value="validateNeighborhood" @created="applyCreatedNeighborhood" />
         <p v-else-if="useAlternativeBranch" class="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-700">
             Selecciona primero la sucursal que atenderá el pedido para consultar sus barrios.
         </p>
@@ -103,7 +104,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, watch, onMounted, useId } from "vue"
+import { ref, reactive, computed, watch, onMounted, useId, inject } from "vue"
+import { orderSidebarFormKey } from "@/composables/useOrderEditor"
 import { useCustomersStore } from "@/store/customers"
 import { useBranchesStore } from "@/store/branches"
 import { useAuthStore } from "@/store/auth"
@@ -143,6 +145,7 @@ interface Props {
 
 const props = defineProps<Props>()
 const primaryAddressId = useId()
+const sidebarPanel = inject(orderSidebarFormKey, null)
 
 const emit = defineEmits<{
     submit: [data: CustomerAddressFormData]
@@ -184,6 +187,12 @@ const effectiveServiceBranchId = computed(() =>
         ? selectedServiceBranchId.value
         : defaultServiceBranchId.value,
 )
+
+const assistanceConversationId = computed(() => {
+    const assistance = sidebarPanel?.neighborhoodAssistance?.value
+    return assistance && assistance.branchId === effectiveServiceBranchId.value && effectiveServiceBranchId.value !== sessionBranchId.value
+        ? assistance.conversationId : undefined
+})
 
 // Proxy local state with v-model
 const localForm = reactive({
@@ -398,6 +407,10 @@ const isFormValid = computed(() => {
 })
 
 // Validation
+const applyCreatedNeighborhood = (deliveryFee: number) => {
+    if (!props.addressId) localForm.deliveryFee = deliveryFee
+}
+
 const validateNeighborhood = () => {
     if (!localForm.neighborhoodId) {
         errors.neighborhoodId = "Selecciona un barrio"

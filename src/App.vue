@@ -26,6 +26,7 @@
 
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/store/auth'
 import { useBranchContextStore } from '@/store/branchContext'
 import DialogHost from '@/components/ui/DialogHost.vue'
@@ -39,6 +40,10 @@ const authStore = useAuthStore()
 const branchContext = useBranchContextStore()
 const { toasts, removeToast } = useToast()
 const recoveryTarget = ref('')
+const router = useRouter()
+const clearRecoveryOnNavigation = router.afterEach((_to, _from, failure) => {
+  if (!failure) recoveryTarget.value = ''
+})
 const online = ref(navigator.onLine)
 function offerRecovery(event: Event) {
   recoveryTarget.value = safeReturnPath((event as CustomEvent<{ target: string }>).detail?.target) || window.location.pathname
@@ -55,6 +60,7 @@ onMounted(() => {
   window.addEventListener('offline', updateOnline)
 })
 onUnmounted(() => {
+  clearRecoveryOnNavigation()
   window.removeEventListener(CHUNK_RECOVERY_EVENT, offerRecovery)
   window.removeEventListener('online', updateOnline)
   window.removeEventListener('offline', updateOnline)

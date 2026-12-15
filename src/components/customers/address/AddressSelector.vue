@@ -140,7 +140,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, defineAsyncComponent, inject, nextTick, onBeforeUnmount, watch } from 'vue'
+import { ref, computed, inject, nextTick, onBeforeUnmount, watch } from 'vue'
 import { useCustomersStore } from '@/store/customers'
 import { orderSidebarFormKey, useOrderEditorStore as useOrdersDraftsStore } from '@/composables/useOrderEditor'
 import { useOrdersDataStore } from '@/store/ordersData'
@@ -157,7 +157,7 @@ import BaseBadge from '@/components/ui/BaseBadge.vue'
 import BaseLoading from '@/components/ui/BaseLoading.vue'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
 import OrderSidebarForm from '@/components/orders/OrderSidebarForm.vue'
-const CustomerAddressForm = defineAsyncComponent(() => import('@/components/customers/address/CustomerAddressForm.vue'))
+import CustomerAddressForm from '@/components/customers/address/CustomerAddressForm.vue'
 import AddressDeliveryFeeDialog from '@/components/customers/address/AddressDeliveryFeeDialog.vue'
 
 import {

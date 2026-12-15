@@ -238,7 +238,7 @@ export const useCustomersStore = defineStore('customers', () => {
         return res.data?.items ?? [];
     };
 
-    const createNeighborhood = async (payload: { name: string; deliveryFee: number; branchId: number }, opts?: FetchOpts) => {
+    const createNeighborhood = async (payload: Parameters<typeof customerApi.createNeighborhood>[0], opts?: FetchOpts) => {
         return run(async () => {
             const res = await customerApi.createNeighborhood(payload);
             neighborhoods.value.push(res.data);

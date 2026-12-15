@@ -25,6 +25,7 @@ export const orderSidebarFormKey: InjectionKey<{
   saving: Ref<boolean>
   drafts: OrderSidebarDrafts
   customerAddressInfo?: Ref<string>
+  neighborhoodAssistance?: Readonly<Ref<{ conversationId: number; branchId: number } | null>>
   customerAddressPrefill?: Ref<WhatsAppCustomerAddressPrefill | null>
   viewChat: () => void
 }> = Symbol('order-sidebar-form')
