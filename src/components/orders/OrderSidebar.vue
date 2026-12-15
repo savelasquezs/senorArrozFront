@@ -18,7 +18,8 @@
                 <CustomerSection compact :selected-customer="getCustomer(currentOrder.customerId)"
                     :whatsapp-contact="whatsappContact"
                     :selected-address="getAddress(currentOrder.addressId, getCustomer(currentOrder.customerId))"
-                    :order-type="currentOrder.type" :operation-branch-id="currentOrder.branchId ?? undefined" mode="draft"
+                    :order-type="currentOrder.type" :operation-branch-id="currentOrder.branchId ?? undefined"
+                    :address-branch-id="currentOrder.whatsAppAssistanceTariffBranchId ?? undefined" mode="draft"
                     @view-customer-detail="handleViewCustomerDetail">
                     <template #order-branch-selector>
                         <slot name="pickup-notice" />

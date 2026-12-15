@@ -18,7 +18,7 @@ import { UserRole } from '@/types/auth'
 
 const api = vi.hoisted(() => ({
   getCommercialDraft: vi.fn(), startCommercialDraft: vi.fn(), saveCommercialDraft: vi.fn(),
-  commercialDraftAction: vi.fn(), getCommercialOrders: vi.fn(),
+  commercialDraftAction: vi.fn(), getCommercialOrders: vi.fn(), quoteCommercialDraft: vi.fn(),
 }))
 const details = vi.hoisted(() => ({ fetchDetail: vi.fn() }))
 const customer = vi.hoisted(() => ({ getCustomerById: vi.fn(), getCustomerAddresses: vi.fn() }))
@@ -142,7 +142,7 @@ it.each([
   expect(editor.currentOrder?.type).toBe('onsite')
   if (visible) expect(notice()?.text()).toContain('debe recoger en Santander, la sede que despacha por Manrique')
   else expect(notice()).toBeUndefined()
-  expect(view.text()).not.toContain('Adicional al domiciliario')
+  expect(view.text()).not.toContain('Domicilio ajustado')
 
   await click('Domicilio')
   expect(notice()).toBeUndefined()
@@ -157,6 +157,44 @@ it('recovers an already persisted order after a confirmation timeout', async () 
   await click('Confirmar pedido')
   expect(api.commercialDraftAction).toHaveBeenCalledTimes(1)
   expect(wrapper!.text()).toContain('Pedido tomado · #501')
+})
+
+it.each([false, true])('keeps the source address and price when delegated dispatch uses the local line %s', async ownLine => {
+  const address: CustomerAddress = {
+    id: 31, customerId: 12, address: 'Dirección asistida', neighborhoodId: 29,
+    isPrimary: true, deliveryFee: 5000, createdAt: today, updatedAt: today,
+    branchServices: [{ branchId: 9, deliveryFee: 5000, isCovered: true }],
+  }
+  customer.getCustomerById.mockResolvedValue({ data: { id: 12, name: 'Cliente', addresses: [address] } })
+  useWhatsAppAssistanceStore().data = {
+    branchId: 2, lines: [], branches: [], defaultSurcharge: 4000,
+    requests: [{
+      id: 31, sourceBranchId: 9, sourceName: 'Manrique', receivingBranchId: 2, receiverName: 'Santander',
+      branchLineId: 40, coexistenceEnabled: true, receiverDispatches: true, deliverySurcharge: 4000,
+      status: 'active', updatedAt: today,
+    }],
+  }
+  shared.order.branchId = ownLine ? 2 : 9
+  api.saveCommercialDraft.mockImplementation(async (_id, payload) => {
+    shared = { ...shared, order: payload.order, editor: payload.editor, version: shared.version + 1 }
+    return { data: shared }
+  })
+  api.quoteCommercialDraft.mockResolvedValue({ data: { fingerprint: 'approved', errors: [], total: 25000 } })
+  const view = await panel({ branchId: ownLine ? 2 : 9, branchLineId: ownLine ? 41 : 40, isCentralChannel: false })
+  if (ownLine) {
+    await view.get('select').setValue('9')
+    await flushPromises()
+    editor.updateAddress(address)
+  } else {
+    await click('Actualizar sede de despacho')
+  }
+
+  expect(editor.currentOrder).toMatchObject({ branchId: 2, addressId: 31, deliveryFee: 5000, total: 25000 })
+  expect(view.text()).toMatch(/Domicilio ajustado.*9.000.*Descuento sobre productos.*4.000/)
+  await click('Confirmar pedido')
+  expect(shared.order).toMatchObject({ branchId: 2, addressId: 31, deliveryFee: 5000 })
+  expect(shared.order.whatsAppAssistanceSourceBranchId).toBe(ownLine ? 9 : undefined)
+  expect(api.commercialDraftAction).toHaveBeenCalledWith(44, 'confirm', expect.objectContaining({ reviewedFingerprint: 'approved' }))
 })
 
 it('blocks the editor for an observer', async () => {

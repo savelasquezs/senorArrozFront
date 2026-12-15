@@ -17,13 +17,14 @@ const BaseDialog = defineComponent({
     props: ['modelValue'],
     template: '<div v-if="modelValue"><slot /><slot name="footer" /></div>',
 })
-function mountModal() {
+function mountModal(overrides: Partial<OrderListItem> = {}) {
     return shallowMount(EditCustomerModal, {
         props: { open: true, order: {
             id: 81, branchId: 1, type: 'reservation', status: 'taken',
             customerId: 10, addressId: 12, guestName: 'Cliente', customerName: 'Cliente',
             deliveryFee: 20000, total: 105400, bankPayments: [], appPayments: [],
             reservationDeposits: [{ id: 11, amount: 10000 }],
+            ...overrides,
         } as unknown as OrderListItem },
         global: { stubs: { BaseDialog, BaseInput: false, BaseButton: false } },
     })
@@ -63,6 +64,26 @@ describe('EditCustomerModal reservation delivery fee', () => {
         await wrapper.setProps({ open: true })
         await flushPromises()
         expect((wrapper.get('input[type="number"]').element as HTMLInputElement).value).toBe('20000')
+        wrapper.unmount()
+    })
+
+    it('uses the assisted branch tariff when changing the address of an order with delegated dispatch', async () => {
+        const wrapper = mountModal({
+            type: 'delivery', deliveryFee: 7500, whatsAppAssistanceSourceBranchId: 2, whatsAppAssistanceSurcharge: 4000,
+        })
+        await flushPromises()
+        const customerSection = wrapper.getComponent({ name: 'CustomerSection' })
+        expect(customerSection.props('addressBranchId')).toBe(2)
+        customerSection.vm.$emit('address-selected', {
+            id: 13, customerId: 10, branchServices: [{ branchId: 2, deliveryFee: 5000, isCovered: true }],
+        })
+        await flushPromises()
+
+        const fee = wrapper.get('input[type="number"]')
+        expect(fee.attributes('disabled')).toBeDefined()
+        expect((fee.element as HTMLInputElement).value).toBe('9000')
+        await wrapper.findAll('button').find(b => b.text() === 'Guardar cambios')!.trigger('click')
+        expect(deps.update).toHaveBeenCalledExactlyOnceWith(81, { addressId: 13 }, { order: expect.objectContaining({ id: 81 }) })
         wrapper.unmount()
     })
 })

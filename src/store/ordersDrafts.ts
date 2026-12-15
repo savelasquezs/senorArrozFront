@@ -236,7 +236,8 @@ export const defineOrderDraftStore = (id: string, persistent = true) => defineSt
             addressDescription: address ? address.address : null,
             addressAdditionalInfo: address ? (address.additionalInfo ?? null) : null,
             deliveryFee: address
-                ? (address.branchServices?.find((service: CustomerAddressBranch) => service.branchId === order.branchId)?.deliveryFee ?? address.deliveryFee ?? 0)
+                ? (address.branchServices?.find((service: CustomerAddressBranch) =>
+                    service.branchId === (order.whatsAppAssistanceTariffBranchId ?? order.branchId) && service.isCovered)?.deliveryFee ?? address.deliveryFee ?? 0)
                 : 0,
         }
 
@@ -245,7 +246,7 @@ export const defineOrderDraftStore = (id: string, persistent = true) => defineSt
         saveToLocalStorage()
     }
 
-    const changeOperationalBranch = async (branchId: number, address?: CustomerAddress | null) => {
+    const changeOperationalBranch = async (branchId: number, address?: CustomerAddress | null, addressBranchId = branchId) => {
         if (!currentTabId.value || !Number.isInteger(branchId) || branchId <= 0) return false
 
         const tabId = currentTabId.value
@@ -253,14 +254,12 @@ export const defineOrderDraftStore = (id: string, persistent = true) => defineSt
         if (!order) return false
         if (order.branchId === branchId) return true
 
-        // Pickup never needs an address. A delivery/reservation can retain its
-        // address only when the destination branch actually covers it.
         const selectedAddress = order.type === 'onsite' ? null : (address
             ?? customers.value.find(customer => customer.id === order.customerId)
                 ?.addresses?.find(candidate => candidate.id === order.addressId)
             ?? null)
         const service = selectedAddress?.branchServices?.find(candidate =>
-            candidate.branchId === branchId && candidate.isCovered,
+            candidate.branchId === addressBranchId && candidate.isCovered,
         )
         // Explicit address selection must not silently accept an uncovered address.
         if (address && !service && order.type !== 'onsite') return false

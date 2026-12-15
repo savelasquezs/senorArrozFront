@@ -16,6 +16,7 @@
             <div>
                 <CustomerSection :selected-customer="selectedCustomer" :selected-address="selectedAddress"
                     :order-type="props.order.type" :show-type-selector="false" mode="persisted" :operation-branch-id="props.order.branchId"
+                    :address-branch-id="assistedTariffBranch"
                     @customer-selected="handleCustomerSelected" @address-selected="handleAddressSelected"
                     @view-customer-detail="handleViewCustomerDetail" />
             </div>
@@ -40,7 +41,7 @@
                     <span v-if="isSuggestedValue" class="text-xs text-blue-600 ml-2">(sugerido por la dirección)</span>
                 </label>
                 <BaseInput :model-value="deliveryFee" type="number" placeholder="0" :error="deliveryFeeError"
-                    :min="0" :max="50000" :step="1" label="Valor en COP"
+                    :min="0" :max="50000" :step="1" label="Valor en COP" :disabled="!!assistedTariffBranch"
                     @update:model-value="updateDeliveryFeeDraft" />
                 <p class="text-xs text-gray-500 mt-1">
                     Costo del domicilio para este pedido
@@ -151,6 +152,10 @@ const selectedAddress = computed(() => {
 })
 
 const canEdit = computed(() => permissions.canEditOrder(props.order))
+const assistedTariffBranch = computed(() => {
+    const source = props.order.whatsAppAssistanceSourceBranchId
+    return source && source !== props.order.branchId ? source : undefined
+})
 const hasDelivery = computed(() => hasOrderDelivery({ type: props.order.type, addressId: selectedAddressId.value }))
 const hasCustomerChanges = computed(() => selectedCustomerId.value !== props.order.customerId
     || selectedAddressId.value !== props.order.addressId
@@ -190,7 +195,7 @@ const canSave = computed(() => {
     const hasGuestNameChange = selectedGuestName.value !== (props.order.guestName || props.order.customerName || null)
     const prevFee = props.order.deliveryFee == null ? 0 : Math.round(Number(props.order.deliveryFee))
     const hasDeliveryFeeChange =
-        hasDelivery.value && Math.round(Number(deliveryFee.value)) !== prevFee
+        hasDelivery.value && !assistedTariffBranch.value && Math.round(Number(deliveryFee.value)) !== prevFee
 
     return !!props.pendingOrderType || hasCustomerChange || hasAddressChange || hasGuestNameChange || hasDeliveryFeeChange
 })
@@ -204,7 +209,7 @@ const guestNameError = computed(() => {
 })
 
 const deliveryFeeError = computed(() => {
-    return hasDelivery.value ? deliveryFeeValidationMessage(deliveryFee.value) : ''
+    return hasDelivery.value && !assistedTariffBranch.value ? deliveryFeeValidationMessage(deliveryFee.value) : ''
 })
 
 const hasReservationAssociatedPayments = computed(() =>
@@ -293,7 +298,14 @@ const handleAddressSelected = (address: CustomerAddress | null | undefined) => {
         }
     }
 
-    const service = address?.branchServices?.find(item => item.branchId === props.order.branchId && item.isCovered)
+    const branchId = assistedTariffBranch.value ?? props.order.branchId
+    const service = address?.branchServices?.find(item => item.branchId === branchId && item.isCovered)
+    if (assistedTariffBranch.value) {
+        deliveryFee.value = address?.id !== props.order.addressId && service
+            ? service.deliveryFee + (props.order.whatsAppAssistanceSurcharge ?? 0)
+            : props.order.deliveryFee ?? 0
+        return
+    }
     // Do not copy the historical customer's branch fee into a remotely fulfilled order.
     autoCompleteFromAddress(address && service ? { ...address, deliveryFee: service.deliveryFee ?? 0 } : null)
 }
@@ -342,7 +354,7 @@ const saveOrderChanges = async (deleteReservationAssociatedPayments: boolean) =>
         // Incluir deliveryFee si cambió y hay entrega (0 es válido).
         const prevFee = props.order.deliveryFee == null ? 0 : Math.round(Number(props.order.deliveryFee))
         const nextFee = Math.round(Number(deliveryFee.value))
-        if (hasDelivery.value && nextFee !== prevFee) {
+        if (hasDelivery.value && !assistedTariffBranch.value && nextFee !== prevFee) {
             updateData.deliveryFee = nextFee
         }
 

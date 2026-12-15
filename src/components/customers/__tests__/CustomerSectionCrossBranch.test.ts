@@ -22,6 +22,7 @@ vi.mock('@/composables/useOrderTabs', () => ({
 
 import CustomerSection from '@/components/customers/CustomerSection.vue'
 import CustomerSelector from '@/components/customers/CustomerSelector.vue'
+import AddressSelector from '@/components/customers/address/AddressSelector.vue'
 
 describe('CustomerSection cross-branch customer creation', () => {
   beforeEach(() => {
@@ -44,7 +45,7 @@ describe('CustomerSection cross-branch customer creation', () => {
     expect(selector.props('allowAddressBranchSelection')).toBe(false)
   })
 
-  it('moves a new-customer draft to the service branch using the exact created address', async () => {
+  it.each([false, true])('selects the newly created address with delegated dispatch %s', async assistance => {
     const createdAddress = {
       id: 99,
       customerId: 10,
@@ -67,15 +68,23 @@ describe('CustomerSection cross-branch customer creation', () => {
       wasCreated: true,
     }
     const wrapper = shallowMount(CustomerSection, {
-      props: { orderType: 'delivery', mode: 'draft', selectedCustomer: null },
+      props: { orderType: 'delivery', mode: 'draft', selectedCustomer: null,
+        operationBranchId: 1, addressBranchId: assistance ? 2 : undefined },
     })
 
-    wrapper.getComponent(CustomerSelector).vm.$emit('customer-selected', customer, 2, 99)
+    const selector = wrapper.getComponent(CustomerSelector)
+    expect(selector.props('initialAddressBranchId')).toBe(assistance ? 2 : 1)
+    selector.vm.$emit('customer-selected', customer, 2, 99)
     await flushPromises()
 
     expect(dependencies.drafts.ensureCustomerInList).toHaveBeenCalledWith(customer)
-    expect(dependencies.drafts.changeOperationalBranch).toHaveBeenCalledWith(2, createdAddress)
+    if (assistance) expect(dependencies.drafts.changeOperationalBranch).not.toHaveBeenCalled()
+    else expect(dependencies.drafts.changeOperationalBranch).toHaveBeenCalledWith(2, createdAddress)
     expect(dependencies.drafts.updateAddress).toHaveBeenCalledWith(createdAddress)
+    if (assistance) {
+      await wrapper.setProps({ selectedCustomer: customer, selectedAddress: createdAddress })
+      expect(wrapper.getComponent(AddressSelector).props('operationBranchId')).toBe(2)
+    }
   })
   it('opens the existing customer detail from the name and preserves both phone numbers', async () => {
     const customer = { id: 10, name: 'Cliente con dos teléfonos', phone1: '3001234567', phone2: '3011234567', active: true, branchId: 1, createdAt: '', updatedAt: '' }

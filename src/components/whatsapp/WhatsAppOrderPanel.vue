@@ -75,7 +75,10 @@
           </label>
           <template v-if="assistedRoute">
             <p><strong>{{ assistedRoute.sourceName }}</strong> · Despacha {{ assistedRoute.receiverDispatches ? assistedRoute.receiverName : assistedRoute.sourceName }}</p>
-            <p v-if="assistedRoute.deliverySurcharge && draft?.type !== 'onsite'">Adicional al domiciliario: {{ pesos.format(assistedRoute.deliverySurcharge) }}</p>
+            <p v-if="assistedRoute.receiverDispatches && assistedRoute.deliverySurcharge && draft?.addressId && draft.type !== 'onsite'">
+              Domicilio ajustado {{ pesos.format(draft.deliveryFee + assistedRoute.deliverySurcharge) }} ·
+              Descuento sobre productos {{ pesos.format(assistedRoute.deliverySurcharge) }}
+            </p>
             <BaseButton v-if="draft && draft.branchId !== dispatchBranch" type="button" size="xs" variant="outline"
               @click="changeDispatch">Actualizar sede de despacho</BaseButton>
           </template>
@@ -159,7 +162,7 @@ const dispatchBranch = computed(() => assistedRoute.value
 const pesos = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 })
 
 function changeDispatch() {
-  if (dispatchBranch.value) void editor.changeOperationalBranch(dispatchBranch.value)
+  if (dispatchBranch.value) void editor.changeOperationalBranch(dispatchBranch.value, undefined, assistedRoute.value?.sourceBranchId)
 }
 
 function changeOrigin(value: string) {
