@@ -314,6 +314,8 @@ export interface DeliverymanHistoryNeighborhood {
 
 export interface OrderListItem {
     allowedStatusTransitions?: OrderStatus[]
+    whatsAppAssistanceSourceBranchId?: number | null
+    whatsAppAssistanceSurcharge?: number
     /** Complete lines supplied only by kitchen list, legacy backend omits field. */
     kitchenDetails?: OrderDetailItem[] | null
     originBranchId?: number | null

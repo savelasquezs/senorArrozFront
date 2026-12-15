@@ -67,11 +67,12 @@ export function useWhatsAppCommercialDraft(conversation: Ref<WhatsAppConversatio
     const agreement = assistedRoute.value
     const tariffBranch = agreement?.receiverDispatches ? agreement.sourceBranchId : null
     if ((order.whatsAppAssistanceTariffBranchId ?? null) === tariffBranch) return
-    const destinationFee = !tariffBranch && order.addressId && editor.customers.find(customer => customer.id === order.customerId)
+    const address = editor.customers.find(customer => customer.id === order.customerId)
       ?.addresses?.find(address => address.id === order.addressId)
-      ?.branchServices?.find(service => service.branchId === order.branchId && service.isCovered)?.deliveryFee
+    const service = address?.branchServices?.find(option => option.branchId === (tariffBranch ?? order.branchId) && option.isCovered)
     editor.recalculateTotals({ ...order, whatsAppAssistanceTariffBranchId: tariffBranch,
-      deliveryFee: typeof destinationFee === 'number' ? destinationFee : order.deliveryFee })
+      ...(address && !service ? { addressId: null, addressDescription: null, addressAdditionalInfo: null } : {}),
+      deliveryFee: service?.deliveryFee ?? (address ? 0 : order.deliveryFee) })
   })
   const snapshot = () => JSON.stringify({ order: draft.value, status: commercialStatus.value })
   let savedSnapshot = ''
@@ -170,16 +171,17 @@ export function useWhatsAppCommercialDraft(conversation: Ref<WhatsAppConversatio
           customer.addresses = addresses.data ?? []
         }
         editor.ensureCustomerInList(customer)
-        if (!order.customerName) {
+        if (!order.customerName || order.whatsAppAssistanceTariffBranchId) {
           applying = true
           const current = editor.draftOrders.get(order.tabId)!
-          current.customerName = result.data.name
-          current.customerPhone = result.data.phone1 ?? null
-          current.guestName ||= result.data.name
-          const address = result.data.addresses?.find(address => address.id === order.addressId)
+          current.customerName ||= customer.name
+          current.customerPhone ??= customer.phone1 ?? null
+          current.guestName ||= customer.name
+          const address = customer.addresses?.find(address => address.id === current.addressId)
           current.addressDescription = address?.address ?? null
           current.addressAdditionalInfo = address?.additionalInfo ?? null
-          const coverage = address?.branchServices?.find(service => service.branchId === current.branchId && service.isCovered)
+          const coverage = address?.branchServices?.find(service =>
+            service.branchId === (current.whatsAppAssistanceTariffBranchId ?? current.branchId) && service.isCovered)
           if (!value.editor && coverage) current.deliveryFee = coverage.deliveryFee
           editor.recalculateTotals(current)
           savedSnapshot = snapshot()

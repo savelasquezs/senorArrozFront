@@ -29,7 +29,7 @@
 
             <CustomerSelector :required="orderType === 'delivery'"
                 :whatsapp-contact="props.whatsappContact"
-                :initial-address-branch-id="props.mode === 'draft' ? props.operationBranchId : undefined"
+                :initial-address-branch-id="props.mode === 'draft' ? addressServiceBranch : undefined"
                 :for-order-address="props.mode === 'draft'"
                 :allow-address-branch-selection="props.mode !== 'draft'"
                 @customer-selected="handleCustomerSelected" />
@@ -91,7 +91,7 @@
                     </span>
                 </div>
                 <AddressSelector :customer-id="props.selectedCustomer.id"
-                    :branch-id="props.selectedCustomer.branchId" :operation-branch-id="props.operationBranchId"
+                    :branch-id="props.selectedCustomer.branchId" :operation-branch-id="addressServiceBranch"
                     :selected-address="props.selectedAddress?.id || undefined" :mode="props.mode" :compact="compact"
                     :auto-select-single="!props.whatsappContact"
                     @address-selected="handleAddressSelected" />
@@ -131,6 +131,7 @@ interface Props {
     mode?: 'draft' | 'persisted'
     showTypeSelector?: boolean
     operationBranchId?: number
+    addressBranchId?: number
     compact?: boolean
 }
 
@@ -161,6 +162,7 @@ if (props.mode === 'draft') {
 
 
 const typeInputName = `order-type-${useId()}`
+const addressServiceBranch = computed(() => props.addressBranchId ?? props.operationBranchId)
 
 // Options for order type selector
 const orderTypeOptions = [
@@ -211,8 +213,8 @@ const handleCustomerSelected = async (customer: Customer, addressServiceBranchId
                     address.branchServices?.some(service => service.branchId === addressServiceBranchId && service.isCovered),
                 )
             : null
-        if (createdAddress && addressServiceBranchId) {
-            if (ordersDraftsStore!.currentOrder?.branchId !== addressServiceBranchId) {
+        if (createdAddress && addressServiceBranchId && (!props.addressBranchId || addressServiceBranchId === props.addressBranchId)) {
+            if (!props.addressBranchId && ordersDraftsStore!.currentOrder?.branchId !== addressServiceBranchId) {
                 const changed = await ordersDraftsStore!.changeOperationalBranch(addressServiceBranchId, createdAddress)
                 if (!changed) return
             }

@@ -23,6 +23,7 @@ export interface OrderSearchPayloadInput {
     type: OrderType | null
     status: OrderStatus | null
     customerId?: number
+    includeAssistedOrders?: boolean
     remoteOnly?: boolean
     branchId?: number
     deliveryManId?: number
@@ -65,6 +66,7 @@ export function buildOrderSearchBody(input: OrderSearchPayloadInput): Record<str
     if (input.type) body.type = input.type
     if (input.status) body.status = input.status
     if (input.customerId != null && input.customerId > 0) body.customerId = input.customerId
+    if (input.includeAssistedOrders === true) body.includeAssistedOrders = true
     if (input.branchId != null && input.branchId > 0) body.branchId = input.branchId
     if (input.deliveryManId != null && input.deliveryManId > 0) body.deliveryManId = input.deliveryManId
     if (input.minAmount != null) body.minAmount = input.minAmount
