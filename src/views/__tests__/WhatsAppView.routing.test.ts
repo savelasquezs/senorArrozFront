@@ -1079,7 +1079,7 @@ describe('M38-F04 view + real Pinia store integration', () => {
     await composer.setValue('/paisacon')
     await composer.trigger('keydown.enter')
     await flushPromises()
-    expect(m.sendProductChoices).toHaveBeenCalledExactlyOnceWith(2)
+    expect(m.sendProductChoices).toHaveBeenCalledExactlyOnceWith(2, undefined, undefined, true)
     expect(m.api.sendMessage).not.toHaveBeenCalled()
     expect(composer.element.value).toBe('')
   })
@@ -1110,7 +1110,7 @@ describe('M38-F04 view + real Pinia store integration', () => {
     expect(composer.element.value).toBe('/conchi')
     await composer.trigger('keydown', { key: 'Tab' })
     await flushPromises()
-    expect(m.sendProductChoices.mock.calls).toEqual([[2], [2]])
+    expect(m.sendProductChoices.mock.calls).toEqual([[2, undefined, undefined, true], [2, undefined, undefined, true]])
     expect(composer.element.value).toBe('')
   })
 
