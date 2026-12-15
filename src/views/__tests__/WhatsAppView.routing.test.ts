@@ -17,7 +17,7 @@ const m = vi.hoisted(() => ({
   hasDraftProducts: false, saveBeforeFinishing: vi.fn(), loadOrders: vi.fn(), openAssistance: vi.fn(),
   api: { getStatus: vi.fn(), getConversations: vi.fn(), getConversation: vi.fn(), getUnreadSummary: vi.fn(), getOperationalBranches: vi.fn(),
     getConversationStartOptions: vi.fn(), startConversation: vi.fn(), getOrderConversation: vi.fn(), getOrderDeliverymanContact: vi.fn(),
-    getInboxLabels: vi.fn(), getInboxSummary: vi.fn(), setInboxLabel: vi.fn(),
+    getInboxLabels: vi.fn(), getInboxSummary: vi.fn(), setInboxLabel: vi.fn(), setConversationPin: vi.fn(),
     getQuickReplies: vi.fn(), createQuickReply: vi.fn(), updateQuickReply: vi.fn(), getMessagesPage: vi.fn(), getOrderDraft: vi.fn(), updateOperationalBranch: vi.fn(), linkConversationCustomer: vi.fn(),
     sendMessage: vi.fn(), sendMediaMessage: vi.fn(), sendQuickReply: vi.fn(), previewQuickReply: vi.fn(), changeAttention: vi.fn(), getAttention: vi.fn(),
     reactToMessage: vi.fn(), hideMessage: vi.fn(), downloadSticker: vi.fn(), forwardMessage: vi.fn(),
@@ -1246,6 +1246,35 @@ describe('M38-F04 view + real Pinia store integration', () => {
     await flushPromises()
     expect(m.api.changeAttention).toHaveBeenCalledExactlyOnceWith(1, 'takeover', 3, undefined, undefined)
     expect(vm.selectedConversation?.assignedUserId).toBe(9)
+  })
+
+  it('pins and unpins a chat from its management menu', async () => {
+    const chat = conversation()
+    m.rows = [chat, { ...conversation(2), lastMessageAt: '2026-11-16T12:00:00Z' }]
+    m.route.query = { inbox: 'mine' }
+    m.api.setConversationPin.mockImplementation(async (_id: number, isPinned: boolean) => {
+      m.rows = m.rows.map(row => row.id === chat.id ? { ...row, isPinned } : row)
+      return reply({ isPinned })
+    })
+    const { wrapper } = mountView(true)
+    await flushPromises()
+    const cards = () => wrapper.findAll('button[aria-label^="Abrir chat con"]')
+    expect(cards()[0]?.attributes('aria-label')).toContain('Chat 2')
+    await wrapper.get('button[aria-label^="Abrir chat con Chat 1"]').trigger('click')
+    await flushPromises()
+    const action = () => wrapper.get('[data-test="whatsapp-conversation-pin"]')
+    expect(action().text()).toBe('Fijar chat')
+    await action().trigger('click')
+    await flushPromises()
+    expect(m.api.setConversationPin).toHaveBeenNthCalledWith(1, chat.id, true)
+    expect(cards()[0]?.attributes('aria-label')).toContain('Chat 1')
+    expect(wrapper.get('[aria-label="Chat fijado"]').exists()).toBe(true)
+    expect(action().text()).toBe('Desfijar chat')
+    await action().trigger('click')
+    await flushPromises()
+    expect(m.api.setConversationPin).toHaveBeenNthCalledWith(2, chat.id, false)
+    expect(cards()[0]?.attributes('aria-label')).toContain('Chat 2')
+    expect(wrapper.find('[aria-label="Chat fijado"]').exists()).toBe(false)
   })
 
   it('closes an attended chat and refreshes the counter without reloading the list or thread', async () => {
