@@ -1,5 +1,6 @@
-import { flushPromises, mount } from '@vue/test-utils'
-import { defineComponent } from 'vue'
+import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
+import { defineComponent, ref } from 'vue'
+import { orderSidebarFormKey } from '@/composables/useOrderEditor'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const dependencies = vi.hoisted(() => ({
@@ -19,6 +20,7 @@ const dependencies = vi.hoisted(() => ({
         neighborhoods: [] as any[],
         ensureNeighborhoodsLoaded: vi.fn().mockResolvedValue(undefined),
         fetchAddressById: vi.fn(),
+        createNeighborhood: vi.fn(),
     },
     branchesStore: {
         current: null as any,
@@ -301,6 +303,38 @@ describe('CustomerAddressForm route origin', () => {
             forOrderAddress: true,
         })
         expect(dependencies.getBranchById).toHaveBeenCalledWith(10, true)
+    })
+
+    it('creates and selects a missing barrio in the assisted branch from the address form', async () => {
+        dependencies.customersStore.createNeighborhood.mockResolvedValue({
+            id: 77, name: 'Los Cedros', branchId: 9, deliveryFee: 5000,
+        })
+        const wrapper = mount(CustomerAddressForm, {
+            attachTo: document.body,
+            props: {
+                modelValue: { ...modelValue, neighborhoodId: 0, address: '', deliveryFee: 0 },
+                defaultServiceBranchId: 9, forOrderAddress: true,
+            },
+            global: {
+                provide: { [orderSidebarFormKey]: { neighborhoodAssistance: ref({ branchId: 9, conversationId: 44 }) } },
+                stubs: { GoogleMapsSelector: GoogleMapsSelectorStub, Teleport: true },
+            },
+        })
+        const selector = wrapper.getComponent({ name: 'NeighborhoodSearch' })
+        await selector.get('button[aria-haspopup="listbox"]').trigger('click')
+        await selector.get('input[placeholder="Buscar barrio..."]').setValue('Los Cedros')
+        await selector.get('[role="option"]').trigger('click')
+        const dialog = new DOMWrapper(document.body).get('[role="dialog"]')
+        expect((dialog.get('input[placeholder="Ej: El Poblado, Laureles, Centro"]').element as HTMLInputElement).value)
+            .toBe('Los Cedros')
+        await dialog.get('input[type="number"]').setValue('5000')
+        await dialog.get('form').trigger('submit')
+        await flushPromises()
+        expect(dependencies.customersStore.createNeighborhood).toHaveBeenCalledExactlyOnceWith({
+            name: 'Los Cedros', branchId: 9, deliveryFee: 5000, assistanceConversationId: 44,
+        })
+        expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toMatchObject({ neighborhoodId: 77, deliveryFee: 5000 })
+        wrapper.unmount()
     })
 
     it('keeps remote mode open while one of several alternative branches is being chosen', async () => {

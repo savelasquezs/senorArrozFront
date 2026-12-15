@@ -6,20 +6,25 @@ import App from './App.vue'
 import { CHUNK_RECOVERY_EVENT, isStaleChunkError, recoverFromStaleChunk } from '@/utils/chunkRecovery'
 
 let navigationTarget: string | undefined
+let lastOfferedRecoveryTarget: string | undefined
 router.beforeEach(to => { navigationTarget = to.fullPath })
 router.afterEach(() => { navigationTarget = undefined })
 
 function offerChunkRecovery(error: unknown, target = navigationTarget ?? window.location.pathname + window.location.search) {
     if (error !== undefined && !isStaleChunkError(error)) return false
-    window.dispatchEvent(new CustomEvent(CHUNK_RECOVERY_EVENT, { detail: { target } }))
-    return recoverFromStaleChunk(error, () => {})
+    const canOfferAgain = recoverFromStaleChunk(error, () => {})
+    if (canOfferAgain || target !== lastOfferedRecoveryTarget) {
+        lastOfferedRecoveryTarget = target
+        window.dispatchEvent(new CustomEvent(CHUNK_RECOVERY_EVENT, { detail: { target } }))
+    }
+    return true
 }
 
 // Vite emits this event when a lazy-loaded asset can no longer be fetched,
 // commonly because the browser still has an older deployment open.
 window.addEventListener('vite:preloadError', (event) => {
     const payload = (event as Event & { payload?: unknown }).payload
-    if (offerChunkRecovery(payload)) event.preventDefault()
+    offerChunkRecovery(payload)
 })
 
 router.onError((error, to) => {
@@ -51,6 +56,7 @@ const app = createApp(App);
 
 // Vue error handler
 app.config.errorHandler = (err, _instance, info) => {
+    if (offerChunkRecovery(err)) return
     console.error('Vue error:', err, 'Info:', info)
     if (err instanceof Error && err.message.includes('insertBefore')) {
         console.error('Vue DOM manipulation error detected:', err)

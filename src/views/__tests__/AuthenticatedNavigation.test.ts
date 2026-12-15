@@ -43,6 +43,9 @@ describe('authenticated navigation', () => {
         expect(wrapper.get('[role="alert"]').text()).toContain('Recargar y abrir')
         expect(wrapper.get('[role="alert"]').text()).toContain('Seguir aquí')
         expect(counters.shells).toBe(1)
+        await router.push('/products')
+        await flushPromises()
+        expect(wrapper.find('[role="alert"]').exists()).toBe(false)
         scope.revision++
         await flushPromises()
         expect(counters.shells).toBe(2)
