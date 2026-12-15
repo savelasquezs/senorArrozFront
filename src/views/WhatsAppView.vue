@@ -1416,7 +1416,6 @@ const quickReplySaving = ref(false)
 const quickReplyError = ref('')
 type QuickReplyContext = { conversationId: number; session: string; text: string; attachments: typeof attachments.value; replyId?: number }
 const preparedQuickReplies = new Map<number, { text: string; origin: WhatsAppPreparedQuickReplyOrigin }>()
-watch(sessionKey, () => preparedQuickReplies.clear())
 const quickReplyChoice = shallowRef<{ replyId: number; context: QuickReplyContext; presentations: WhatsAppQuickReplyPresentation[] }>()
 const preparingQuickReply = ref(false)
 const quickReplyPreviewError = ref('')
@@ -3092,7 +3091,10 @@ async function draftOrderMessage(conversationId: number, text: string) {
 }
 
 const preparedSuggestionReplies = new Map<number, Map<string, string>>()
-watch(sessionKey, () => preparedSuggestionReplies.clear())
+watch(sessionKey, () => {
+  preparedSuggestionReplies.clear()
+  preparedQuickReplies.clear()
+})
 
 async function prepareProductSuggestionReply(conversationId: number, suggestion: WhatsAppProductSuggestion) {
   if (!suggestion.reply || !await draftOrderMessage(conversationId, suggestion.reply) || !suggestion.auditId) return
