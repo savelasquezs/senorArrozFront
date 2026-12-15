@@ -65,7 +65,7 @@ export function useWhatsAppCommercialDraft(conversation: Ref<WhatsAppConversatio
     const order = draft.value
     if (!order) return
     const agreement = assistedRoute.value
-    const tariffBranch = agreement?.receiverDispatches ? agreement.sourceBranchId : null
+    const tariffBranch = agreement?.sourceBranchId ?? null
     if ((order.whatsAppAssistanceTariffBranchId ?? null) === tariffBranch) return
     const address = editor.customers.find(customer => customer.id === order.customerId)
       ?.addresses?.find(address => address.id === order.addressId)

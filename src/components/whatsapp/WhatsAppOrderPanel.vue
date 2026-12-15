@@ -63,27 +63,29 @@
       <BaseButton v-else :disabled="syncing" @click="startNewOrder">Nuevo pedido</BaseButton>
     </div>
     <template v-else>
+      <fieldset v-if="assistedRoute || eligibleOrigins.length || draft?.whatsAppAssistanceSourceBranchId"
+        v-show="!sidebarForm || sidebarForm === 'customer'" :disabled="orderEditorDisabled || sidebarFormSaving"
+        class="min-w-0 shrink-0 space-y-2 border-0 border-b px-3 py-2 text-xs">
+        <label v-if="!lineSupport" class="block">{{ sidebarForm === 'customer' ? 'Sucursal para consultar barrios' : 'Procedencia del pedido' }}
+          <select :value="draft?.whatsAppAssistanceSourceBranchId ?? ''" class="mt-1 block w-full rounded border border-gray-300 bg-white p-1.5"
+            @change="changeOrigin(($event.target as HTMLSelectElement).value)">
+            <option value="">Esta sucursal</option>
+            <option v-for="entry in eligibleOrigins" :key="entry.id" :value="entry.sourceBranchId">{{ entry.sourceName }}</option>
+          </select>
+        </label>
+        <template v-if="assistedRoute">
+          <p><strong>{{ sidebarForm === 'customer' ? 'Barrios de ' : '' }}{{ assistedRoute.sourceName }}</strong> · Despacha {{ assistedRoute.receiverDispatches ? assistedRoute.receiverName : assistedRoute.sourceName }}</p>
+          <p v-if="assistedRoute.receiverDispatches && assistedRoute.deliverySurcharge && draft?.addressId && draft.type !== 'onsite'">
+            Domicilio ajustado {{ pesos.format(draft.deliveryFee + assistedRoute.deliverySurcharge) }} ·
+            Descuento sobre productos {{ pesos.format(assistedRoute.deliverySurcharge) }}
+          </p>
+          <BaseButton v-if="draft && draft.branchId !== dispatchBranch" type="button" size="xs" variant="outline"
+            @click="changeDispatch">Actualizar sede de despacho</BaseButton>
+        </template>
+        <p v-else-if="draft?.whatsAppAssistanceSourceBranchId" role="alert">El apoyo finalizó. Actualiza la procedencia del pedido.</p>
+      </fieldset>
       <div v-show="sidebarForm" ref="sidebarFormTarget" class="min-h-0 min-w-0 flex-1" />
       <fieldset v-show="!sidebarForm" :disabled="orderEditorDisabled" class="flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden border-0 p-0 disabled:opacity-65">
-        <div v-if="assistedRoute || eligibleOrigins.length || draft?.whatsAppAssistanceSourceBranchId" class="space-y-2 border-b px-3 py-2 text-xs">
-          <label v-if="!lineSupport" class="block">Procedencia del pedido
-            <select :value="draft?.whatsAppAssistanceSourceBranchId ?? ''" class="mt-1 block w-full rounded border border-gray-300 bg-white p-1.5"
-              @change="changeOrigin(($event.target as HTMLSelectElement).value)">
-              <option value="">Esta sucursal</option>
-              <option v-for="entry in eligibleOrigins" :key="entry.id" :value="entry.sourceBranchId">{{ entry.sourceName }}</option>
-            </select>
-          </label>
-          <template v-if="assistedRoute">
-            <p><strong>{{ assistedRoute.sourceName }}</strong> · Despacha {{ assistedRoute.receiverDispatches ? assistedRoute.receiverName : assistedRoute.sourceName }}</p>
-            <p v-if="assistedRoute.receiverDispatches && assistedRoute.deliverySurcharge && draft?.addressId && draft.type !== 'onsite'">
-              Domicilio ajustado {{ pesos.format(draft.deliveryFee + assistedRoute.deliverySurcharge) }} ·
-              Descuento sobre productos {{ pesos.format(assistedRoute.deliverySurcharge) }}
-            </p>
-            <BaseButton v-if="draft && draft.branchId !== dispatchBranch" type="button" size="xs" variant="outline"
-              @click="changeDispatch">Actualizar sede de despacho</BaseButton>
-          </template>
-          <p v-else-if="draft?.whatsAppAssistanceSourceBranchId" role="alert">El apoyo finalizó. Actualiza la procedencia del pedido.</p>
-        </div>
         <OrderSidebar class="flex-1 !h-auto" chat-actions :whatsapp-contact="conversation" :assistance-dispatch-locked="!!assistedRoute" :can-send-address-choices="canSendChoices && !sendingChoices"
           @send-address-choices="sendChoices" @draft-message="text => emit('draft-message', conversation.id, text)">
           <template #pickup-notice>

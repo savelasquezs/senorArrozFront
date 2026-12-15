@@ -135,7 +135,7 @@ const showCreateModal = ref(false), isCreating = ref(false), createdCustomer = r
 const sidebarPanel = props.whatsappContact ? inject(orderSidebarFormKey, null) : null
 const inlineFormKey = ref<string | null>(null)
 const inlineDraftKey = computed(() => sidebarPanel?.orderId.value
-    ? `${sidebarPanel.orderId.value}:${scopeKey.value}:${props.initialAddressBranchId ?? ''}`
+    ? `${sidebarPanel.orderId.value}:${scopeKey.value}`
     : null)
 const inlineDraft = computed(() => sidebarPanel?.drafts.customers.get(inlineDraftKey.value ?? ''))
 const createContainerProps = computed(() => sidebarPanel

@@ -78,7 +78,7 @@ const createFormData = ref<NeighborhoodFormData | null>(null)
 
 // Barrios: GET /customers/neighborhoods (todos los roles con sucursal). Fallback a sucursal cargada en branchesStore.
 const neighborhoodOptions = computed(() => {
-    const fromApi = customersStore.neighborhoods
+    const fromApi = customersStore.neighborhoods.filter(n => !branchId.value || n.branchId === branchId.value)
     if (fromApi.length > 0) {
         return toSelectOptions(fromApi)
     }
@@ -94,9 +94,10 @@ const neighborhoodOptions = computed(() => {
 const selectedNeighborhood = computed(() => {
     if (!selectedNeighborhoodId.value) return null
     const id = selectedNeighborhoodId.value
-    const fromCustomers = customersStore.neighborhoods.find((n) => n.id === id)
+    const matches = (n: { id: number; branchId: number }) => n.id === id && (!branchId.value || n.branchId === branchId.value)
+    const fromCustomers = customersStore.neighborhoods.find(matches)
     if (fromCustomers) return fromCustomers
-    return branchesStore.currentNeighborhoods?.find((n) => n.id === id) ?? null
+    return branchesStore.currentNeighborhoods?.find(matches) ?? null
 })
 
 watch(branchId, (value) => {

@@ -567,6 +567,20 @@ watch(() => props.customer, (newCustomer) => {
     // Address errors are handled by CustomerAddressForm
 }, { immediate: true })
 
+watch(() => props.initialAddressBranchId, (branchId, previousBranchId) => {
+    if (!props.inlineAddress || props.allowAddressBranchSelection || !branchId) return
+    const pending = addressFormData.value
+    const initial = form.initialAddress
+    const serviceBranch = pending.serviceBranchId ?? initial.serviceBranchId ?? previousBranchId
+    if (serviceBranch == null || serviceBranch === branchId) return
+
+    addressFormData.value = { ...pending, neighborhoodId: 0, deliveryFee: 0, serviceBranchId: branchId }
+    if (initial.address) {
+        form.initialAddress = { ...initial, address: '', neighborhoodId: 0, deliveryFee: 0, serviceBranchId: branchId }
+        showAddressModal.value = true
+    }
+}, { immediate: true })
+
 watch(
     () => [props.initialPhone, props.initialUsername, props.initialBranchId] as const,
     ([phone, username, branchId]) => {
