@@ -5,8 +5,16 @@ import { fileURLToPath, URL } from 'node:url'
 
 // https://vite.dev/config/
 export default defineConfig(({ command, mode }) => {
+  const env = loadEnv(mode, process.cwd(), 'VITE_')
+  const api = new URL(env.VITE_API_URL || 'http://localhost:8080/api')
+  const authProxy = {
+    '^/auth/login$': {
+      target: api.origin,
+      changeOrigin: true,
+      rewrite: () => api.pathname.replace(/\/+$/, '') + '/auth/login',
+    },
+  }
   if (command === 'build' && mode === 'production') {
-    const env = loadEnv(mode, process.cwd(), 'VITE_')
     for (const name of ['VITE_API_URL', 'VITE_SIGNALR_HUB_URL', 'VITE_WHATSAPP_SIGNALR_HUB_URL']) {
       const value = env[name]
       if (!value && name !== 'VITE_API_URL') continue
@@ -23,6 +31,8 @@ export default defineConfig(({ command, mode }) => {
     }
   }
   return {
+  server: { proxy: authProxy },
+  preview: { proxy: authProxy },
   plugins: [vue(), tailwindcss()],
   resolve: {
     alias: {
