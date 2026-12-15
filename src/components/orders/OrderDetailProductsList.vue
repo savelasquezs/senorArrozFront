@@ -133,6 +133,10 @@
                     </div>
                 </slot>
             </div>
+            <div v-if="assistanceSurcharge > 0" class="flex justify-between text-sm">
+                <span class="text-gray-600">Compensación por ayuda entre sedes</span>
+                <span class="font-medium text-red-600">−{{ formatCurrency(assistanceSurcharge) }}</span>
+            </div>
             <div v-if="false" class="flex items-start justify-between gap-3 text-sm">
                 <label class="flex items-center gap-2 cursor-pointer text-xs text-gray-700">
                     <input
@@ -221,6 +225,7 @@ interface Props {
     products: OrderDetailItem[]
     branchId?: number | null
     deliveryFee: number
+    assistanceSurcharge?: number
     /** Mostrar fila de domicilio (incluye tarifa $0) */
     showDeliveryFeeLine?: boolean
     orderType?: 'onsite' | 'delivery' | 'reservation'
@@ -233,6 +238,7 @@ interface Props {
 }
 
 const props = withDefaults(defineProps<Props>(), {
+    assistanceSurcharge: 0,
     showDeliveryFeeLine: false,
     orderType: 'onsite',
     addressId: null,
@@ -290,7 +296,7 @@ const discountTotal = computed(() => {
 })
 
 const calculatedTotal = computed(() => {
-    return calculatedSubtotal.value + (props.deliveryFee ?? 0)
+    return calculatedSubtotal.value + (props.deliveryFee ?? 0) - props.assistanceSurcharge
 })
 
 const showFreeDeliveryCheckbox = computed(() => {

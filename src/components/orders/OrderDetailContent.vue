@@ -329,6 +329,7 @@
 						:products="order?.orderDetails"
 						:branch-id="order.branchId"
 						:delivery-fee="order?.deliveryFee ?? 0"
+						:assistance-surcharge="order.whatsAppAssistanceSurcharge"
 						:order-type="order?.type"
 						:address-id="order?.addressId ?? null"
 						:max-free-delivery-discount="maxFreeDeliveryDiscount"
@@ -343,7 +344,7 @@
 					>
 						<template #delivery-fee="{ editingProducts }">
 							<OrderDeliveryFeeEditor ref="feeEditor" :key="order.id" :delivery-fee="order.deliveryFee ?? 0" :total="order.total"
-								:can-edit="permissions.canEditDeliveryFee(order)" :saving="savingDeliveryFee"
+								:can-edit="permissions.canEditDeliveryFee(order) && (order.whatsAppAssistanceSourceBranchId ?? order.branchId) === order.branchId" :saving="savingDeliveryFee"
 								:disabled="staleSnapshot || editingProducts || savingProducts" :error="deliveryFeeSaveError"
 								@edit="deliveryFeeSaveError = ''" @save="updateDeliveryFee" />
 						</template>

@@ -32,6 +32,18 @@ describe('OrderDetailProductsList percentage discounts', () => {
         wrapper.unmount()
     })
 
+    it('subtracts the assistance surcharge while keeping the delivery fee and product discount visible', () => {
+        const wrapper = render([line({ unitPrice: 84000, discount: 16800, subtotal: 151200 })], {
+            deliveryFee: 9000, assistanceSurcharge: 4000, showDeliveryFeeLine: true,
+        })
+        const text = wrapper.text().replace(/\s+/g, ' ')
+        expect(text).toMatch(/10%\s*\$\s*16\.800/)
+        expect(text).toMatch(/Domicilio:\s*\$\s*9\.000/)
+        expect(text).toMatch(/Compensación por ayuda entre sedes\s*−\$\s*4\.000/)
+        expect(text).toMatch(/Total:\s*\$\s*156\.200/)
+        wrapper.unmount()
+    })
+
     it('shows the saved free delivery and manual amounts together without altering them', () => {
         const wrapper = render([line({ quantity: 1, unitPrice: 84000, discount: 9900, subtotal: 74100 }),
             line({ id: 2, productId: 2, quantity: 1, unitPrice: 12000, discount: 1500, subtotal: 10500 })], {
