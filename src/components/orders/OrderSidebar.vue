@@ -160,7 +160,8 @@
                         </button>
                     </div>
                     <OrderScheduleFields v-if="currentOrder.type === 'reservation'" :key="currentOrder.tabId"
-                        :prepare-at="prepareAtDateLocal" :reserved-for="reservedForDateLocal" :error="scheduleError" @change="updateReservationSchedule" />
+                        :prepare-at="prepareAtDateLocal" :reserved-for="reservedForDateLocal" :error="scheduleError"
+                        :preserve-delivery="!!currentOrder.whatsappConversationId" @change="updateReservationSchedule" />
                     <template v-else>
                         <div class="grid grid-cols-2 gap-2">
                             <div class="min-w-0">
@@ -728,7 +729,9 @@ const onPrepareAtInput = (time: LocalHour | null | undefined) => {
     if (!currentTabId.value) return
     if (!time) { clearSchedule(); return }
     const prepareDate = DateTimeService.localHourToDate(time)
-    const reserveDate = suggestedOrderDelivery(prepareDate)
+    const reserveDate = currentOrder.value?.whatsappConversationId && reservedForDateLocal.value
+        ? reservedForDateLocal.value
+        : suggestedOrderDelivery(prepareDate)
     ordersStore.updateIsLater(true)
     ordersStore.updatePrepareAt(prepareDate)
     ordersStore.updateReservedFor(reserveDate)

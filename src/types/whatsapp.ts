@@ -267,6 +267,11 @@ export interface WhatsAppQuickReplyPresentation {
   size: string
 }
 
+export interface WhatsAppPreparedQuickReplyOrigin {
+  preparedQuickReplyId: number
+  quickReplyMessageId?: number
+}
+
 export interface WhatsAppQuickReplyPreview {
   text?: string | null
   family?: string | null
@@ -597,6 +602,7 @@ export interface WhatsAppCommercialDraft {
 export interface WhatsAppDraftWrite {
   sessionId: number; expectedVersion: number; attentionVersion: number
   productChoiceSource?: WhatsAppProductChoiceSource
+  fromCatalogShortcut?: boolean
   takenOrderId?: number
   order?: import('./order').CreateOrderDto
   editor?: import('./order').DraftOrder

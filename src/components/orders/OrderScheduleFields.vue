@@ -15,7 +15,7 @@
             </div>
         </div>
         <p v-if="validationError" role="alert" class="text-xs text-red-700">{{ validationError }}</p>
-        <p v-else class="text-xs text-gray-500">Entrega sugerida una hora después; puedes ajustarla.</p>
+        <p v-else-if="!preserveDelivery || !reservedFor" class="text-xs text-gray-500">Entrega sugerida una hora después. Puedes ajustarla.</p>
     </div>
 </template>
 
@@ -26,7 +26,7 @@ import BaseTimePicker from '@/components/ui/BaseTimePicker.vue'
 import { defaultBusinessCalendar as calendar } from '@/utils/datetime'
 import { orderScheduleDate, orderScheduleError, suggestedOrderDelivery } from '@/helpers/orderSchedule'
 
-const props = defineProps<{ prepareAt: Date | null; reservedFor: Date | null; disabled?: boolean; error?: string }>()
+const props = defineProps<{ prepareAt: Date | null; reservedFor: Date | null; disabled?: boolean; error?: string; preserveDelivery?: boolean }>()
 const emit = defineEmits<{
     change: [schedule: { prepareAt: Date | null; reservedFor: Date | null }]
     validation: [message: string]
@@ -52,7 +52,10 @@ function changeDate(value: string | null) {
 
 function changePreparation(value: string) {
     const prepareAt = orderScheduleDate(day.value, value)
-    emit('change', { prepareAt, reservedFor: prepareAt ? suggestedOrderDelivery(prepareAt) : null })
+    const reservedFor = props.preserveDelivery && props.reservedFor
+        ? props.reservedFor
+        : prepareAt ? suggestedOrderDelivery(prepareAt) : null
+    emit('change', { prepareAt, reservedFor })
 }
 
 function changeDelivery(value: string) {

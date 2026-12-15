@@ -1188,6 +1188,7 @@ import type {
   WhatsAppInboxSummary,
   WhatsAppProductChoiceGroup,
   WhatsAppProductChoiceSource,
+  WhatsAppPreparedQuickReplyOrigin,
   WhatsAppProductSuggestion,
   WhatsAppProductSuggestionState,
   WhatsAppQuickReply,
@@ -1400,11 +1401,13 @@ const sendingProductChoices = ref(false)
 const productChoicesError = ref('')
 const productChoiceGroupId = ref(0)
 const productChoicesTakenOrderId = ref<number>()
+const productChoicesFromShortcut = ref(false)
 const preparedProductChoices = ref<{ messageId: number; suggestion: WhatsAppProductSuggestion } | null>(null)
 watch(showProductChoices, open => {
   if (open) return
   preparedProductChoices.value = null
   productChoicesTakenOrderId.value = undefined
+  productChoicesFromShortcut.value = false
 })
 const productChoiceGroups = ref<WhatsAppProductChoiceGroup[]>([])
 const savedQuickRepliesReady = ref(false)
@@ -1424,6 +1427,7 @@ const editingQuickReply = ref<WhatsAppQuickReply | null>(null)
 const quickReplySaving = ref(false)
 const quickReplyError = ref('')
 type QuickReplyContext = { conversationId: number; session: string; text: string; attachments: typeof attachments.value; replyId?: number }
+const preparedQuickReplies = new Map<number, { text: string; origin: WhatsAppPreparedQuickReplyOrigin }>()
 const quickReplyChoice = shallowRef<{ replyId: number; context: QuickReplyContext; presentations: WhatsAppQuickReplyPresentation[] }>()
 const preparingQuickReply = ref(false)
 const quickReplyPreviewError = ref('')
@@ -2894,6 +2898,12 @@ async function prepareQuickReply(replyId: number, context: QuickReplyContext, pr
       const previous = context.text.trimEnd()
       const next = previous.trim() && !/^\/\S*$/.test(previous.trim()) ? `${previous}\n\n${data.text}` : data.text
       if (next.length > 4096) throw new Error('Reduce el texto actual para agregar la respuesta rápida.')
+      const isCustomerMessage = (message: WhatsAppMessage) => message.direction === 'inbound' && !message.hiddenSource
+      const origin = currentMessages.value.find(message => message.id === context.replyId && isCustomerMessage(message))
+        ?? currentMessages.value.slice().reverse().find(isCustomerMessage)
+      preparedQuickReplies.set(context.conversationId, {
+        text: data.text, origin: { preparedQuickReplyId: replyId, quickReplyMessageId: origin?.id },
+      })
       clearQuickReplyPreview()
       draft.value = next
       await nextTick()
@@ -3114,7 +3124,10 @@ async function draftOrderMessage(conversationId: number, text: string) {
 }
 
 const preparedSuggestionReplies = new Map<number, Map<string, string>>()
-watch(sessionKey, () => preparedSuggestionReplies.clear())
+watch(sessionKey, () => {
+  preparedSuggestionReplies.clear()
+  preparedQuickReplies.clear()
+})
 
 async function prepareProductSuggestionReply(conversationId: number, suggestion: WhatsAppProductSuggestion) {
   if (!suggestion.reply || !await draftOrderMessage(conversationId, suggestion.reply) || !suggestion.auditId) return
@@ -3229,9 +3242,10 @@ function loadProductChoiceGroups() {
   return promise
 }
 
-async function openProductChoices(groupId = 0) {
+async function openProductChoices(groupId = 0, fromShortcut = false) {
   if (!selectedConversation.value || !canSend.value || sendingProductChoices.value) return
   productChoiceGroupId.value = groupId
+  productChoicesFromShortcut.value = fromShortcut
   productChoicesTakenOrderId.value = currentSuggestionState.value?.takenOrderId ?? undefined
   preparedProductChoices.value = null
   productChoicesError.value = ''
@@ -3245,8 +3259,8 @@ async function openProductChoices(groupId = 0) {
 
 function sendCatalogQuickReply(group: WhatsAppProductChoiceGroup) {
   showQuickRepliesModal.value = false
-  if (currentSuggestionState.value?.takenOrderId) return openProductChoices(group.id)
-  return sendProductOptions(group.id, group)
+  if (currentSuggestionState.value?.takenOrderId) return openProductChoices(group.id, true)
+  return sendProductOptions(group.id, group, undefined, undefined, true)
 }
 
 function openSuggestedProductChoices(messageId: number, suggestion: WhatsAppProductSuggestion) {
@@ -3265,7 +3279,8 @@ function confirmProductOptions() {
   const prepared = preparedProductChoices.value
   const takenOrderId = productChoicesTakenOrderId.value
   return prepared ? sendSuggestedProductChoices(prepared.messageId, prepared.suggestion, takenOrderId)
-    : sendProductOptions(productChoiceGroupId.value, productChoiceGroups.value.find(group => group.id === productChoiceGroupId.value), undefined, takenOrderId)
+    : sendProductOptions(productChoiceGroupId.value, productChoiceGroups.value.find(group => group.id === productChoiceGroupId.value),
+      undefined, takenOrderId, productChoicesFromShortcut.value)
 }
 
 async function sendSuggestedProductChoices(messageId: number, suggestion: WhatsAppProductSuggestion, takenOrderId?: number) {
@@ -3278,7 +3293,8 @@ async function sendSuggestedProductChoices(messageId: number, suggestion: WhatsA
   if (sent && suggestion.auditId) void whatsappApi.recordProductSuggestionActivity(conversationId, 'options_sent', [suggestion.auditId])
 }
 
-async function sendProductOptions(groupId: number, group?: WhatsAppProductChoiceGroup, source?: WhatsAppProductChoiceSource, takenOrderId?: number) {
+async function sendProductOptions(groupId: number, group?: WhatsAppProductChoiceGroup, source?: WhatsAppProductChoiceSource,
+  takenOrderId?: number, fromCatalogShortcut = false) {
   const conversationId = selectedConversation.value?.id
   const panel = commercialPanel.value
   if (!conversationId || !panel || !canSend.value || sending.value || sendingProductChoices.value || (!groupId && !source)) return
@@ -3289,7 +3305,8 @@ async function sendProductOptions(groupId: number, group?: WhatsAppProductChoice
   const submitted = group && filteredQuickReplies.value.some(match => match.group?.id === group.id) ? takeDraft() : null
   let messages: WhatsAppMessage[]
   try {
-    messages = takenOrderId ? await panel.sendProductChoices(groupId, source, takenOrderId)
+    messages = fromCatalogShortcut ? await panel.sendProductChoices(groupId, source, takenOrderId, true)
+      : takenOrderId ? await panel.sendProductChoices(groupId, source, takenOrderId)
       : source ? await panel.sendProductChoices(groupId, source) : await panel.sendProductChoices(groupId)
   } catch (error) {
     if (viewActive && sessionKey.value === session) {
@@ -3570,14 +3587,18 @@ async function sendMessage() {
   const isSameSession = () => viewActive && sessionKey.value === session
   const isSameChat = () => isSameSession() && selectedConversation.value?.id === conversationId
   const prepared = [...(preparedSuggestionReplies.get(conversationId) ?? [])]
+  const preparedQuickReply = preparedQuickReplies.get(conversationId)
+  const quickReplyOrigin = preparedQuickReply && textToSend.includes(preparedQuickReply.text.trim())
+    ? preparedQuickReply.origin : undefined
   const suggestionReplies = textToSend && prepared.length ? {
     sent: prepared.filter(([, reply]) => textToSend.includes(reply)).map(([id]) => id),
     edited: prepared.filter(([, reply]) => !textToSend.includes(reply)).map(([id]) => id),
   } : undefined
 
   if (queuedTextEnabled.value && !hasAttachments.value) {
-    textQueue.enqueue({ conversationId, text: textToSend, replyToMessageId: replyId, suggestionReplies })
+    textQueue.enqueue({ conversationId, text: textToSend, replyToMessageId: replyId, suggestionReplies, quickReplyOrigin })
     preparedSuggestionReplies.delete(conversationId)
+    preparedQuickReplies.delete(conversationId)
     takeDraft()
     replyTarget.value = null
     sendError.value = ''
@@ -3602,7 +3623,8 @@ async function sendMessage() {
         delivered++
       }
     } else {
-      await whatsappStore.sendMessage(conversationId, textToSend, replyId)
+      if (quickReplyOrigin) await whatsappStore.sendMessage(conversationId, textToSend, replyId, quickReplyOrigin)
+      else await whatsappStore.sendMessage(conversationId, textToSend, replyId)
     }
   } catch (error) {
     if (isSameSession()) {
@@ -3619,6 +3641,8 @@ async function sendMessage() {
     preparedSuggestionReplies.delete(conversationId)
     recordSuggestionReplyOutcome(conversationId, suggestionReplies)
   }
+  if (isSameSession() && preparedQuickReplies.get(conversationId) === preparedQuickReply)
+    preparedQuickReplies.delete(conversationId)
   if (isSameChat()) await scrollToBottom()
 }
 

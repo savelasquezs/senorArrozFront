@@ -29,6 +29,19 @@ afterEach(() => {
 })
 
 describe('WhatsApp text queue', () => {
+  it('keeps the prepared quick reply origin when retrying a failed send', async () => {
+    const quickReplyOrigin = { preparedQuickReplyId: 6, quickReplyMessageId: 71 }
+    sessionStorage.setItem(`whatsapp:text-queue:${owner.value}`, JSON.stringify([{
+      requestId: 'original', conversationId: 11, text: 'Con chicharrón: $66.000', quickReplyOrigin, state: 'failed',
+    }]))
+    api.startQueuedText.mockResolvedValueOnce(accepted(21))
+    const queue = mount()
+    queue.retry(queue.entries.value[0]!)
+    await flushPromises()
+    expect(api.startQueuedText).toHaveBeenCalledExactlyOnceWith(11, expect.any(String),
+      'Con chicharrón: $66.000', undefined, undefined, quickReplyOrigin)
+  })
+
   it('restores a failed draft with a short error and ignores a second retry click', async () => {
     sessionStorage.setItem(`whatsapp:text-queue:${owner.value}`, JSON.stringify([{
       requestId: 'original', conversationId: 11, text: 'Hola', replyToMessageId: 7,

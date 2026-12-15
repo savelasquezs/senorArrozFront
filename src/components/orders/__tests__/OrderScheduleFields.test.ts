@@ -48,6 +48,15 @@ describe('shared order schedule fields', () => {
         wrapper.unmount()
     })
 
+    it('keeps the agreed WhatsApp delivery time when kitchen preparation changes', async () => {
+        const wrapper = render()
+        await wrapper.setProps({ preserveDelivery: true, reservedFor: new Date('2026-10-24T17:30:00Z') })
+        timePickers(wrapper)[0]!.vm.$emit('update:model-value', { hours: 11, minutes: 0 })
+        expect(change(wrapper).prepareAt?.toISOString()).toBe('2026-10-24T16:00:00.000Z')
+        expect(change(wrapper).reservedFor?.toISOString()).toBe('2026-10-24T17:30:00.000Z')
+        wrapper.unmount()
+    })
+
     it('does not move delivery silently to the next day for late preparation', async () => {
         const wrapper = render()
         timePickers(wrapper)[0]!.vm.$emit('update:model-value', { hours: 23, minutes: 30 })
