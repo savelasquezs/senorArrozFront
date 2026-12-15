@@ -43,7 +43,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { compareWhatsAppConversationActivity, type WhatsAppInboxSection } from '@/utils/whatsappInbox'
+import { compareWhatsAppInboxOrder, type WhatsAppInboxSection } from '@/utils/whatsappInbox'
 import type { WhatsAppInboxKey, WhatsAppInboxSummary } from '@/types/whatsapp'
 const props = withDefaults(defineProps<{
   sections: WhatsAppInboxSection[]; modelValue?: WhatsAppInboxKey;
@@ -58,7 +58,7 @@ const tabs = computed(() => props.sections.map(section => ({ ...section,
 })))
 const activeTab = computed(() => tabs.value.find(tab => tab.key === activeKey.value))
 const visibleConversations = computed(() => props.searchAll
-  ? props.sections.flatMap(section => section.conversations).sort(compareWhatsAppConversationActivity)
+  ? props.sections.flatMap(section => section.conversations).sort(compareWhatsAppInboxOrder)
   : activeTab.value?.conversations ?? [])
 function selectTab(key: WhatsAppInboxKey) { emit('update:modelValue', key) }
 </script>

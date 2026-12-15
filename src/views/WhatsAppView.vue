@@ -169,6 +169,9 @@
                     <WhatsAppContactAvatar :name="conversationTitle(conversation)" :url="conversation.profilePhotoUrl"
                       @open="url => openContactPhoto(conversation, url)" />
                     <span class="truncate text-xs font-semibold" :title="conversationIdentityLabel(conversation)">{{ conversationTitle(conversation) }}</span>
+                    <span v-if="conversation.isPinned" class="shrink-0" role="img" aria-label="Chat fijado" title="Chat fijado">
+                      <BookmarkIcon class="size-3.5" aria-hidden="true" />
+                    </span>
                     <span v-if="conversation.operationalContact && !conversation.operationalContact.isSharedPhone && !(conversation.operationalContact.kind === 'supplier' && conversation.labels?.includes('supplier'))"
                       class="wa-tag shrink-0 font-semibold">{{ operationalContactLabel(conversation) }}</span>
                   </div>
@@ -274,6 +277,10 @@
                   </summary>
                   <div class="chat-menu-panel absolute right-0 top-full z-20 mt-1 flex max-h-[70dvh] w-72 max-w-[calc(100vw-2rem)] flex-col gap-2 overflow-y-auto rounded-xl border border-gray-200 bg-white p-3 shadow-lg">
                     <div ref="commercialControlsTarget" class="flex flex-wrap items-center gap-1 empty:hidden" data-test="whatsapp-commercial-controls" />
+                    <BaseButton v-if="canSetConversationPin" size="sm" variant="secondary" :icon="BookmarkIcon"
+                      :loading="changingConversationPin" data-test="whatsapp-conversation-pin" @click="setConversationPin">
+                      {{ selectedConversation.isPinned ? 'Desfijar chat' : 'Fijar chat' }}
+                    </BaseButton>
                     <label v-if="canAssignOperationalBranch" class="mt-2 flex items-center gap-2 text-xs font-medium text-gray-600">
                       Sucursal operativa
                       <select
@@ -1095,6 +1102,7 @@ import {
   ArrowUturnLeftIcon,
   ArrowUturnRightIcon,
   BoltIcon,
+  BookmarkIcon,
   BuildingStorefrontIcon,
   CalendarDaysIcon,
   ChatBubbleLeftRightIcon,
@@ -1292,6 +1300,7 @@ const chatInboxLabels = computed(() => inboxLabels.value.filter(label =>
   label.custom || (label.editable && canEditInboxLabels.value) || selectedConversation.value?.labels?.includes(label.key)))
 const customInboxLabels = computed(() => inboxLabels.value.filter(label => label.custom))
 const changingInboxLabel = ref(false)
+const changingConversationPin = ref(false)
 const savingInboxLabel = ref(false)
 const showInboxLabelManager = ref(false)
 const showConversationStarter = ref(false)
@@ -1311,6 +1320,9 @@ const canEditInboxLabels = computed(() => {
   return !!chat && (authStore.isAdmin || authStore.isSuperadmin
     || (chat.attentionMode !== 'closed' && (!chat.assignedUserId || chat.assignedUserId === authStore.user?.id)))
 })
+const canSetConversationPin = computed(() => !!selectedConversation.value && canEditInboxLabels.value
+  && selectedConversation.value.status !== 'archived' && selectedConversation.value.status !== 'closed'
+  && selectedConversation.value.attentionMode !== 'closed')
 const getInboxBranch = () => selectedBranchId.value || undefined
 const canResetTaken = computed(() => authStore.isSuperadmin
   ? !!selectedBranchId.value !== unroutedOnly.value
@@ -2436,6 +2448,27 @@ useOrderManagementUpdates(handleOrderManagementChanged, () => {
   scheduleInboxLabelsRefresh()
   scheduleChatOrdersRefresh()
 }, orderId => handleOrderManagementChanged({ orderId }))
+
+async function setConversationPin() {
+  const chat = selectedConversation.value
+  if (!chat || !canSetConversationPin.value || changingConversationPin.value) return
+  const scope = sessionKey.value
+  changingConversationPin.value = true
+  try {
+    const { data } = await whatsappApi.setConversationPin(chat.id, !chat.isPinned)
+    if (!viewActive || scope !== sessionKey.value) return
+    const row = whatsappStore.conversations.find(item => item.id === chat.id)
+    if (row) row.isPinned = data.isPinned
+    if (selectedConversation.value?.id === chat.id) selectedConversation.value.isPinned = data.isPinned
+    await reloadConversations()
+  } catch (error) {
+    if (!viewActive || scope !== sessionKey.value) return
+    showError('Chat fijado', error instanceof Error ? error.message : 'No se pudo actualizar el fijado.')
+    void reloadConversations()
+  } finally {
+    if (scope === sessionKey.value) changingConversationPin.value = false
+  }
+}
 
 async function setInboxLabel(key: string, event: Event) {
   const input = event.target as HTMLInputElement
@@ -3963,6 +3996,7 @@ watch(sessionKey, () => {
   showInboxLabelEditor.value = false
   savingInboxLabel.value = false
   changingInboxLabel.value = false
+  changingConversationPin.value = false
   inboxTotalsRefresh.cancel()
   inboxLabelsRefresh.cancel()
   chatOrdersRefresh.cancel()

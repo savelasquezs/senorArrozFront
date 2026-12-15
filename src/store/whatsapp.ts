@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
 import { useAuthStore } from '@/store/auth'
 import { whatsappApi } from '@/services/MainAPI/whatsappApi'
-import { compareWhatsAppConversationActivity, mediaPreviewLabel } from '@/utils/whatsappInbox'
+import { compareWhatsAppInboxOrder, mediaPreviewLabel } from '@/utils/whatsappInbox'
 import type {
   WhatsAppConversation,
   WhatsAppConversationFilters,
@@ -43,9 +43,14 @@ export const useWhatsAppStore = defineStore('whatsapp', () => {
 
   function boundConversations(preferTail = false) {
     if (conversations.value.length <= maxConversations) return
-    const pinned = conversations.value.find(x => x.id === activeConversationId.value)
-    conversations.value = preferTail ? conversations.value.slice(-maxConversations) : conversations.value.slice(0, maxConversations)
-    if (pinned && !conversations.value.some(x => x.id === pinned.id)) conversations.value[0] = pinned
+    const selected = conversations.value.find(chat => chat.id === activeConversationId.value)
+    const ordered = [...conversations.value].sort(compareWhatsAppInboxOrder)
+    const pinned = preferTail ? ordered.filter(chat => chat.isPinned).slice(0, maxConversations - 1) : []
+    const pinnedIds = new Set(pinned.map(chat => chat.id))
+    const remaining = ordered.filter(chat => !pinnedIds.has(chat.id))
+    const window = preferTail ? remaining.slice(-(maxConversations - pinned.length)) : remaining.slice(0, maxConversations)
+    if (selected && !pinnedIds.has(selected.id) && !window.some(chat => chat.id === selected.id)) window[0] = selected
+    conversations.value = [...pinned, ...window]
     conversationWindowed.value = true
   }
 
@@ -696,7 +701,7 @@ export const useWhatsAppStore = defineStore('whatsapp', () => {
       conversations.value = [incomingConversation, ...conversations.value]
     }
 
-    conversations.value = [...conversations.value].sort(compareWhatsAppConversationActivity)
+    conversations.value = [...conversations.value].sort(compareWhatsAppInboxOrder)
     boundConversations()
 
     upsertMessage(incomingMessage.conversationId, incomingMessage)

@@ -305,6 +305,9 @@ class WhatsAppApi extends BaseApi {
   getConversations(filters?: WhatsAppConversationFilters, signal?: AbortSignal): Promise<ApiResponse<WhatsAppConversation[]>> {
     return this.get<ApiResponse<WhatsAppConversation[]>>('/whatsapp/conversations', { params: filters, signal })
   }
+  setConversationPin(conversationId: number, isPinned: boolean) {
+    return this.put<ApiResponse<{ isPinned: boolean }>>(`/whatsapp/conversations/${conversationId}/pin`, { isPinned })
+  }
   getConversation(conversationId: number) {
     return this.get<ApiResponse<WhatsAppConversation>>(`/whatsapp/conversations/${conversationId}`)
   }

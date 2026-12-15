@@ -42,7 +42,8 @@ export function whatsappConversationInbox(conversation: WhatsAppConversation, cu
   return conversation.assignedUserId === currentUserId ? 'mine' : 'team'
 }
 
-export function compareWhatsAppConversationActivity(a: WhatsAppConversation, b: WhatsAppConversation) {
+export function compareWhatsAppInboxOrder(a: WhatsAppConversation, b: WhatsAppConversation) {
+  if (!!a.isPinned !== !!b.isPinned) return a.isPinned ? -1 : 1
   const activity = (conversation: WhatsAppConversation) => Date.parse(conversation.lastMessageAt || conversation.createdAt)
   return activity(b) - activity(a) || b.id - a.id
 }
@@ -86,7 +87,7 @@ export function buildWhatsAppInboxSections(
     const key = whatsappConversationInbox(conversation, currentUserId)
     sections.find(section => section.key === key)!.conversations.push(conversation)
   }
-  for (const section of sections) section.conversations.sort(compareWhatsAppConversationActivity)
+  for (const section of sections) section.conversations.sort(compareWhatsAppInboxOrder)
   return sections
 }
 

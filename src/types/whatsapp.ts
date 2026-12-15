@@ -311,6 +311,7 @@ export interface WhatsAppRecentDeliveryRoute {
 }
 
 export interface WhatsAppConversation {
+  isPinned?: boolean
   matchesContactQuickFilter?: boolean
   operationalContact?: WhatsAppOperationalContact | null
   branchLineId?: number | null
@@ -355,7 +356,7 @@ export interface WhatsAppConversation {
 
 export type WhatsAppAttentionMode = 'ai' | 'human' | 'waitingForHuman' | 'paused' | 'closed'
 export type WhatsAppContactPrefill = Pick<WhatsAppConversation, 'id' | 'contactName' | 'phoneNumber' | 'whatsAppUsername' | 'attentionRevision'>
-export interface WhatsAppAttention { attentionRevision?: number; needsHumanResponse?: boolean; conversationId: number; attentionMode: WhatsAppAttentionMode; attentionReason?: string | null; assignedUserId?: number | null; assignedUserName?: string | null; aiPausedAt?: string | null; humanAssignedAt?: string | null; closedAt?: string | null; attentionModeUpdatedAt: string; attentionModeUpdatedByUserId?: number | null }
+export interface WhatsAppAttention { isPinned?: boolean; attentionRevision?: number; needsHumanResponse?: boolean; conversationId: number; attentionMode: WhatsAppAttentionMode; attentionReason?: string | null; assignedUserId?: number | null; assignedUserName?: string | null; aiPausedAt?: string | null; humanAssignedAt?: string | null; closedAt?: string | null; attentionModeUpdatedAt: string; attentionModeUpdatedByUserId?: number | null }
 export interface WhatsAppAttentionChangedPayload { branchId: number; conversation: WhatsAppConversation }
 export interface WhatsAppConversationRoutingChangedPayload { branchId: number; previousOperationalBranchId?: number | null; conversation: WhatsAppConversation }
 export interface WhatsAppOperationalBranchOption { id: number; name: string }

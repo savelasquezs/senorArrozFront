@@ -56,6 +56,16 @@ describe('WhatsApp inbox sections', () => {
     const recent = conversation({ id: 2, lastMessageAt: '2026-09-13T00:00:00Z' })
     expect(buildWhatsAppInboxSections([recent, pending], 7, 1, false)[0].conversations.map(c => c.id)).toEqual([2, 1])
   })
+  it('places pinned conversations first and keeps activity order within each group', () => {
+    const recent = conversation({ id: 1, lastMessageAt: '2026-09-14T00:00:00Z' })
+    const pinnedOld = conversation({ id: 2, isPinned: true, lastMessageAt: '2026-09-12T00:00:00Z' })
+    const pinnedRecent = conversation({ id: 3, isPinned: true, lastMessageAt: '2026-09-13T00:00:00Z' })
+    const rows = [recent, pinnedOld, pinnedRecent]
+    const ids = () => buildWhatsAppInboxSections(rows, 7, 1, false)[0]!.conversations.map(chat => chat.id)
+    expect(ids()).toEqual([3, 2, 1])
+    pinnedOld.isPinned = false
+    expect(ids()).toEqual([3, 1, 2])
+  })
   it('does not retain a cached inaccessible conversation from another branch', () => {
     const hidden = conversation({ id: 4, operationalBranchId: 2, assignedUserId: 8 })
     expect(buildWhatsAppInboxSections([hidden], 7, 1, false).flatMap(s => s.conversations)).toEqual([])

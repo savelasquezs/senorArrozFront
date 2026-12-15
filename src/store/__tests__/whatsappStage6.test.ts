@@ -35,7 +35,11 @@ describe('WhatsApp bounded pagination and history', () => {
     const store = useWhatsAppStore(); store.activateConversation(1)
     let offset = 0
     api.getConversationPage.mockImplementation(async () => {
-      const items = Array.from({ length: 50 }, (_, index) => conversation(offset + index + 1)); offset += 50
+      const items = Array.from({ length: 50 }, (_, index) => {
+        const chat = conversation(offset + index + 1)
+        return { ...chat, isPinned: chat.id === 2 }
+      })
+      offset += 50
       return { data: { items, nextCursor: String(offset), hasMore: true } }
     })
     await store.fetchConversations({ inbox: 'mine' })
@@ -44,6 +48,7 @@ describe('WhatsApp bounded pagination and history', () => {
     expect(store.conversations).toHaveLength(300)
     expect(new Set(store.conversations.map(item => item.id)).size).toBe(300)
     expect(store.conversations.some(item => item.id === 1)).toBe(true)
+    expect(store.conversations[0]?.id).toBe(2)
     expect(store.conversationWindowed).toBe(true)
     await store.fetchConversations({ inbox: 'mine' })
     expect(store.conversationWindowed).toBe(false)
