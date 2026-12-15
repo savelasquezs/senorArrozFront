@@ -9,11 +9,26 @@ import type {
 	ChangePasswordCredentials,
 } from '@/types/auth';
 
+const TRUSTED_BROWSER_MARKER = 'staff_trusted_browser';
+
 class AuthApi extends BaseApi {
 	async login(credentials: LoginCredentials): Promise<LoginResult> {
 		try {
-			const response = await this.api.post('/auth/login', { ...credentials, supportsMfa: true }, { branchScope: 'none' });
-			return response.data;
+			const rememberBrowser = Boolean(credentials.mfaCodeId && credentials.trustDevice);
+			const useRememberedBrowser = Boolean(credentials.password && !credentials.recoveryCode &&
+				!credentials.mfaId && localStorage.getItem(TRUSTED_BROWSER_MARKER));
+			const payload = { ...credentials, supportsMfa: true };
+			const post = (viaPanel: boolean) => this.api.post<LoginResult>('/auth/login', payload, {
+				baseURL: viaPanel ? '/' : undefined, branchScope: 'none',
+			});
+			const { data } = await post(rememberBrowser || useRememberedBrowser).catch((error) => {
+				if (!useRememberedBrowser || rememberBrowser || error?.response?.status !== 429) throw error;
+				return post(false);
+			});
+
+			if (rememberBrowser && !('mfa' in data)) localStorage.setItem(TRUSTED_BROWSER_MARKER, '1');
+			if (useRememberedBrowser && 'mfa' in data) localStorage.removeItem(TRUSTED_BROWSER_MARKER);
+			return data;
 		} catch (error: any) {
 			throw this.handleError(error);
 		}
@@ -21,6 +36,15 @@ class AuthApi extends BaseApi {
 
 	async mfaSettings(): Promise<MfaSettings> {
 		return (await this.api.get('/auth/mfa', { branchScope: 'none' })).data;
+	}
+
+	async revokeTrustedDevices(): Promise<void> {
+		try {
+			await this.api.delete('/auth/mfa/trusted-devices', { branchScope: 'none' });
+			localStorage.removeItem(TRUSTED_BROWSER_MARKER);
+		} catch (error: unknown) {
+			throw this.handleError(error);
+		}
 	}
 
 	async startMfaEmail(password: string): Promise<MfaChallenge> {

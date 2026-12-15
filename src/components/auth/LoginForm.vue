@@ -18,6 +18,13 @@
           <label for="staff-login-code" class="block text-sm font-medium text-gray-700">Código de verificación</label>
           <input id="staff-login-code" v-model.trim="code" inputmode="numeric" autocomplete="one-time-code"
             maxlength="6" class="block w-full rounded-lg border border-gray-300 px-3 py-2" required />
+          <label v-if="challenge.trustedDeviceHours" class="flex items-start gap-2 text-sm text-gray-900">
+            <input v-model="trustDevice" type="checkbox" :disabled="authStore.isLoading" class="mt-0.5 h-4 w-4 accent-emerald-700" />
+            <span>
+              Confiar en este navegador durante {{ challenge.trustedDeviceHours }} horas
+              <span class="block text-gray-600">Úsalo solo en un equipo de uso personal.</span>
+            </span>
+          </label>
           <BaseButton type="submit" full-width :loading="authStore.isLoading" :disabled="!isCodeValid">Verificar código</BaseButton>
           <BaseButton type="button" variant="outline" full-width :disabled="authStore.isLoading" @click="choosingChannel = true">
             {{ challenge.channels.length > 1 ? 'Cambiar canal o reenviar' : 'Solicitar otro código' }}
@@ -67,6 +74,7 @@ const completed = ref<LoginResponse>();
 const choosingChannel = ref(false);
 const usingRecovery = ref(false);
 const code = ref('');
+const trustDevice = ref(false);
 const recoveryCode = ref('');
 const isCodeValid = computed(() => /^[0-9]{6}$/.test(code.value));
 const isFormValid = computed(() => form.email && form.password && !errors.value.email && !errors.value.password &&
@@ -81,7 +89,10 @@ async function handleSubmit() {
   if (challenge.value) {
     const { id, codeId } = challenge.value;
     if (codeId && isCodeValid.value && !choosingChannel.value) {
-      await login({ email: form.email, mfaId: id, mfaCodeId: codeId, mfaCode: code.value });
+      await login({
+        email: form.email, mfaId: id, mfaCodeId: codeId, mfaCode: code.value,
+        trustDevice: Boolean(challenge.value.trustedDeviceHours && trustDevice.value),
+      });
       code.value = '';
     }
     return;
@@ -126,6 +137,7 @@ function restart(recovery: boolean) {
   challenge.value = undefined;
   usingRecovery.value = recovery;
   choosingChannel.value = false;
+  trustDevice.value = false;
   code.value = '';
   authStore.clearError();
 }

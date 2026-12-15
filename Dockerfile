@@ -28,18 +28,23 @@ COPY . .
 
 # Build the application (skip type checking for Docker build)
 RUN npx vite build
+RUN node -e '\
+    const fs = require("node:fs"); \
+    const api = new URL(process.env.VITE_API_URL); \
+    api.pathname = api.pathname.replace(/\/+$/, "") + "/auth/login"; \
+    const config = fs.readFileSync("nginx.conf", "utf8"); \
+    fs.writeFileSync("/app/nginx.generated.conf", config.replace("STAFF_AUTH_UPSTREAM", () => api.origin + api.pathname));'
 
 # Stage 2: Production
 FROM nginx:alpine AS production
 
-# Install wget for health checks
-RUN apk add --no-cache wget
+RUN apk add --no-cache ca-certificates wget
 
 # Copy built assets from build stage
 COPY --from=build /app/dist /usr/share/nginx/html
 
 # Copy nginx configuration
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=build /app/nginx.generated.conf /etc/nginx/conf.d/default.conf
 
 # Expose port 80
 EXPOSE 80

@@ -138,7 +138,14 @@
                         <BaseButton type="submit" :loading="savingMfa" :disabled="!mfaPassword">Enviar código al correo</BaseButton>
                     </template>
                 </form>
-                <p v-else-if="!mfa.channels.includes('email')" class="text-sm text-gray-700">Vuelve a iniciar sesión para verificar tu correo electrónico.</p>
+                <p v-else-if="!mfa.channels.includes('email')" class="text-sm text-gray-700">Vuelve a iniciar sesión con un código para verificar tu correo electrónico.</p>
+                <div v-if="mfa.trustedDevicesCount" class="space-y-2 border-t border-gray-200 pt-4">
+                    <h4 class="text-sm font-semibold text-gray-900">Dispositivos de confianza</h4>
+                    <p class="text-sm text-gray-700">Volverán a pedir el código al iniciar sesión.</p>
+                    <BaseButton type="button" variant="outline" :loading="revokingTrust" @click="revokeTrustedDevices">
+                        Quitar confianza de todos los dispositivos
+                    </BaseButton>
+                </div>
                 <p v-if="mfaError" class="text-sm text-red-700" role="alert">{{ mfaError }}</p>
             </section>
 
@@ -182,6 +189,7 @@ const emailChallenge = ref<MfaChallenge>()
 const emailCode = ref('')
 const mfaPassword = ref('')
 const savingMfa = ref(false)
+const revokingTrust = ref(false)
 const mfaError = ref('')
 
 onMounted(async () => {
@@ -193,6 +201,21 @@ function restartMfaEmail() {
     emailChallenge.value = undefined
     emailCode.value = ''
     mfaError.value = ''
+}
+
+async function revokeTrustedDevices() {
+    if (revokingTrust.value) return
+    revokingTrust.value = true
+    mfaError.value = ''
+    try {
+        await authApi.revokeTrustedDevices()
+        if (mfa.value) mfa.value = { ...mfa.value, trustedDevicesCount: 0 }
+        success('Confianza retirada de todos los dispositivos', 3000)
+    } catch (error: unknown) {
+        mfaError.value = error instanceof Error ? error.message : 'No se pudo retirar la confianza.'
+    } finally {
+        revokingTrust.value = false
+    }
 }
 
 async function enrollMfaEmail() {

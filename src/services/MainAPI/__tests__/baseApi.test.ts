@@ -47,6 +47,47 @@ vi.mock('@/services/auth/authSession', () => ({
 
 class TestApi extends (await import('@/services/MainAPI/baseApi')).BaseApi {}
 
+describe('Staff login transport', () => {
+    const credentials = { email: 'staff@example.test', password: 'fixture' }
+    const session = { data: { token: 'session' } }
+
+    beforeEach(() => {
+        localStorage.removeItem('staff_trusted_browser')
+        axiosInstanceMock.post.mockReset()
+        axiosInstanceMock.delete.mockReset()
+    })
+
+    it('uses the panel for enrollment and subsequent sign-ins on the opted-in browser', async () => {
+        const { authApi } = await import('@/services/MainAPI/authApi')
+        axiosInstanceMock.post.mockResolvedValue(session)
+
+        await authApi.login(credentials)
+        await authApi.login({ email: credentials.email, mfaId: 'challenge', mfaCodeId: 'code', mfaCode: '123456', trustDevice: true })
+        await authApi.login(credentials)
+        await authApi.login({ ...credentials, recoveryCode: 'fixture' })
+        axiosInstanceMock.delete.mockResolvedValue({ status: 204 })
+        await authApi.revokeTrustedDevices()
+        await authApi.login(credentials)
+
+        expect(axiosInstanceMock.post.mock.calls.map(([, , config]) => config.baseURL))
+            .toEqual([undefined, '/', '/', undefined, undefined])
+    })
+
+    it('allows ordinary sign-in when the panel proxy is rate limited', async () => {
+        const { authApi } = await import('@/services/MainAPI/authApi')
+        localStorage.setItem('staff_trusted_browser', '1')
+        const challenge = { mfa: { id: 'challenge' } }
+        axiosInstanceMock.post.mockRejectedValueOnce({ response: { status: 429 } })
+            .mockResolvedValueOnce({ data: challenge })
+            .mockResolvedValueOnce(session)
+
+        await expect(authApi.login(credentials)).resolves.toEqual(challenge)
+        await authApi.login(credentials)
+        expect(axiosInstanceMock.post.mock.calls.map(([, , config]) => config.baseURL))
+            .toEqual(['/', undefined, undefined])
+    })
+})
+
 describe('BaseApi interceptors', () => {
     beforeEach(() => {
         axiosCreateMock.mockClear()
