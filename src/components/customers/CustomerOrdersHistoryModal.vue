@@ -132,7 +132,7 @@ async function fetchOrders() {
             type: null,
             status: null,
             customerId: props.customer.id,
-            branchId: props.customer.branchId > 0 ? props.customer.branchId : undefined,
+            includeAssistedOrders: true,
             fromDate:
                 !unrestrictedDateRange.value && props.customer.createdAt
                     ? formatYmd(props.customer.createdAt)
