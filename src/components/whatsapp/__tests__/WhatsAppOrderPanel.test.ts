@@ -1,9 +1,9 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { defineComponent, h } from 'vue'
+import { defineComponent, h, inject } from 'vue'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import WhatsAppOrderPanel from '../WhatsAppOrderPanel.vue'
-import { useOrderEditorStore } from '@/composables/useOrderEditor'
+import { orderSidebarFormKey, useOrderEditorStore } from '@/composables/useOrderEditor'
 import { useOrderSubmission } from '@/composables/useOrderSubmission'
 import { useOrderTabs } from '@/composables/useOrderTabs'
 import { useOrdersDraftsStore } from '@/store/ordersDrafts'
@@ -34,9 +34,11 @@ const Editor = defineComponent({ setup(_, { slots }) {
   editor = useOrderEditorStore()
   const { submitOrder } = useOrderSubmission()
   const { updateOrderType } = useOrderTabs()
+  const form = inject(orderSidebarFormKey)
   return () => h('div', [
     h('button', { onClick: () => updateOrderType('onsite') }, 'En el local'),
     h('button', { onClick: () => updateOrderType('delivery') }, 'Domicilio'),
+    h('button', { onClick: () => { if (form) form.open.value = 'customer' } }, 'Crear cliente'),
     slots['pickup-notice']?.(),
     h('button', {
       onClick: () => editor.currentOrder && submitOrder(editor.currentOrder).catch(() => {}),
@@ -182,8 +184,13 @@ it.each([false, true])('keeps the source address and price when delegated dispat
   api.quoteCommercialDraft.mockResolvedValue({ data: { fingerprint: 'approved', errors: [], total: 25000 } })
   const view = await panel({ branchId: ownLine ? 2 : 9, branchLineId: ownLine ? 41 : 40, isCentralChannel: false })
   if (ownLine) {
-    await view.get('select').setValue('9')
+    await click('Crear cliente')
+    const branchSelector = view.get('label').get('select')
+    expect(branchSelector.isVisible()).toBe(true)
+    expect(branchSelector.get('option[value="9"]').text()).toBe('Manrique')
+    await branchSelector.setValue('9')
     await flushPromises()
+    expect(editor.currentOrder?.whatsAppAssistanceTariffBranchId).toBe(9)
     editor.updateAddress(address)
   } else {
     await click('Actualizar sede de despacho')

@@ -116,7 +116,7 @@ describe('M06-F01 customer lookup', () => {
         expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
         expect(mocks.create).not.toHaveBeenCalled()
     })
-    it('keeps an unfinished customer and initial address in the WhatsApp sidebar', async () => {
+    it.each([false, true])('keeps customer data and scopes the initial address when changing branch: %s', async changeBranch => {
         const target = document.createElement('div')
         document.body.append(target)
         const panel = {
@@ -125,12 +125,13 @@ describe('M06-F01 customer lookup', () => {
             drafts: reactive(createOrderSidebarDrafts()), viewChat: vi.fn(),
         }
         const wrapper = mount(CustomerSelector, {
-            props: { branchId: 1, initialAddressBranchId: 2, whatsappContact: { id: 44, whatsAppUsername: '@ana_nueva' } },
+            props: { branchId: 1, initialAddressBranchId: 2, forOrderAddress: true, allowAddressBranchSelection: false,
+                whatsappContact: { id: 44, whatsAppUsername: '@ana_nueva' } },
             global: {
                 provide: { [orderSidebarFormKey]: panel },
                 stubs: {
                     ...stubs, teleport: false, OrderSidebarForm: false, CustomerForm: false,
-                    CustomerAddressForm: { name: 'CustomerAddressForm', props: ['modelValue'], template: '<div />' },
+                    CustomerAddressForm: { name: 'CustomerAddressForm', props: ['modelValue', 'defaultServiceBranchId', 'forOrderAddress'], template: '<div />' },
                 },
             },
         })
@@ -149,7 +150,7 @@ describe('M06-F01 customer lookup', () => {
             await form.findAll('button').find(item => item.text() === 'Agregar Dirección')!.trigger('click')
             expect(form.isVisible()).toBe(false)
             const addressForm = wrapper.getComponent({ name: 'CustomerAddressForm' })
-            const initialAddress = {
+            let initialAddress = {
                 neighborhoodId: 11, address: 'Calle 105 # 68-24', additionalInfo: 'Torre 2',
                 latitude: 6.24, longitude: -75.58, isPrimary: true, deliveryFee: 2000, serviceBranchId: 2,
             }
@@ -162,6 +163,15 @@ describe('M06-F01 customer lookup', () => {
             await button(wrapper, 'Retomar cliente').trigger('click')
             expect(form.isVisible()).toBe(false)
             expect(addressForm.props('modelValue')).toEqual(initialAddress)
+            if (changeBranch) {
+                await wrapper.setProps({ initialAddressBranchId: 3 })
+                expect(panel.open.value).toBe('customer')
+                expect(addressForm.props()).toMatchObject({ defaultServiceBranchId: 3, forOrderAddress: true })
+                expect(addressForm.props('modelValue')).toMatchObject({
+                    address: initialAddress.address, neighborhoodId: 0, deliveryFee: 0, serviceBranchId: 3,
+                })
+                initialAddress = { ...initialAddress, neighborhoodId: 32, deliveryFee: 5000, serviceBranchId: 3 }
+            }
             addressForm.vm.$emit('submit', initialAddress)
             await nextTick()
             expect(form.isVisible()).toBe(true)
@@ -176,7 +186,7 @@ describe('M06-F01 customer lookup', () => {
                 name: 'Ana Nueva', whatsAppUsername: '@ana_nueva',
                 initialAddress: expect.objectContaining({ address: initialAddress.address }),
             }))
-            expect(wrapper.emitted('customerSelected')?.[0]).toEqual([customer, 2, 66])
+            expect(wrapper.emitted('customerSelected')?.[0]).toEqual([customer, initialAddress.serviceBranchId, 66])
             expect(panel.open.value).toBeNull()
             expect(panel.drafts.customers.size).toBe(0)
         } finally {
