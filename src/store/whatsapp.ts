@@ -10,6 +10,7 @@ import type {
   WhatsAppAiDiagnostics,
   WhatsAppAiProcessingChangedPayload,
   WhatsAppMessage,
+  WhatsAppPreparedQuickReplyOrigin,
   WhatsAppQuickReply,
   WhatsAppQuickReplyFilters,
   WhatsAppRealtimeMessagePayload,
@@ -368,8 +369,9 @@ export const useWhatsAppStore = defineStore('whatsapp', () => {
     return request
   }
 
-  async function sendMessage(conversationId: number, text: string, replyToMessageId?: number) {
-    const res = replyToMessageId ? await whatsappApi.sendMessage(conversationId, text, replyToMessageId)
+  async function sendMessage(conversationId: number, text: string, replyToMessageId?: number, origin?: WhatsAppPreparedQuickReplyOrigin) {
+    const res = origin ? await whatsappApi.sendMessage(conversationId, text, replyToMessageId, origin)
+      : replyToMessageId ? await whatsappApi.sendMessage(conversationId, text, replyToMessageId)
       : await whatsappApi.sendMessage(conversationId, text)
     const message = res.data
     if (message) {

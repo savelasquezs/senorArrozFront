@@ -31,6 +31,7 @@ import type {
   WhatsAppQuickReply,
   WhatsAppQuickReplyPresentation,
   WhatsAppQuickReplyPreview,
+  WhatsAppPreparedQuickReplyOrigin,
   WhatsAppQuickReplyFilters,
   WhatsAppTemplate,
   WhatsAppTemplateFilters,
@@ -187,9 +188,10 @@ class WhatsAppApi extends BaseApi {
       id => this.get(`/whatsapp/operations/${id}`, { branchScope: 'none' }),
     )
   }
-  startQueuedText(conversationId: number, requestId: string, text: string, replyToMessageId?: number, quickReplyId?: number) {
+  startQueuedText(conversationId: number, requestId: string, text: string, replyToMessageId?: number, quickReplyId?: number,
+    origin?: WhatsAppPreparedQuickReplyOrigin) {
     const action = quickReplyId ? '/quick-reply' : ''
-    const body = quickReplyId ? { quickReplyId, replyToMessageId } : { text, replyToMessageId }
+    const body = quickReplyId ? { quickReplyId, replyToMessageId } : { text, replyToMessageId, ...origin }
     return this.post<ApiResponse<{ operationId: number; pending: true }>>(
       `/whatsapp/conversations/${conversationId}/messages${action}?queue=true`, body,
       { headers: { 'X-WhatsApp-Request-Id': requestId } },
@@ -353,8 +355,9 @@ class WhatsAppApi extends BaseApi {
     return this.post<ApiResponse<WhatsAppConversation>>(`/whatsapp/conversations/${conversationId}/customer`, { customerId, ...match })
   }
 
-  sendMessage(conversationId: number, text: string, replyToMessageId?: number): Promise<ApiResponse<WhatsAppMessage>> {
-    return this.manualPost<WhatsAppMessage>(`/whatsapp/conversations/${conversationId}/messages`, { text, replyToMessageId })
+  sendMessage(conversationId: number, text: string, replyToMessageId?: number,
+    origin?: WhatsAppPreparedQuickReplyOrigin): Promise<ApiResponse<WhatsAppMessage>> {
+    return this.manualPost<WhatsAppMessage>(`/whatsapp/conversations/${conversationId}/messages`, { text, replyToMessageId, ...origin })
   }
 
   queueAudioTranscription(conversationId: number, messageId: number) {

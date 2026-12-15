@@ -2,7 +2,7 @@ import { onScopeDispose, shallowRef, watch, watchEffect, type Ref } from 'vue'
 import { whatsappApi } from '@/services/MainAPI/whatsappApi'
 import { formatWhatsAppOperationError } from '@/helpers/whatsappOperation'
 import { generatePosCreationKey } from '@/utils/posCreationKey'
-import type { WhatsAppMessage } from '@/types/whatsapp'
+import type { WhatsAppMessage, WhatsAppPreparedQuickReplyOrigin } from '@/types/whatsapp'
 
 interface TextIntent {
   conversationId: number
@@ -10,6 +10,7 @@ interface TextIntent {
   replyToMessageId?: number
   quickReplyId?: number
   suggestionReplies?: { sent: string[]; edited: string[] }
+  quickReplyOrigin?: WhatsAppPreparedQuickReplyOrigin
 }
 
 type QueuedText = TextIntent & {
@@ -119,6 +120,7 @@ export function useWhatsAppTextQueue(owner: Ref<string>, messages: (id: number) 
         try {
           const { data } = await whatsappApi.startQueuedText(
             conversationId, item.requestId, item.text, item.replyToMessageId, item.quickReplyId,
+            ...(item.quickReplyOrigin ? [item.quickReplyOrigin] as const : [] as const),
           )
           if (!active || owner.value !== scope) return
           if (!visible(scope, item)) continue
@@ -157,7 +159,8 @@ export function useWhatsAppTextQueue(owner: Ref<string>, messages: (id: number) 
     if (item.state === 'failed') {
       remove(item.requestId)
       enqueue({ conversationId: item.conversationId, text: item.text,
-        replyToMessageId: item.replyToMessageId, quickReplyId: item.quickReplyId })
+        replyToMessageId: item.replyToMessageId, quickReplyId: item.quickReplyId,
+        quickReplyOrigin: item.quickReplyOrigin, suggestionReplies: item.suggestionReplies })
     } else if (item.state === 'unknown') {
       update(item.requestId, { state: 'pending' })
       void verify(item, 0, true)

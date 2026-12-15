@@ -535,7 +535,7 @@ export function useWhatsAppCommercialDraft(conversation: Ref<WhatsAppConversatio
     return result.data ?? []
   }
 
-  async function sendProductChoices(groupId: number, productChoiceSource?: WhatsAppProductChoiceSource, takenOrderId?: number) {
+  async function sendProductChoices(groupId: number, productChoiceSource?: WhatsAppProductChoiceSource, takenOrderId?: number, fromCatalogShortcut = false) {
     if (takenOrderId) {
       if (!owned.value || session.value?.takenOrderId !== takenOrderId)
         throw new Error('El pedido cambió. Revisa antes de enviar las opciones.')
@@ -547,6 +547,7 @@ export function useWhatsAppCommercialDraft(conversation: Ref<WhatsAppConversatio
     const result = await whatsappApi.sendCommercialProductChoices(conversationId, groupId, {
       ...versions(), ...(productChoiceSource ? { productChoiceSource } : {}),
       ...(takenOrderId ? { takenOrderId } : {}),
+      ...(fromCatalogShortcut ? { fromCatalogShortcut } : {}),
     })
     return result.data ?? []
   }
