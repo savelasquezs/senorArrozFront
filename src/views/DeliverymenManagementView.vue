@@ -689,6 +689,8 @@ const closeAdvanceForm = () => {
 }
 
 const handleSubmitAdvance = async (data: { deliverymanId: number; amount: number; notes?: string }) => {
+    // The native form can submit even while the footer button is disabled.
+    if (submitting.value) return
     submitting.value = true
     try {
         if (editingAdvance.value) {
