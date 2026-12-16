@@ -312,7 +312,11 @@ export interface DeliverymanHistoryNeighborhood {
     name: string
 }
 
+export type ReservationVerificationStatus =
+    | 'reconfirm' | 'awaitingReply' | 'reviewSend' | 'changesRequested' | 'verifiedWhatsApp' | 'verifiedPhone'
+
 export interface OrderListItem {
+    reservationVerification?: { status: ReservationVerificationStatus; respondedAt: string | null; revision: number } | null
     allowedStatusTransitions?: OrderStatus[]
     whatsAppAssistanceSourceBranchId?: number | null
     whatsAppAssistanceSurcharge?: number
