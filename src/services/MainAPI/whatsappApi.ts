@@ -275,6 +275,11 @@ class WhatsAppApi extends BaseApi {
     return this.manualPost<ReservationConfirmationResult>(`/whatsapp/reservation-confirmations/${orderId}`, { date }, undefined, 60_000)
   }
 
+  verifyReservationByPhone(orderId: number, managementVersion: number, verificationRevision: number) {
+    const path = '/whatsapp/reservation-confirmations/' + orderId + '/phone-verification'
+    return this.post<void>(path, { managementVersion, verificationRevision })
+  }
+
   getAiDiagnostics(branchId: number, conversationId?: number | null, take = 20): Promise<ApiResponse<WhatsAppAiDiagnostics>> {
     return this.get<ApiResponse<WhatsAppAiDiagnostics>>('/whatsapp/ai-diagnostics', {
       params: {

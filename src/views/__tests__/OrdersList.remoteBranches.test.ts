@@ -25,7 +25,7 @@ const mocks = vi.hoisted(() => ({
     },
     banksLoaded: vi.fn().mockResolvedValue(undefined),
     appsLoaded: vi.fn().mockResolvedValue(undefined),
-    getReservationConfirmations: vi.fn(), sendReservationConfirmation: vi.fn(),
+    getReservationConfirmations: vi.fn(), sendReservationConfirmation: vi.fn(), verifyReservationByPhone: vi.fn(),
 }))
 const state = reactive({ role: 'Cashier', branchId: 1, query: {} as Record<string, string> })
 const localBanks = [{ id: 101, name: 'Banco Origen', branchId: 1, active: true }]
@@ -48,6 +48,7 @@ vi.mock('@/services/MainAPI/reservationDepositApi', () => ({ reservationDepositA
 vi.mock('@/services/MainAPI/whatsappApi', () => ({ whatsappApi: {
     getReservationConfirmations: mocks.getReservationConfirmations,
     sendReservationConfirmation: mocks.sendReservationConfirmation,
+    verifyReservationByPhone: mocks.verifyReservationByPhone,
 } }))
 vi.mock('@/services/MainAPI/bankPaymentApi', () => ({ bankPaymentApi: {
     createBankPayment: mocks.payment,
@@ -338,6 +339,23 @@ describe('remote order workspaces', () => {
         expect(wrapper.text()).toContain('Página 1 de 3')
         const options = wrapper.findComponent(BaseSelect).props('options') as Array<{ value: string }>
         expect(options.some(option => option.value === 'reservation')).toBe(false)
+    })
+
+    it('filters verification before pagination and refreshes after a cashier records a call', async () => {
+        const reservation = { ...local, id: 71, type: 'reservation', status: 'taken', managementVersion: 4,
+            reservationVerification: { status: 'changesRequested', respondedAt: null, revision: 2 } }
+        mocks.search.mockImplementation(async body => paged([body.type === 'reservation' ? reservation : local]))
+        mocks.verifyReservationByPhone.mockResolvedValue(undefined)
+        mountView(); await flushPromises(); await clickTab('Reservas')
+        const filter = wrapper.findAll('label').find(label => label.text() === 'Por verificar')!
+        await filter.get('input').setValue(true); await flushPromises()
+        expect(mocks.search).toHaveBeenLastCalledWith(expect.objectContaining({
+            type: 'reservation', pendingReservationVerification: true, page: 1,
+        }))
+        wrapper.getComponent(ReservationsTable).vm.$emit('verify-by-phone', reservation)
+        await flushPromises()
+        expect(mocks.verifyReservationByPhone).toHaveBeenCalledWith(71, 4, 2)
+        expect(mocks.search).toHaveBeenLastCalledWith(expect.objectContaining({ pendingReservationVerification: true }))
     })
 
     it('retains explicit All and Delivered status searches without the active filter', async () => {

@@ -334,7 +334,12 @@
                                         <BaseYmdDateRangePicker v-model:from-date="resFrom" v-model:to-date="resTo"
                                             variant="compact" @change="onReservationFilterChange" />
                                     </div>
-                                    <BaseButton v-if="resSearch || resStatus || resFrom || resTo" variant="ghost"
+                                    <label class="inline-flex min-h-9 items-center gap-2 text-sm text-gray-700">
+                                        <input v-model="resPendingVerification" type="checkbox"
+                                            class="rounded border-gray-300 text-emerald-600" @change="onReservationFilterChange" />
+                                        Por verificar
+                                    </label>
+                                    <BaseButton v-if="resSearch || resStatus || resFrom || resTo || resPendingVerification" variant="ghost"
                                         size="sm" class="shrink-0" @click="clearResFilters">
                                         <span class="inline-flex items-center gap-1">
                                             <XMarkIcon class="w-4 h-4" />Limpiar filtros
@@ -370,7 +375,7 @@
                             </div>
                             <div class="flex items-center gap-2 shrink-0">
                                 <BaseButton v-if="canManageRemoteOrders" size="sm" :loading="confirmingReservations"
-                                    :disabled="confirmingReservations" @click="confirmTodayReservations">
+                                    :disabled="confirmingReservations" @click="sendTodayReservationConfirmations">
                                     Confirmar reservas
                                 </BaseButton>
                                 <ReservationDepositsOverviewModal />
@@ -401,7 +406,8 @@
                                 @edit-address="handleEditAddress" @add-deposit="handleOpenDeposit"
                                 @edit-reservation-deposit="handleEditReservationDepositFromList"
                                 @remove-reservation-deposit="handleRemoveReservationDepositFromList"
-                                @sort="handleResSort" />
+                                :can-verify="canManageRemoteOrders" :verifying-id="verifyingReservationId"
+                                @verify-by-phone="verifyReservationByPhone" @sort="handleResSort" />
                         </div>
 
                         <div v-if="!resLoading && resTotalPages > 1"
@@ -743,6 +749,7 @@ import { orderCashToCollect, sumPaymentsAmounts } from '@/utils/orderCashToColle
 import { defaultBusinessCalendar, todayYmd } from '@/utils/datetime'
 import { getDateRangeForPreset, type DashboardPeriodPresetId } from '@/utils/dashboardPeriodPresets'
 import { bankPaymentApi, type OutlookReconciliationStatus } from '@/services/MainAPI/bankPaymentApi'
+import { whatsappApi } from '@/services/MainAPI/whatsappApi'
 import { useReservationConfirmations } from '@/composables/useReservationConfirmations'
 import { appPaymentApi } from '@/services/MainAPI/appPaymentApi'
 import { requestActualSettlementAmount, isWompiPayment, wompiSettlementOptions } from '@/helpers/appPaymentSettlement'
@@ -2709,6 +2716,27 @@ const resSortOrder = ref<'asc' | 'desc'>('asc')
 let reservationsRequest = 0
 const resSearch = ref('')
 const resStatus = ref<string | null>(null)
+const resPendingVerification = ref(false)
+const verifyingReservationId = ref<number | null>(null)
+
+async function sendTodayReservationConfirmations() {
+    await confirmTodayReservations()
+    await fetchReservations({ background: true })
+}
+
+async function verifyReservationByPhone(order: OrderListItem) {
+    if (verifyingReservationId.value !== null || order.managementVersion === undefined) return
+    verifyingReservationId.value = order.id
+    try {
+        await whatsappApi.verifyReservationByPhone(order.id, order.managementVersion, order.reservationVerification?.revision ?? 0)
+        success('Reserva verificada', 4000, 'Se registró la confirmación por llamada.')
+    } catch (err) {
+        error('No se pudo verificar la reserva', err instanceof Error ? err.message : undefined)
+    } finally {
+        verifyingReservationId.value = null
+        await fetchReservations({ background: true })
+    }
+}
 const colombiaDateInput = () => todayYmd()
 const resFrom = ref('')
 const resTo = ref('')
@@ -2776,6 +2804,7 @@ const fetchReservations = async (options: { background?: boolean } = {}) => {
             // Los pedidos entregados/cancelados se excluyen ANTES del conteo y Skip/Take.
             activeReservationsOnly: resStatus.value === null,
         }
+        if (resPendingVerification.value) body.pendingReservationVerification = true
         if (resStatus.value && resStatus.value !== '__all__') body.status = resStatus.value
         if (resFrom.value) body.reservedFromDate = reservedColombiaDateToIsoUtc(resFrom.value, false)
         if (resTo.value) body.reservedToDate = reservedColombiaDateToIsoUtc(resTo.value, true)
@@ -2838,6 +2867,7 @@ const handleResQuickBankTransfer = async (order: OrderListItem, bankId: number) 
 const clearResFilters = () => {
     resSearch.value = ''
     resStatus.value = null
+    resPendingVerification.value = false
     resFrom.value = ''
     resTo.value = ''
     resCurrentPage.value = 1

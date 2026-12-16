@@ -1,6 +1,6 @@
 <template>
     <div class="min-h-0 h-full overflow-x-auto">
-        <table class="min-w-[84rem] w-full table-fixed divide-y divide-gray-200">
+        <table class="min-w-[93rem] w-full table-fixed divide-y divide-gray-200">
             <thead class="sticky top-0 z-10 bg-gray-50 shadow-sm">
                 <tr>
                     <th scope="col"
@@ -55,6 +55,10 @@
                         Abonos
                     </th>
                     <th scope="col"
+                        class="w-[12%] px-2.5 py-2 text-left text-[10px] font-semibold uppercase tracking-[0.12em] text-gray-500">
+                        Verificación
+                    </th>
+                    <th scope="col"
                         class="w-[7%] px-2.5 py-2 text-left text-[10px] font-semibold uppercase tracking-[0.12em] text-gray-500">
                         Registro
                     </th>
@@ -62,14 +66,14 @@
             </thead>
             <tbody class="bg-white divide-y divide-gray-100">
                 <tr v-if="loading">
-                    <td colspan="9" class="px-4 py-10 text-center text-gray-500">
+                    <td colspan="10" class="px-4 py-10 text-center text-gray-500">
                         <div class="flex justify-center">
                             <BaseLoading size="md" />
                         </div>
                     </td>
                 </tr>
                 <tr v-else-if="!reservations || reservations.length === 0">
-                    <td colspan="9" class="px-4 py-10 text-center text-gray-500">
+                    <td colspan="10" class="px-4 py-10 text-center text-gray-500">
                         No se encontraron reservas
                     </td>
                 </tr>
@@ -175,6 +179,31 @@
                     </td>
 
                     <td class="px-2.5 py-2 align-top">
+                        <div v-if="reservation.addressId && (isActiveReservation(reservation) || reservation.reservationVerification)"
+                            class="flex flex-col items-start gap-1.5">
+                            <span class="inline-flex rounded-full px-2 py-1 text-xs font-semibold"
+                                :class="verificationBadge(reservation).color"
+                                :title="verificationTime(reservation)">
+                                {{ verificationBadge(reservation).label }}
+                            </span>
+                            <a v-if="shouldCall(reservation) && telephoneUrl(reservation)" :href="telephoneUrl(reservation)"
+                                class="text-xs font-semibold text-red-800 underline underline-offset-2">
+                                Llamar al cliente
+                            </a>
+                            <span v-else-if="shouldCall(reservation)" class="text-xs font-semibold text-red-800">
+                                Revisar contacto
+                            </span>
+                            <button v-if="canVerify && isActiveReservation(reservation) && !isVerified(reservation)
+                                    && reservation.managementVersion !== undefined"
+                                type="button" class="text-left text-xs font-medium text-emerald-700 underline underline-offset-2
+                                    disabled:cursor-wait disabled:opacity-50"
+                                :disabled="verifyingId != null" @click="$emit('verify-by-phone', reservation)">
+                                {{ verifyingId === reservation.id ? 'Registrando…' : 'Marcar verificada por llamada' }}
+                            </button>
+                        </div>
+                    </td>
+
+                    <td class="px-2.5 py-2 align-top">
                         <div>
                             <div class="truncate text-xs text-gray-700 tabular-nums">
                                 {{ formatDate(reservation.createdAt) }} · <span class="text-gray-500">{{ formatTime(reservation.createdAt) }}</span>
@@ -188,14 +217,15 @@
 </template>
 
 <script setup lang="ts">
-import type { OrderListItem } from '@/types/order'
+import { onMounted, onUnmounted, ref } from 'vue'
+import type { OrderListItem, ReservationVerificationStatus } from '@/types/order'
 import type { ReservationDeposit } from '@/types/reservationDeposit'
 import BaseLoading from '@/components/ui/BaseLoading.vue'
 import ReservationDepositCompactRow from '@/components/reservations/ReservationDepositCompactRow.vue'
 import OrderSummaryLines from '@/components/orders/OrderSummaryLines.vue'
 import { useFormatting } from '@/composables/useFormatting'
 import { useOrderPermissions } from '@/composables/useOrderPermissions'
-import { defaultBusinessCalendar } from '@/utils/datetime'
+import { defaultBusinessCalendar, todayYmd } from '@/utils/datetime'
 import {
     orderListRecipientDisplayName,
     orderListRecipientDisplayTitle,
@@ -213,6 +243,8 @@ interface Props {
     loading?: boolean
     sortBy?: string
     sortOrder?: 'asc' | 'desc'
+    canVerify?: boolean
+    verifyingId?: number | null
 }
 
 defineProps<Props>()
@@ -223,11 +255,57 @@ defineEmits<{
     'add-deposit': [order: OrderListItem]
     'edit-reservation-deposit': [order: OrderListItem, deposit: ReservationDeposit]
     'remove-reservation-deposit': [order: OrderListItem, deposit: ReservationDeposit]
+    'verify-by-phone': [order: OrderListItem]
     sort: [column: string]
 }>()
 
 const permissions = useOrderPermissions()
 const { formatCurrency } = useFormatting()
+const now = ref(Date.now())
+let clock: ReturnType<typeof setInterval>
+onMounted(() => { clock = setInterval(() => { now.value = Date.now() }, 15_000) })
+onUnmounted(() => clearInterval(clock))
+
+const verificationBadges: Record<ReservationVerificationStatus | 'pending', { label: string; color: string }> = {
+    pending: { label: 'Por verificar', color: 'bg-gray-100 text-gray-700' },
+    reconfirm: { label: 'Por reconfirmar', color: 'bg-amber-100 text-amber-900' },
+    awaitingReply: { label: 'Esperando respuesta', color: 'bg-gray-100 text-gray-700' },
+    reviewSend: { label: 'Revisar envío', color: 'bg-red-100 text-red-800' },
+    changesRequested: { label: 'Solicitó cambios', color: 'bg-red-100 text-red-800' },
+    verifiedWhatsApp: { label: 'Verificada por WhatsApp', color: 'bg-emerald-100 text-emerald-800' },
+    verifiedPhone: { label: 'Verificada por llamada', color: 'bg-emerald-100 text-emerald-800' },
+}
+
+function verificationBadge(order: OrderListItem) {
+    return verificationBadges[order.reservationVerification?.status ?? 'pending']
+}
+
+function verificationTime(order: OrderListItem) {
+    const response = order.reservationVerification?.respondedAt
+    return response ? formatDate(response) + ' · ' + formatTime(response) : undefined
+}
+
+function isActiveReservation(order: OrderListItem) {
+    return !!order.reservedFor && order.status !== 'delivered' && order.status !== 'cancelled'
+}
+
+function isVerified(order: OrderListItem) {
+    return order.reservationVerification?.status === 'verifiedPhone'
+        || order.reservationVerification?.status === 'verifiedWhatsApp'
+}
+
+function shouldCall(order: OrderListItem) {
+    if (!order.reservedFor || !isActiveReservation(order) || isVerified(order)) return false
+    const delivery = new Date(order.reservedFor).getTime()
+    return Number.isFinite(delivery) && todayYmd(delivery) === todayYmd(now.value)
+        && delivery - now.value <= 2 * 60 * 60 * 1000
+}
+
+function telephoneUrl(order: OrderListItem) {
+    const digits = order.customerPhone?.replace(/\D/g, '')
+    if (!digits || digits.length < 7) return undefined
+    return 'tel:+' + (digits.length === 10 ? '57' + digits : digits)
+}
 
 const formatDate = (dateString: string | Date | null): string => {
     if (!dateString) return '-'
