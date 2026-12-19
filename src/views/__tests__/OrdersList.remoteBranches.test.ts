@@ -514,7 +514,15 @@ it('uses the selected Colombian day for pending transfers and bulk unverificatio
     const previousDay = { ...payment, id: 1, createdAt: '2026-10-12T04:59:59Z' }
     const selectedDay = { ...payment, id: 2, createdAt: '2026-10-13T04:59:59Z' }
     const nextDay = { ...payment, id: 3, createdAt: '2026-10-13T05:00:00Z' }
-    mocks.search.mockResolvedValue(paged([{ ...local, bankPayments: [previousDay, selectedDay, nextDay] }]))
+    const promotedLater = { ...nextDay, id: 4, sourceReservationDepositId: 100 }
+    const promotedFromYesterday = { ...selectedDay, id: 5, sourceReservationDepositId: 101 }
+    mocks.search.mockResolvedValue(paged([{ ...local, type: 'reservation',
+        bankPayments: [previousDay, selectedDay, nextDay, promotedLater, promotedFromYesterday],
+        reservationDeposits: [
+            { id: 100, receivedAt: '2026-10-13T04:59:59Z' },
+            { id: 101, receivedAt: '2026-10-12T04:59:59Z' },
+        ],
+    }]))
     mocks.listBankPayments.mockResolvedValue({ totalCount: 2 })
     mocks.unverifyByDate.mockResolvedValue({ count: 2 })
     mocks.reconciliationBanks.mockResolvedValue([101])
@@ -536,7 +544,7 @@ it('uses the selected Colombian day for pending transfers and bulk unverificatio
     expect(mocks.search).toHaveBeenLastCalledWith(
         expect.objectContaining({ ...dates, transferVerificationMode: true }), expect.any(AbortSignal),
     )
-    expect(wrapper.findComponent(OrdersTable).props('orders')[0].bankPayments).toEqual([selectedDay])
+    expect(wrapper.findComponent(OrdersTable).props('orders')[0].bankPayments).toEqual([selectedDay, promotedLater])
 
     await click('Verificar transferencias')
     await click('Desverificar las verificadas')

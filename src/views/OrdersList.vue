@@ -1339,13 +1339,16 @@ const activeTransferBankName = computed(() =>
     transferBankOptions.value.find((option) => option.value === bankFilterId.value)?.label,
 )
 
-const isTransferInRange = (payment: OrderBankPaymentDetail) => {
-    if (payment.bankId !== bankFilterId.value || !payment.createdAt) return false
+const isTransferInRange = (order: OrderListItem, payment: OrderBankPaymentDetail) => {
+    const registeredAt = payment.sourceReservationDepositId == null ? payment.createdAt
+        : order.reservationDeposits?.find(deposit => deposit.id === payment.sourceReservationDepositId)?.receivedAt
+    if (payment.bankId !== bankFilterId.value || !registeredAt) return false
 
-    const day = defaultBusinessCalendar.formatYmd(payment.createdAt)
+    const day = defaultBusinessCalendar.formatYmd(registeredAt)
     return day >= dateFilters.value.fromDate && day <= dateFilters.value.toDate
 }
-const isPendingTransferInRange = (payment: OrderBankPaymentDetail) => !payment.isVerified && isTransferInRange(payment)
+const isPendingTransferInRange = (order: OrderListItem, payment: OrderBankPaymentDetail) =>
+    !payment.isVerified && isTransferInRange(order, payment)
 
 const displayedOrders = computed<OrderListItem[]>(() => {
     if (!isTransferVerificationMode.value || selectedUnassignedAlert.value) {
@@ -1358,8 +1361,8 @@ const displayedOrders = computed<OrderListItem[]>(() => {
             ...order,
             bankPayments: order.bankPayments
                 .filter(payment => selected
-                    ? selected.has(payment.id) && payment.isVerified === (reconciliationFilter.value === 'verified') && isTransferInRange(payment)
-                    : isPendingTransferInRange(payment))
+                    ? selected.has(payment.id) && payment.isVerified === (reconciliationFilter.value === 'verified') && isTransferInRange(order, payment)
+                    : isPendingTransferInRange(order, payment))
                 .sort((a, b) => a.amount - b.amount || a.id - b.id),
         }))
         .filter((order) => order.bankPayments.length > 0)
@@ -2119,8 +2122,8 @@ const handleVerifyBankPayment = async (order: OrderListItem, payment: OrderBankP
 
                 if (
                     isTransferVerificationMode.value
-                    && isPendingTransferInRange(payment)
-                    && !orders.value[index].bankPayments.some(isPendingTransferInRange)
+                    && isPendingTransferInRange(order, payment)
+                    && !orders.value[index].bankPayments.some(p => isPendingTransferInRange(orders.value[index], p))
                 ) {
                     totalCount.value = Math.max(0, totalCount.value - 1)
                 }
