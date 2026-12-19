@@ -5,8 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAuthStore } from '@/store/auth'
 import { useWhatsAppStore } from '@/store/whatsapp'
 import MainLayout from '../MainLayout.vue'
+import { authApi } from '@/services/MainAPI/authApi'
 
-const harness = vi.hoisted(() => ({ route: {} as any, push: vi.fn(), on: vi.fn() }))
+const harness = vi.hoisted(() => ({ route: {} as any, push: vi.fn(), on: vi.fn(), activity: {} as { value: number } }))
 vi.mock('vue-router', () => ({
     useRoute: () => harness.route,
     useRouter: () => ({ push: harness.push }),
@@ -18,7 +19,8 @@ vi.mock('@/composables/useSignalR', async () => {
 })
 vi.mock('@/composables/useNetworkActivityManager', async () => {
     const { ref } = await import('vue')
-    return { useNetworkActivityManager: () => ({ isPageVisible: ref(true), isUserActive: ref(true) }) }
+    harness.activity = ref(Date.now())
+    return { useNetworkActivityManager: () => ({ isPageVisible: ref(true), isUserActive: ref(true), lastUserActivityAt: harness.activity }) }
 })
 vi.mock('@/utils/orderCatalogBootstrap', () => ({ bootstrapOrderCatalog: vi.fn() }))
 
@@ -59,6 +61,41 @@ describe('MainLayout route presentation', () => {
         const wrapper = shallowMount(MainLayout, { props: { noCard: false } })
         expect(wrapper.get('main').classes()).toContain('overflow-y-auto')
         expect(wrapper.find('.rounded-2xl').exists()).toBe(true)
+        wrapper.unmount()
+    })
+})
+
+describe('Administrative session activity', () => {
+    afterEach(() => {
+        vi.useRealTimers()
+        vi.restoreAllMocks()
+    })
+
+    it('reports actual activity with a trailing update and does not send idle heartbeats', async () => {
+        vi.useFakeTimers()
+        const pinia = createPinia()
+        harness.route = reactive({ path: '/orders', fullPath: '/orders', meta: {} })
+        const auth = useAuthStore(pinia)
+        auth.token = 'session'
+        auth.user = { id: 7, name: 'Admin', email: '', phone: '', active: true, role: 'Admin', branchId: 1, branchName: 'Centro' }
+        vi.spyOn(useWhatsAppStore(pinia), 'ensureStatus').mockResolvedValue(null)
+        const record = vi.spyOn(authApi, 'recordActivity').mockResolvedValue()
+        const wrapper = shallowMount(MainLayout, { global: { plugins: [pinia] } })
+
+        await vi.advanceTimersByTimeAsync(1000)
+        harness.activity.value = Date.now()
+        await nextTick()
+        await vi.advanceTimersByTimeAsync(1)
+        expect(record).toHaveBeenCalledTimes(1)
+
+        await vi.advanceTimersByTimeAsync(15_000)
+        harness.activity.value = Date.now()
+        await nextTick()
+        expect(record).toHaveBeenCalledTimes(1)
+        await vi.advanceTimersByTimeAsync(45_000)
+        expect(record).toHaveBeenCalledTimes(2)
+        await vi.advanceTimersByTimeAsync(120_000)
+        expect(record).toHaveBeenCalledTimes(2)
         wrapper.unmount()
     })
 })

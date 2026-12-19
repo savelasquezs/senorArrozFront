@@ -100,11 +100,83 @@ describe('authSession', () => {
         expect(redirectToLoginMock).not.toHaveBeenCalled()
     })
 
-    it('clears the session and redirects when refresh fails', async () => {
+    it.each([undefined, 429, 503])('preserves the session after a temporary refresh failure (%s)', async (status) => {
+        vi.resetModules()
+        const refreshClient = {
+            post: vi.fn().mockRejectedValue(status ? { response: { status } } : new Error('offline')),
+        }
+        axiosCreateMock.mockReturnValue(refreshClient)
+        const authSession = await import('@/services/auth/authSession')
+        authSession.persistSession(loginResponse)
+
+        expect(await authSession.refreshAccessToken()).toBeNull()
+        expect(authSession.getSessionSnapshot()).toEqual({
+            token: loginResponse.token, refreshToken: loginResponse.refreshToken, user,
+        })
+        expect(redirectToLoginMock).not.toHaveBeenCalled()
+        authSession.clearSession()
+    })
+
+    it('retries a transient refresh error without asking the user to sign in again', async () => {
+        vi.resetModules()
+        vi.useFakeTimers()
+        try {
+            const refreshClient = {
+                post: vi.fn().mockRejectedValueOnce({ response: { status: 503 } })
+                    .mockResolvedValue({ data: { token: 'renewed', refreshToken: 'renewed-refresh' } }),
+            }
+            axiosCreateMock.mockReturnValue(refreshClient)
+            const authSession = await import('@/services/auth/authSession')
+            const token = `header.${btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 600, session_id: 'current' }))}.signature`
+            authSession.persistSession({ ...loginResponse, token })
+
+            expect(await authSession.refreshAccessToken()).toBeNull()
+            await vi.advanceTimersByTimeAsync(30_000)
+            expect(authSession.getAccessToken()).toBe('renewed')
+            expect(authSession.getRefreshToken()).toBe('renewed-refresh')
+            expect(redirectToLoginMock).not.toHaveBeenCalled()
+            authSession.clearSession()
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('uses the newer token already refreshed by another tab for a request rejected with the stale token', async () => {
+        vi.resetModules()
+        const authSession = await import('@/services/auth/authSession')
+        const token = (jti: string) => `header.${btoa(JSON.stringify({ jti, session_id: 'current' }))}.signature`
+        authSession.persistSession({ ...loginResponse, token: token('new') })
+
+        expect(await authSession.refreshAccessToken(token('old'))).toBe(token('new'))
+        expect(axiosCreateMock).not.toHaveBeenCalled()
+    })
+
+    it('does not overwrite a newer login after an older refresh request fails', async () => {
+        vi.resetModules()
+        let rejectRefresh: (error: unknown) => void = () => {}
+        const refreshClient = {
+            post: vi.fn(() => new Promise((_resolve, reject) => { rejectRefresh = reject })),
+        }
+        axiosCreateMock.mockReturnValue(refreshClient)
+        const authSession = await import('@/services/auth/authSession')
+        authSession.persistSession(loginResponse)
+        const refresh = authSession.refreshAccessToken()
+        await vi.waitFor(() => expect(refreshClient.post).toHaveBeenCalled())
+        const newLogin = { ...loginResponse, token: 'other-session', refreshToken: 'other-refresh' }
+        authSession.persistSession(newLogin)
+        rejectRefresh({ response: { status: 401 } })
+
+        expect(await refresh).toBeNull()
+        expect(authSession.getAccessToken()).toBe(newLogin.token)
+        expect(authSession.getRefreshToken()).toBe(newLogin.refreshToken)
+        expect(redirectToLoginMock).not.toHaveBeenCalled()
+    })
+
+    it('clears the session and redirects when refresh is rejected by the API', async () => {
         vi.resetModules()
 
         const refreshClient = {
-            post: vi.fn().mockRejectedValue(new Error('401')),
+            post: vi.fn().mockRejectedValue({ response: { status: 401 } }),
         }
         axiosCreateMock.mockReturnValue(refreshClient)
 
