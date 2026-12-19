@@ -2,7 +2,6 @@
 import { BaseApi } from './baseApi';
 import type {
 	LoginCredentials,
-	LoginResponse,
 	LoginResult,
 	MfaChallenge,
 	MfaSettings,
@@ -71,13 +70,8 @@ class AuthApi extends BaseApi {
 		}
 	}
 
-	async refreshToken(refreshToken: string): Promise<LoginResponse> {
-		try {
-			const response = await this.api.post('/auth/refresh', { refreshToken }, { branchScope: 'none' });
-			return response.data;
-		} catch (error: any) {
-			throw this.handleError(error);
-		}
+	async recordActivity(): Promise<void> {
+		await this.api.post('/auth/activity', undefined, { branchScope: 'none' });
 	}
 
 	async changePassword(passwordData: ChangePasswordCredentials): Promise<void> {

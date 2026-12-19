@@ -121,14 +121,14 @@ describe('BaseApi interceptors', () => {
         new TestApi()
 
         const onResponseError = responseUseMock.mock.calls[0][1]
-        const originalRequest = { url: '/orders', headers: {} }
+        const originalRequest = { url: '/orders', headers: { Authorization: 'Bearer old-token' } }
 
         const response = await onResponseError({
             config: originalRequest,
             response: { status: 401 },
         })
 
-        expect(refreshAccessTokenMock).toHaveBeenCalledTimes(1)
+        expect(refreshAccessTokenMock).toHaveBeenCalledExactlyOnceWith('old-token')
         expect(originalRequest.headers.Authorization).toBe('Bearer new-token')
         expect(axiosInstanceMock).toHaveBeenCalledWith(originalRequest)
         expect(response).toEqual({ data: { ok: true } })

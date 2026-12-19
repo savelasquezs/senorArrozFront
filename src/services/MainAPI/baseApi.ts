@@ -111,7 +111,8 @@ export class BaseApi {
 
 				if (error.response?.status === 401 && originalRequest && !originalRequest._retry) {
 					originalRequest._retry = true;
-					const token = await refreshAccessToken();
+					const rejectedToken = String(originalRequest.headers?.Authorization ?? '').replace(/^Bearer /i, '');
+					const token = rejectedToken ? await refreshAccessToken(rejectedToken) : null;
 
 					if (token) {
 						originalRequest.headers = originalRequest.headers ?? {};

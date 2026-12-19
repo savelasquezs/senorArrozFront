@@ -16,6 +16,7 @@ import {
 	getRefreshToken,
 	getStoredUser,
 	persistSession,
+	refreshAccessToken as renewSession,
 	updateStoredUser,
 } from '@/services/auth/authSession';
 
@@ -23,7 +24,6 @@ export const useAuthStore = defineStore('auth', () => {
 	// State
 	const user = ref<User | null>(null);
 	const token = ref<string | null>(getAccessToken());
-	const refreshToken = ref<string | null>(getRefreshToken());
 	const isLoading = ref(false);
 	const error = ref<string | null>(null);
 
@@ -68,8 +68,9 @@ export const useAuthStore = defineStore('auth', () => {
 	const logout = async (): Promise<boolean> => {
 		error.value = null;
 		try {
-			if (refreshToken.value) {
-				await authApi.logout(refreshToken.value);
+			const currentRefreshToken = getRefreshToken();
+			if (currentRefreshToken) {
+				await authApi.logout(currentRefreshToken);
 			}
 		} catch (err: any) {
 			error.value = err.message || 'No se pudo verificar el cierre de sesión. Inténtalo de nuevo.';
@@ -80,25 +81,15 @@ export const useAuthStore = defineStore('auth', () => {
 	};
 
 	const refreshAccessToken = async (): Promise<boolean> => {
-		try {
-			if (!refreshToken.value) {
-				throw new Error('No refresh token available');
-			}
-
-			const response = await authApi.refreshToken(refreshToken.value);
-			setAuthData(response);
-			return true;
-		} catch (err) {
-			console.error('Token refresh failed:', err);
-			clearAuthData();
-			return false;
-		}
+		const renewed = await renewSession();
+		if (renewed) initializeAuth();
+		else if (!getAccessToken()) clearAuthData();
+		return !!renewed;
 	};
 
 	const setAuthData = ({ user: authenticatedUser, token: access, refreshToken: refresh, expiresAt }: LoginResponse): void => {
 		user.value = authenticatedUser;
 		token.value = access;
-		refreshToken.value = refresh;
 
 		persistSession({ user: authenticatedUser, token: access, refreshToken: refresh, expiresAt });
 	};
@@ -106,7 +97,6 @@ export const useAuthStore = defineStore('auth', () => {
 	const clearAuthData = (): void => {
 		user.value = null;
 		token.value = null;
-		refreshToken.value = null;
 		error.value = null;
 
 		clearSession();
@@ -166,7 +156,6 @@ export const useAuthStore = defineStore('auth', () => {
 
 		if (storedToken && storedUser) {
 			token.value = storedToken;
-			refreshToken.value = storedRefreshToken;
 			user.value = storedUser;
 			return;
 		}

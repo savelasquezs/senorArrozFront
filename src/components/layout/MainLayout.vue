@@ -52,6 +52,7 @@ import { RouterView, useRoute, useRouter } from 'vue-router';
 import { getRouteViewKey } from '@/utils/routeViewKey';
 import { mediaPreviewLabel } from '@/utils/whatsappInbox';
 import { useAuthStore } from '@/store/auth';
+import { authApi } from '@/services/MainAPI/authApi';
 import { useWhatsAppStore } from '@/store/whatsapp';
 import { useBranchContextStore } from '@/store/branchContext';
 import { bootstrapOrderCatalog } from '@/utils/orderCatalogBootstrap';
@@ -88,7 +89,24 @@ const { permission, requestPermission, notify } = useNotifications();
 const { playWhatsAppMessageSound } = useNotificationSound();
 const { on: onWhatsAppSignalR, off: offWhatsAppSignalR, connectionState: whatsAppConnectionState } = useSignalR(WHATSAPP_SIGNALR_HUB_URL);
 const { on: onOrdersSignalR, off: offOrdersSignalR } = useSignalR(ORDERS_SIGNALR_HUB_URL);
-const { isPageVisible, isUserActive } = useNetworkActivityManager();
+const { isPageVisible, isUserActive, lastUserActivityAt } = useNetworkActivityManager();
+
+const SESSION_ACTIVITY_INTERVAL_MS = 60_000;
+let sessionActivityTimer: number | undefined;
+let lastSessionActivitySentAt = 0;
+watch(lastUserActivityAt, () => {
+    if ((!authStore.isAdmin && !authStore.isSuperadmin) || sessionActivityTimer !== undefined) return;
+    const delay = Math.max(0, lastSessionActivitySentAt + SESSION_ACTIVITY_INTERVAL_MS - Date.now());
+    sessionActivityTimer = window.setTimeout(() => {
+        sessionActivityTimer = undefined;
+        if (!authStore.isAuthenticated || Date.now() - lastUserActivityAt.value > SESSION_ACTIVITY_INTERVAL_MS) return;
+        lastSessionActivitySentAt = Date.now();
+        void authApi.recordActivity().catch(() => {});
+    }, delay);
+});
+onBeforeUnmount(() => {
+    if (sessionActivityTimer !== undefined) window.clearTimeout(sessionActivityTimer);
+});
 
 const sidebarOpen = ref(false);
 const contentElement = ref<HTMLElement>();

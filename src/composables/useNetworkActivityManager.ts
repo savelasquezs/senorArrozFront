@@ -23,8 +23,8 @@ function updateOnline() {
 
 function markUserActivity() {
   const now = Date.now()
-  activityClock.value = now
   if (now < lastUserActivityAt.value || now - lastUserActivityAt.value >= ACTIVITY_THROTTLE_MS) {
+    activityClock.value = now
     lastUserActivityAt.value = now
   }
 }
@@ -35,6 +35,8 @@ function attachListeners() {
   window.addEventListener('online', updateOnline)
   window.addEventListener('offline', updateOnline)
   window.addEventListener('pointerdown', markUserActivity, { passive: true })
+  window.addEventListener('pointermove', markUserActivity, { passive: true })
+  window.addEventListener('wheel', markUserActivity, { passive: true })
   window.addEventListener('keydown', markUserActivity)
   window.addEventListener('touchstart', markUserActivity, { passive: true })
   window.addEventListener('focus', markUserActivity)
@@ -49,6 +51,8 @@ function detachListeners() {
   window.removeEventListener('online', updateOnline)
   window.removeEventListener('offline', updateOnline)
   window.removeEventListener('pointerdown', markUserActivity)
+  window.removeEventListener('pointermove', markUserActivity)
+  window.removeEventListener('wheel', markUserActivity)
   window.removeEventListener('keydown', markUserActivity)
   window.removeEventListener('touchstart', markUserActivity)
   window.removeEventListener('focus', markUserActivity)
