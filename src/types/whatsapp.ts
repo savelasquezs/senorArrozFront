@@ -312,7 +312,7 @@ export interface WhatsAppRecentDeliveryRoute {
   id: number
   isCurrent: boolean
   at: string
-  orders: { orderId: number; stopSequence: number; status: OrderStatus }[]
+  orders: { orderId: number; stopSequence: number; status: OrderStatus; at?: string | null }[]
 }
 
 export interface WhatsAppConversation {
