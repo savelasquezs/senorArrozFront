@@ -7,6 +7,8 @@ const apiMocks = vi.hoisted(() => ({
     fetchDetail: vi.fn(),
     fetchAssignedOrders: vi.fn(),
     getDailyOverview: vi.fn(),
+    createAdvance: vi.fn(),
+    updateAdvance: vi.fn(),
     getDaySummary: vi.fn(),
     getLastLocation: vi.fn(),
     getMap: vi.fn(),
@@ -69,6 +71,8 @@ vi.mock('@/services/MainAPI/orderApi', () => ({
 vi.mock('@/services/MainAPI/deliverymanApi', () => ({
     deliverymanApi: {
         getDailyOverview: apiMocks.getDailyOverview,
+        createAdvance: apiMocks.createAdvance,
+        updateAdvance: apiMocks.updateAdvance,
         getDaySummary: apiMocks.getDaySummary,
         getLastLocation: apiMocks.getLastLocation,
         getMap: apiMocks.getMap,
@@ -160,6 +164,8 @@ describe('DeliverymenManagementView focused order navigation', () => {
             recordedAt: '2026-07-24T15:05:00.000Z',
             deliveryRouteId: 30,
         })
+        apiMocks.createAdvance.mockReset()
+        apiMocks.updateAdvance.mockReset()
         routerMocks.replace.mockReset()
         routerMocks.push.mockReset()
         scrollIntoView.mockReset()
@@ -216,6 +222,66 @@ describe('DeliverymenManagementView focused order navigation', () => {
         expect(wrapper.get('[data-test="delivery-map"]').attributes('data-focus')).toBeUndefined()
 
         wrapper.unmount()
+    })
+
+    it.each(['create', 'update'] as const)('ignora envíos concurrentes de abonos (%s) y permite reintentar tras error', async (mode) => {
+        const wrapper = mount(DeliverymenManagementView, {
+            global: {
+                stubs: {
+                    MainLayout: { template: '<main><slot /></main>' },
+                    BaseDatePicker: true,
+                    BaseButton: true,
+                    DeliverymanCard: true,
+                    AdvancesTable: true,
+                    AdvanceForm: true,
+                    DeliverymanDetailModal: true,
+                    LiquidationWizardModal: true,
+                    LiquidationConfirmModal: true,
+                    DeliverymanOrdersModal: true,
+                    AsyncComponentWrapper: true,
+                    DeliveryMap: true,
+                },
+            },
+        })
+        try {
+            await flushPromises()
+            const table = wrapper.findComponent({ name: 'AdvancesTable' })
+            const form = wrapper.findComponent({ name: 'AdvanceForm' })
+            const mutation = mode === 'create' ? apiMocks.createAdvance : apiMocks.updateAdvance
+            const other = mode === 'create' ? apiMocks.updateAdvance : apiMocks.createAdvance
+            const data = { deliverymanId: 8, amount: 10000, notes: 'fixture' }
+            if (mode === 'create') table.vm.$emit('create-advance')
+            else table.vm.$emit('edit-advance', { id: 91, ...data })
+            await flushPromises()
+            let rejectPending!: (reason: Error) => void
+            mutation.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+                rejectPending = reject
+            }))
+            mutation.mockResolvedValue({ id: 91, ...data })
+            const baseline = apiMocks.getDailyOverview.mock.calls.length
+            form.vm.$emit('submit', data)
+            form.vm.$emit('submit', data)
+            expect(mutation).toHaveBeenCalledTimes(1)
+            expect(other).not.toHaveBeenCalled()
+            await flushPromises()
+            expect(form.props('loading')).toBe(true)
+            form.vm.$emit('submit', data)
+            expect(mutation).toHaveBeenCalledTimes(1)
+            rejectPending(new Error('fixture failure'))
+            await flushPromises()
+            expect(form.props('loading')).toBe(false)
+            expect(form.props('isOpen')).toBe(true)
+            expect(apiMocks.getDailyOverview).toHaveBeenCalledTimes(baseline)
+            form.vm.$emit('submit', data)
+            await flushPromises()
+            expect(mutation).toHaveBeenCalledTimes(2)
+            expect(other).not.toHaveBeenCalled()
+            expect(form.props('loading')).toBe(false)
+            expect(form.props('isOpen')).toBe(false)
+            expect(apiMocks.getDailyOverview).toHaveBeenCalledTimes(baseline + 1)
+        } finally {
+            wrapper.unmount()
+        }
     })
 
     it('refresca el detalle y la tabla de abonos después de crear un gasto', async () => {
