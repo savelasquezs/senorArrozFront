@@ -14,10 +14,10 @@
         :key="route.meta.requiresAuth ? `${authStore.user?.id}:${authStore.userRole}:${branchContext.revision}` : route.path"
       />
     </router-view>
-    <DialogHost />
-    <InvoiceActivity />
+    <DialogHost v-if="!privateCase" />
+    <InvoiceActivity v-if="!privateCase" />
     <Teleport to="body">
-      <div v-if="toasts.length" class="pointer-events-none fixed inset-x-3 top-3 z-[13000] flex max-h-[calc(100dvh-1.5rem)] flex-col gap-2 overflow-y-auto sm:left-auto sm:w-96">
+      <div v-if="!privateCase && toasts.length" class="pointer-events-none fixed inset-x-3 top-3 z-[13000] flex max-h-[calc(100dvh-1.5rem)] flex-col gap-2 overflow-y-auto sm:left-auto sm:w-96">
         <Toast v-for="toast in toasts" :key="toast.id" :toast="toast" @close="removeToast(toast.id)" />
       </div>
     </Teleport>
@@ -36,6 +36,10 @@ import { useToast } from '@/composables/useToast'
 import { CHUNK_RECOVERY_EVENT } from '@/utils/chunkRecovery'
 import { safeReturnPath } from '@/helpers/employeeAccountAccess'
 
+import { computed as derive } from 'vue'
+import { useRoute as currentRoute } from 'vue-router'
+const routeInfo = currentRoute()
+const privateCase = derive(() => routeInfo.name === 'PrivateDeliveryCase')
 const authStore = useAuthStore()
 const branchContext = useBranchContextStore()
 const { toasts, removeToast } = useToast()
@@ -54,7 +58,7 @@ function retryNavigation() { if (online.value && recoveryTarget.value) window.lo
 
 onMounted(() => {
   // Initialize authentication state on app load
-  authStore.initializeAuth()
+  if (location.pathname !== '/mi-caso') authStore.initializeAuth()
   window.addEventListener(CHUNK_RECOVERY_EVENT, offerRecovery)
   window.addEventListener('online', updateOnline)
   window.addEventListener('offline', updateOnline)

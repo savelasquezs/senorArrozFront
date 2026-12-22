@@ -139,6 +139,7 @@
           <div class="flex flex-wrap gap-2">
             <BaseBadge variant="warning">{{ incidentTypeLabel(detail.incidentType) }}</BaseBadge>
             <BaseBadge v-if="detail.incidentType === 'stay'" variant="info">{{ classificationLabel(detail.automaticClassification) }}</BaseBadge>
+            <span v-if="dispatchLabel" class="text-xs font-medium text-slate-600">{{ dispatchLabel }}</span>
             <BaseBadge :variant="reviewVariant(reviewForm.reviewStatus)">{{ reviewStatusLabel(reviewForm.reviewStatus) }}</BaseBadge>
           </div>
         </div>
@@ -365,6 +366,19 @@ const fromDate = ref(defaultBusinessCalendar.formatYmd(defaultBusinessCalendar.a
 const detailOpen = ref(false)
 const detailLoading = ref(false)
 const detail = ref<DeliveryTrackingIncidentDetail | null>(null)
+const dispatchLabel = ref('')
+const states: Record<string,string> = { pending: 'En cola', sending: 'Enviando', accepted: 'Aceptado por WhatsApp', delivered: 'Entregado', failed: 'Envío fallido', unverified: 'Falta verificar el número o el remitente', uncertain: 'Entrega sin confirmar', revoked: 'Revocado' }
+watch(() => detail.value, async (current, _, cleanup) => {
+  dispatchLabel.value = ''
+  if (current?.reviewStatus !== 'referred_to_disciplinary_process') return
+  const request = new AbortController()
+  cleanup(() => request.abort())
+  try {
+    const info = await deliveryTrackingIncidentsApi.get<{state:string,expiresAt:string,retracted:boolean}>(`/delivery-tracking-incidents/${current.id}/dispatch`, {signal:request.signal})
+    if (!request.signal.aborted) dispatchLabel.value = info.retracted ? 'Acceso retirado' : Date.parse(info.expiresAt) <= Date.now() ? 'Acceso vencido' :
+      `${states[info.state] ?? 'Pendiente'} · Vence ${new Date(info.expiresAt).toLocaleString('es-CO', {timeZone:'America/Bogota'})}`
+  } catch { if (!request.signal.aborted) dispatchLabel.value = 'Sin confirmación de envío' }
+})
 const saving = ref(false)
 const mapMode = ref<'playback' | 'evidence'>('playback')
 const contextFrom = ref('')
@@ -739,6 +753,7 @@ async function saveReview() {
       }
     }
     detail.value = saved
+    window.dispatchEvent(new Event('delivery-review-saved'))
     hydrateReviewForm(saved)
     detailOpen.value = false
     toast.success('Revisión guardada', 5000)

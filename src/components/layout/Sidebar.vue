@@ -14,8 +14,8 @@
         <EmployeeLeaveNavigation v-if="authStore.user && !isTerminalAccount(authStore.user)" @navigate="emit('close')" />
         <template v-for="item in navigationItems" :key="item.name">
           <div v-if="hasPermission(item.roles, item) && item.children?.length" class="space-y-1">
-            <button type="button" :class="[navItemActive(item) ? 'bg-emerald-600 text-white hover:bg-emerald-700' : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100', 'group flex w-full items-center px-3 py-2 text-sm font-medium rounded-xl transition-colors gap-3']" @click="toggleNavGroup(item.name)"><component :is="item.icon" class="h-4 w-4 flex-shrink-0" /><span class="text-sm flex-1 text-left">{{ item.name }}</span><ChevronDownIcon v-if="expandedGroups[item.name]" class="h-4 w-4" /><ChevronRightIcon v-else class="h-4 w-4" /></button>
-            <div v-if="expandedGroups[item.name]" class="ml-6 space-y-1"><router-link v-for="child in visibleChildren(item)" :key="child.name" :to="child.to" :class="[navChildActive(child) ? 'bg-emerald-50 text-emerald-700' : 'text-gray-500 hover:bg-gray-100 hover:text-gray-900', 'block rounded-lg px-3 py-1.5 text-sm transition-colors']" @click="emit('close')">{{ child.name }}</router-link></div>
+            <button type="button" :class="[navItemActive(item) ? 'bg-emerald-600 text-white hover:bg-emerald-700' : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100', 'group flex w-full items-center px-3 py-2 text-sm font-medium rounded-xl transition-colors gap-3']" @click="toggleNavGroup(item.name)"><component :is="item.icon" class="h-4 w-4 flex-shrink-0" /><span class="text-sm flex-1 text-left">{{ item.name }}</span><span v-if="item.name === 'Gestión Domiciliarios' && pendingCases && !expandedGroups[item.name]" class="rounded-full bg-amber-100 px-2 text-xs font-bold text-amber-900" title="Casos pendientes de revisión">{{ pendingCases }}</span><ChevronDownIcon v-if="expandedGroups[item.name]" class="h-4 w-4" /><ChevronRightIcon v-else class="h-4 w-4" /></button>
+            <div v-if="expandedGroups[item.name]" class="ml-6 space-y-1"><router-link v-for="child in visibleChildren(item)" :key="child.name" :to="child.to" :class="[navChildActive(child) ? 'bg-emerald-50 text-emerald-700' : 'text-gray-500 hover:bg-gray-100 hover:text-gray-900', 'block rounded-lg px-3 py-1.5 text-sm transition-colors']" @click="emit('close')">{{ child.name }} <span v-if="child.to === '/delivery-incidents' && pendingCases" class="ml-1 rounded-full bg-amber-100 px-2 text-xs font-bold text-amber-900" title="Casos pendientes de revisión">{{ pendingCases }}</span></router-link></div>
           </div>
           <router-link v-else-if="hasPermission(item.roles, item)" :to="item.to" :class="[navItemActive(item) ? 'bg-emerald-600 text-white hover:bg-emerald-700' : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100', 'group flex items-center px-3 py-2 text-sm font-medium rounded-xl transition-colors gap-3']" @click="emit('close')">
             <component :is="item.icon" class="h-4 w-4 flex-shrink-0" /><span class="text-sm flex-1">{{ item.name }}</span><span v-if="item.requiresWhatsApp && whatsappStore.unreadTotal > 0" class="min-w-5 rounded-full bg-red-600 px-1.5 py-0.5 text-center text-[10px] font-semibold leading-none text-white" title="Conversaciones sin leer">{{ unreadBadgeText }}</span>
@@ -35,6 +35,7 @@ import { useBranchContextStore } from '@/store/branchContext';
 import { integrationApi } from '@/services/MainAPI/integrationApi';
 import type { RappiConnection } from '@/types/integrations';
 import DeliverymanBranchSidebarBlock from '@/components/delivery/DeliverymanBranchSidebarBlock.vue';
+import { deliveryTrackingIncidentsApi } from '@/services/MainAPI/deliveryTrackingIncidentsApi';
 import EmployeeLeaveNavigation from './EmployeeLeaveNavigation.vue';
 import { accountCanVisit, isTerminalAccount } from '@/helpers/employeeAccountAccess';
 import { HomeIcon, UsersIcon, CubeIcon, CurrencyDollarIcon, CogIcon, TruckIcon, UserIcon, ShieldCheckIcon, BriefcaseIcon, ShoppingBagIcon, BanknotesIcon, ClipboardDocumentListIcon, ClockIcon, DocumentTextIcon, ChatBubbleLeftRightIcon, ChevronDownIcon, ChevronRightIcon } from '@heroicons/vue/24/outline';
@@ -133,14 +134,39 @@ async function loadIntegrationStatus() {
   try { const result = await integrationApi.getOperationalStatus(id); rappiConnection.value = result.data.rappi ?? null; rappiPending.value = result.data.pending; }
   catch { rappiConnection.value = null; rappiPending.value = 0; }
 }
+const pendingCases = ref(0);
+let countRequest: AbortController | undefined;
+async function loadCases() {
+  countRequest?.abort();
+  const branchId = authStore.isSuperadmin ? branchContext.selectedBranchId : authStore.user?.branchId;
+  if (import.meta.env.VITE_DELIVERY_PENDING_COUNT === 'false' || !authStore.isAuthenticated || !branchId || !admins.includes(authStore.userRole || '')) {
+    pendingCases.value = 0;
+    return;
+  }
+  const request = new AbortController();
+  countRequest = request;
+  try {
+    const result = await deliveryTrackingIncidentsApi.get<{count:number}>('/delivery-tracking-incidents/pending-count', {params:{branchId}, signal:request.signal});
+    if (!request.signal.aborted) pendingCases.value = result.count;
+  } catch { /* conservar el último conteo de la misma sucursal */ }
+}
+watch(() => [authStore.user?.id, authStore.userRole, branchContext.revision], () => {
+  pendingCases.value = 0;
+  void loadCases();
+}, { immediate:true });
 let integrationTimer: ReturnType<typeof setInterval> | undefined;
 onMounted(() => {
+  window.addEventListener('delivery-review-saved', loadCases);
   loadWhatsAppStatus(); void loadIntegrationStatus();
   integrationTimer = setInterval(() => {
-    if (document.visibilityState !== 'hidden' && navigator.onLine) void loadIntegrationStatus();
+    if (document.visibilityState !== 'hidden' && navigator.onLine) { void loadIntegrationStatus(); void loadCases(); }
   }, 60_000);
 });
-onBeforeUnmount(() => clearInterval(integrationTimer));
+onBeforeUnmount(() => {
+  countRequest?.abort();
+  window.removeEventListener('delivery-review-saved', loadCases);
+  clearInterval(integrationTimer);
+});
 watch(() => authStore.isAuthenticated, loadWhatsAppStatus);
 watch(() => [authStore.isAuthenticated, branchContext.revision], () => void loadIntegrationStatus());
 watch(() => route.path, path => {
