@@ -16,6 +16,7 @@ function page(path: string, name: string, component: RouteRecordSingleView['comp
   } };
 }
 const routes: RouteRecordRaw[] = [
+  page('/mi-caso', 'PrivateDeliveryCase', () => import('@/views/PrivateDeliveryCase.vue'), 'Mi recorrido', undefined, false),
   page('/settings/electronic-invoicing', 'BusinessInvoicing', () => import('@/views/BusinessInvoicing.vue'), 'Facturación electrónica', ['Superadmin']),
   { path: '/', redirect: '/login' },
   page('/login', 'Login', Login, 'Iniciar Sesión', undefined, false),
@@ -64,6 +65,10 @@ const router = createRouter({ history: createWebHistory(), routes: [
 });
 let accountRefresh: Promise<boolean> | undefined;
 router.beforeEach(async (to, _from, next) => {
+  if (to.name === 'PrivateDeliveryCase') {
+    document.title = 'Mi recorrido · Señor Arroz'
+    return next()
+  }
   const auth = useAuthStore(), branches = useBranchContextStore();
   if (!auth.isAuthenticated && hasAccessToken()) auth.initializeAuth();
   document.title = to.meta.title ? `${to.meta.title} - Señor Arroz` : 'Señor Arroz';

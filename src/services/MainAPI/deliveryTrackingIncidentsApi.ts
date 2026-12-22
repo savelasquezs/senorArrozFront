@@ -189,7 +189,15 @@ export interface DeliveryPlaybackEvent {
   workSessionId: number
 }
 
+export interface TrackingCoverage {
+  percent: number
+  lastPoint: string | null
+  gaps: {from:string, to:string}[]
+}
+
 export interface DeliveryPlaybackDeliveryman {
+  coverage?: TrackingCoverage
+  routes?: { id:number, deliverySeconds:number|null, returnSeconds:number|null, durationSeconds:number|null, targetSeconds:number|null, coverage:TrackingCoverage }[]
   deliverymanId: number
   deliverymanName: string
   branchId: number

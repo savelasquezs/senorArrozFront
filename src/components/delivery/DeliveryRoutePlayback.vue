@@ -1,10 +1,30 @@
 <template>
   <div class="space-y-3">
+    <div v-for="driver in data.deliverymen" :key="driver.deliverymanId" class="space-y-1 text-sm">
+      <template v-if="driver.coverage">
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <strong>{{ driver.deliverymanName }}</strong>
+          <span class="font-semibold text-emerald-700">{{ driver.coverage.percent }}% del intervalo con señal</span>
+          <span v-if="driver.coverage.lastPoint" class="text-xs text-slate-600">Último punto {{ formatDateTime(driver.coverage.lastPoint) }}</span>
+        </div>
+        <details v-if="driver.coverage.gaps.length" class="rounded-lg bg-amber-50 px-3 py-2 text-amber-900">
+          <summary class="cursor-pointer">{{ driver.coverage.gaps.length }} tramo(s) sin datos · No se puede confirmar movimiento ni permanencia</summary>
+          <p v-for="gap in driver.coverage.gaps" :key="gap.from" class="text-xs">{{ formatClock(time(gap.from)) }} – {{ formatClock(time(gap.to)) }} · {{ formatDuration(time(gap.to)-time(gap.from)) }}</p>
+        </details>
+        <div v-for="r in driver.routes" :key="r.id" class="flex flex-wrap gap-x-3 rounded-lg bg-slate-50 p-2 text-xs text-slate-700">
+          <b>Ruta #{{ r.id }} · GPS {{ r.coverage.percent }}%</b>
+          <span>{{ r.deliverySeconds == null ? 'Salida o entrega sin confirmar' : 'Hasta última entrega ' + formatStayDuration(r.deliverySeconds) }}</span>
+          <span>Regreso {{ r.returnSeconds == null ? 'sin confirmar' : formatStayDuration(r.returnSeconds) }}</span>
+          <span v-if="r.durationSeconds != null && r.targetSeconds != null && r.durationSeconds > r.targetSeconds" class="font-semibold text-amber-800">Demora total {{ formatStayDuration(r.durationSeconds - r.targetSeconds) }}</span>
+          <span v-else-if="!r.targetSeconds">Sin tiempo estimado</span>
+        </div>
+      </template>
+    </div>
     <div v-if="error" class="flex h-72 items-center justify-center rounded-xl border border-amber-200 bg-amber-50 px-6 text-center text-sm text-amber-800">
       {{ error }}
     </div>
     <div v-else class="relative">
-      <div ref="mapContainer" class="h-[460px] w-full rounded-xl border border-gray-200" />
+      <div ref="mapContainer" class="h-[min(460px,52dvh)] w-full rounded-xl border border-gray-200" />
       <BaseLoading v-if="initializing" text="Inicializando Google Maps..." class="absolute inset-0 rounded-xl bg-white/80" />
       <button type="button" class="absolute right-3 top-3 rounded-lg bg-white px-3 py-2 text-xs font-semibold shadow" @click="enableFollow">
         {{ engine.followEnabled.value ? 'Siguiendo recorrido' : 'Seguir recorrido' }}
@@ -34,7 +54,7 @@
       </div>
     </div>
 
-    <div class="flex flex-wrap gap-2">
+    <div v-if="!privateView" class="flex flex-wrap gap-2">
       <button
         v-for="(deliveryman, index) in data.deliverymen"
         :key="deliveryman.deliverymanId"
@@ -76,6 +96,7 @@ import {
 } from '@/composables/useDeliveryRoutePlayback'
 
 const props = defineProps<{
+  privateView?: boolean
   data: DeliveryPlaybackResponse
   incidentStart?: number | null
   incidentEnd?: number | null
@@ -137,6 +158,7 @@ const incidentBandStyle = computed(() => ({
 }))
 const formatDateTime = (value: string) => new Date(value).toLocaleString('es-CO', { timeZone: 'America/Bogota' })
 const popup = (deliveryman: DeliveryPlaybackDeliveryman, point: DeliveryPlaybackPoint) =>
+  props.privateView ? formatDateTime(point.recordedAt) :
   `<div style="max-width:260px;font-size:12px"><b>${escapeMapHtml(deliveryman.deliverymanName)}</b><br>${formatDateTime(point.recordedAt)}<br>${point.latitude.toFixed(6)}, ${point.longitude.toFixed(6)}<br>Precisión: ${point.accuracyMeters == null ? 'sin dato' : `${Math.round(point.accuracyMeters)} m`} · Batería: ${point.batteryLevelPercent == null ? 'sin dato' : `${point.batteryLevelPercent}%`}<br>GPS: ${point.gpsEnabled === false ? 'apagado' : 'activo'} · Internet: ${point.internetAvailable === false ? 'no' : 'sí'}<br>Modo: ${escapeMapHtml(point.trackingMode || 'sin dato')}<br>Sincronización: ${point.syncedAt ? formatDateTime(point.syncedAt) : 'sin dato'}${point.syncedAt && time(point.syncedAt) - time(point.recordedAt) > 60000 ? '<br><b>Enviado offline</b>' : ''}<br>Ruta: ${point.deliveryRouteId ?? '—'} · Jornada: ${point.workSessionId ?? '—'}</div>`
 
 function formatDuration(milliseconds: number) {
@@ -300,25 +322,28 @@ function createEvidenceHalo(point: DeliveryPlaybackPoint) {
   })
 }
 
+const gapStarts = computed(() => new Set(props.data.deliverymen.flatMap(d =>
+  (d.coverage?.gaps ?? []).map(g => d.deliverymanId + '/' + time(g.from)))))
+function missing(d: DeliveryPlaybackDeliveryman, a: DeliveryPlaybackPoint, b: DeliveryPlaybackPoint, threshold:number) {
+  return a.workSessionId !== b.workSessionId || gapStarts.value.has(d.deliverymanId + '/' + time(a.recordedAt))
+    || hasTechnicalGap(a,b,d.events,threshold)
+}
+
 function syncRouteLines(
   state: DeliverymanMapState,
   deliveryman: DeliveryPlaybackDeliveryman,
   occurred: DeliveryPlaybackPoint[],
   color: string,
 ) {
-  const threshold = getGapThreshold(deliveryman)
+  const threshold = deliveryman.coverage ? Infinity : getGapThreshold(deliveryman)
   const segments: Array<{ path: google.maps.LatLngLiteral[]; gap: boolean }> = []
   let current: google.maps.LatLngLiteral[] = []
 
   occurred.forEach((point, index) => {
     const position = { lat: point.latitude, lng: point.longitude }
     const previous = occurred[index - 1]
-    if (previous && hasTechnicalGap(previous, point, deliveryman.events, threshold)) {
+    if (previous && missing(deliveryman, previous, point, threshold)) {
       if (current.length > 1) segments.push({ path: current, gap: false })
-      segments.push({
-        path: [{ lat: previous.latitude, lng: previous.longitude }, position],
-        gap: true,
-      })
       current = [position]
     } else {
       current.push(position)
@@ -571,8 +596,15 @@ function updateActiveMarker(
   }
   const last = deliveryman.points[count - 1]!
   const next = deliveryman.points[count]
-  const threshold = getGapThreshold(deliveryman)
-  const position = next && !hasTechnicalGap(last, next, deliveryman.events, threshold)
+  const threshold = deliveryman.coverage ? Infinity : getGapThreshold(deliveryman)
+  const inGap = next ? missing(deliveryman, last, next, threshold)
+    : gapStarts.value.has(deliveryman.deliverymanId + '/' + time(last.recordedAt))
+  if (now > time(last.recordedAt) && inGap) {
+    state.activeMarker?.setMap(null)
+    state.activePoint = null
+    return
+  }
+  const position = next && !inGap
     ? interpolate(last, next, now)
     : { lat: last.latitude, lng: last.longitude }
   state.activePoint = last
@@ -689,7 +721,7 @@ async function initialize() {
         if (!cameraMovingProgrammatically) engine.followEnabled.value = false
       }),
     ]
-    if (props.data.deliverymen.some(item => item.stays.some(stay => stay.isActive)))
+    if (props.privateView || props.data.deliverymen.some(item => item.stays.some(stay => stay.isActive)))
       engine.goToEnd()
     centerOnRouteStart()
     render()
