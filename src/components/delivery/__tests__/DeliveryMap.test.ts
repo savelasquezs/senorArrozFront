@@ -17,6 +17,8 @@ const advancedMarkerInstances = vi.hoisted(() => [] as AdvancedMarkerMock[])
 
 class GoogleMapMock {
     fitBounds = cameraSpies.fitBounds
+    panTo = cameraSpies.setCenter
+    getZoom = () => 12
     setCenter = cameraSpies.setCenter
     setZoom = cameraSpies.setZoom
 
@@ -121,6 +123,37 @@ describe('DeliveryMap', () => {
                 },
             },
         })
+    })
+
+    it('centra al tocar el nombre y actualiza precisión y antigüedad sin reconstruir el marcador', async () => {
+        vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+        const fix = { lat: 6.2, lng: -75.6, updatedAt: new Date(), name: 'Ana', accuracyMeters: 7.4 }
+        const wrapper = mount(DeliveryMap, {
+            props: { orders: [], deliverymanLocations: { 8: fix } },
+            global: { stubs: { BaseButton: true } },
+        })
+        try {
+            await flushPromises()
+            const chip = wrapper.get('button[title^="Centrar"]')
+            expect(chip.text()).toContain('±8 m')
+            expect(chip.text()).toContain('Ahora mismo')
+            await chip.trigger('click')
+            expect(cameraSpies.setCenter).toHaveBeenCalledWith({ lat: 6.2, lng: -75.6 })
+            expect(cameraSpies.setZoom).toHaveBeenLastCalledWith(16)
+            const initial = advancedMarkerInstances.length
+            const marker = advancedMarkerInstances.find(m => m.content?.classList.contains('dm-marker-root'))
+            await vi.advanceTimersByTimeAsync(30000)
+            expect(chip.text()).toContain('Hace 30s')
+            expect(chip.classes()).toContain('bg-gray-100')
+            await wrapper.setProps({ deliverymanLocations: { 8: { ...fix, lat: 6.3, accuracyMeters: 4, updatedAt: new Date() } } })
+            expect(advancedMarkerInstances).toHaveLength(initial)
+            expect(marker?.position).toEqual({ lat: 6.3, lng: -75.6 })
+            expect(chip.text()).toContain('±4 m')
+            expect(chip.classes()).toContain('bg-emerald-50')
+        } finally {
+            wrapper.unmount()
+            vi.useRealTimers()
+        }
     })
 
     it('conserva la cámara cuando se actualizan los pedidos', async () => {

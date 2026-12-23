@@ -1,6 +1,6 @@
 <template>
     <div class="w-full" :class="{ 'delivery-tracking-map': trackFocusedOrder }">
-        <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 mb-2">
+        <div class="flex flex-wrap items-center gap-2 mb-2">
             <BaseButton class="w-full sm:w-auto" size="sm" variant="outline" @click="openInGoogleMaps"
                 :disabled="trackFocusedOrder ? !trackingHasDestination : orders.length === 0">
                 Abrir en Google Maps
@@ -8,17 +8,19 @@
 
             <!-- Indicadores de conductores -->
             <template v-if="!trackFocusedOrder && deliverymanLocations && totalDriverCount > 0">
-                <div v-for="(loc, driverId) in deliverymanLocations" :key="driverId"
-                    class="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border"
-                    :class="Date.now() - loc.updatedAt.getTime() < 30_000
+                <button v-for="(loc, driverId) in deliverymanLocations" :key="driverId" type="button"
+                    @click="focusDriver(loc)" :title="'Centrar mapa · ' + loc.updatedAt.toLocaleTimeString('es-CO')"
+                    class="flex min-h-10 items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border hover:shadow-sm focus-visible:ring-2 focus-visible:ring-emerald-600"
+                    :class="isFresh(loc)
                         ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                         : 'bg-gray-100 text-gray-500 border-gray-200'">
                     <span class="w-2 h-2 rounded-full"
-                        :class="Date.now() - loc.updatedAt.getTime() < 30_000
+                        :class="isFresh(loc)
                             ? 'bg-emerald-500 animate-pulse' : 'bg-gray-400'"></span>
                     <span class="font-semibold">{{ loc.name ?? `#${driverId}` }}</span>
-                    <span>· {{ lastUpdatedLabelFor(loc) }}</span>
-                </div>
+                    <span>{{ lastUpdatedLabelFor(loc) }}</span>
+                    <span v-if="loc.accuracyMeters != null">±{{ Math.ceil(loc.accuracyMeters) }} m</span>
+                </button>
             </template>
         </div>
 
@@ -103,6 +105,7 @@ export interface DriverLocation {
     lat: number
     lng: number
     updatedAt: Date
+    accuracyMeters?: number
     name?: string
     /** Ruta activa del domiciliario (API / SignalR); null si no aplica. */
     deliveryRouteId?: number | null
@@ -153,6 +156,16 @@ let _clockInterval: ReturnType<typeof setInterval> | null = null
 const totalDriverCount = computed(() =>
     props.deliverymanLocations ? Object.keys(props.deliverymanLocations).length : 0
 )
+
+function focusDriver(loc: DriverLocation) {
+    if (!map) return
+    map.panTo({ lat: loc.lat, lng: loc.lng })
+    if ((map.getZoom() ?? 0) < 16) map.setZoom(16)
+}
+
+function isFresh(loc: DriverLocation) {
+    return nowSeconds.value - Math.floor(loc.updatedAt.getTime() / 1000) < 30
+}
 
 function lastUpdatedLabelFor(loc: DriverLocation): string {
     void nowSeconds.value
@@ -274,12 +287,12 @@ function fitMapToDriverLocations(locs: Record<number, DriverLocation>) {
 
 watch(
     () => props.deliverymanLocations,
-    (locs) => {
+    (locs, previous) => {
         if (!map) return
         const sid = selectedDriverId.value
         if (sid != null && (!locs || !locs[sid])) closeDriverPanel()
         const n = locs ? Object.keys(locs).length : 0
-        updateDriverMarkers(locs)
+        updateDriverMarkers(locs, previous === locs ? undefined : previous)
         if (props.trackFocusedOrder) {
             void tryFocusOrder()
         } else if (props.orders.length === 0 && n > 0 && prevDriverLocationCount === 0) {
@@ -302,7 +315,7 @@ watch(
 function syncDriverPinDom(root: HTMLElement, driverId: number, loc: DriverLocation) {
     const title = driverMarkerStableTitle(driverId, loc)
     root.title = title
-    const isConnected = Date.now() - loc.updatedAt.getTime() < 30_000
+    const isConnected = isFresh(loc)
     const fill = isConnected ? '#7c3aed' : '#9ca3af'
     const icon = root.querySelector('.dm-marker-icon') as HTMLElement | null
     if (icon) icon.style.background = fill
@@ -326,7 +339,7 @@ function syncDriverPinDom(root: HTMLElement, driverId: number, loc: DriverLocati
 
 function createDriverPinRoot(driverId: number, loc: DriverLocation): HTMLElement {
     const title = driverMarkerStableTitle(driverId, loc)
-    const isConnected = Date.now() - loc.updatedAt.getTime() < 30_000
+    const isConnected = isFresh(loc)
     const fill = isConnected ? '#7c3aed' : '#9ca3af'
 
     const root = document.createElement('div')
@@ -375,7 +388,7 @@ function createDriverPinRoot(driverId: number, loc: DriverLocation): HTMLElement
     return root
 }
 
-function updateDriverMarkers(locs: Record<number, DriverLocation> | undefined) {
+function updateDriverMarkers(locs: Record<number, DriverLocation> | undefined, previous?: Record<number, DriverLocation>) {
     if (!map) return
     const currentIds = new Set(Object.keys(locs ?? {}).map(Number))
 
@@ -393,13 +406,14 @@ function updateDriverMarkers(locs: Record<number, DriverLocation> | undefined) {
 
     for (const [idStr, loc] of Object.entries(locs)) {
         const id = Number(idStr)
+        if (previous?.[id] === loc && driverMarkers.has(id)) continue
         const position = { lat: loc.lat, lng: loc.lng }
         const stableTitle = driverMarkerStableTitle(id, loc)
 
         const existing = driverMarkers.get(id)
         if (existing) {
-            if (typeof (existing as any).position !== 'undefined') (existing as any).position = position
-            else if (typeof (existing as any).setPosition === 'function') (existing as any).setPosition(position)
+            if ('setPosition' in existing) existing.setPosition(position)
+            else existing.position = position
             const m = existing as any
             if (m.title !== undefined) m.title = stableTitle
             const root = driverMarkerRoots.get(id)
@@ -453,7 +467,14 @@ function updateDriverMarkers(locs: Record<number, DriverLocation> | undefined) {
 onMounted(async () => {
     // Reloj solo para chips "hace X s" (no actualiza title de pins cada segundo).
     _clockInterval = setInterval(() => {
+        const before = nowSeconds.value
         nowSeconds.value = Math.floor(Date.now() / 1000)
+        for (const [id, root] of driverMarkerRoots) {
+            const loc = props.deliverymanLocations?.[id]
+            if (loc && before < Math.floor(loc.updatedAt.getTime() / 1000) + 30 && !isFresh(loc)) {
+                syncDriverPinDom(root, id, loc)
+            }
+        }
     }, 1000)
     const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY
     const mapId = import.meta.env.VITE_GOOGLE_MAPS_MAP_ID

@@ -784,7 +784,7 @@ function evidencePointLabel(incident: DeliveryTrackingIncidentDetail, index: num
 function mapUrl(latitude: number, longitude: number) { return `https://www.google.com/maps?q=${latitude},${longitude}` }
 function reviewStatusLabel(value: DeliveryIncidentReviewStatus) { return reviewStatusOptions.find(option => option.value === value)?.label || value }
 function reviewVariant(value: DeliveryIncidentReviewStatus): 'warning' | 'success' | 'danger' | 'info' | 'secondary' { if (value === 'pending') return 'warning'; if (value === 'justified' || value === 'closed_without_action') return 'success'; if (value === 'not_justified' || value === 'referred_to_disciplinary_process') return 'danger'; if (value === 'gps_error' || value === 'technical_failure') return 'info'; return 'secondary' }
-function trackingModeLabel(value: string | null) { return ({ light: 'Liviano', active_delivery: 'Pedido activo', offline: 'Pendiente de sincronización', stopped: 'Detenido' } as Record<string, string>)[value || ''] || 'Sin dato' }
+function trackingModeLabel(value: string | null) { return ({ light: 'Registro anterior', active_delivery: 'Seguimiento de jornada', offline: 'Pendiente de sincronización', stopped: 'Detenido' } as Record<string, string>)[value || ''] || 'Sin dato' }
 function orderStatusLabel(value: string | null) { return ({ OnTheWay: 'En camino', Delivered: 'Entregado', Ready: 'Listo' } as Record<string, string>)[value || ''] || value || 'Sin dato' }
 
 

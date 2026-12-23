@@ -75,16 +75,18 @@
                         <span class="w-2.5 h-2.5 rounded-full"
                             :class="liveMapActivated && hasFreshDriverLocation ? 'bg-emerald-500 animate-pulse' : 'bg-gray-300'">
                         </span>
-                        Ubicación en tiempo real
+                        {{ isSelectedDateToday ? 'Ubicación en tiempo real' : 'Última ubicación del día' }}
                     </h2>
                     <template v-if="!liveMapActivated">
                         <BaseButton size="sm" variant="outline" @click="activateLiveMap" :loading="liveMapBootstrapping"
-                            :disabled="loading || deliverymenStats.length === 0">
+                            :disabled="loading || !resolvedBranchId">
                             Ver ubicaciones
                         </BaseButton>
                     </template>
-                    <span v-else-if="!hasFreshDriverLocation" class="text-xs text-amber-600">
-                        {{ Object.keys(driverLocations).length === 0 ? 'Sin señal GPS activa' : 'Sin señal GPS reciente' }}
+                    <span v-else-if="isSelectedDateToday && !liveMapBootstrapping" class="text-xs"
+                        :class="hasFreshDriverLocation ? 'text-gray-600' : 'text-amber-700'">
+                        {{ !Object.keys(driverLocations).length ? 'Sin ubicaciones de jornadas abiertas'
+                            : hasFreshDriverLocation ? 'GPS cada 15 s · Precisión en metros' : 'Sin muestras recientes · Última ubicación conocida' }}
                     </span>
                 </div>
 
@@ -176,7 +178,7 @@
 import { createLatestRead } from '@/helpers/latestRead'
 import { createSerialRefresh } from '@/utils/serialRefresh'
 import type { DeliveryMapOrder } from '@/types/deliveryman'
-import { ref, onMounted, onUnmounted, computed, defineAsyncComponent, nextTick, watch } from 'vue'
+import { shallowRef, ref, onMounted, onUnmounted, computed, defineAsyncComponent, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/store/auth'
 import { useToast } from '@/composables/useToast'
@@ -278,9 +280,10 @@ const focusedOrder = ref<OrderListItem | null>(null)
 const ordersDraftsStore = useOrdersDraftsStore()
 
 /** Solo el día calendario actual en Colombia puede liquidarse desde esta vista. */
+const mapClock = ref(Date.now())
 const isSelectedDateToday = computed(() => {
-    const today = todayYmd()
-    return selectedDate.value === today
+    void mapClock.value
+    return selectedDate.value === todayYmd()
 })
 
 const bankOptions = computed(() =>
@@ -305,10 +308,10 @@ const deliverymenStats = computed((): DeliverymanStats[] => {
  * Ubicaciones GPS indexadas por deliverymanId.
  * Se actualiza vía SignalR o polling como fallback.
  */
-const driverLocations = ref<Record<number, DriverLocation>>({})
+const driverLocations = shallowRef<Record<number, DriverLocation>>({})
 const hasFreshDriverLocation = computed(() =>
-    Object.values(driverLocations.value)
-        .some((location) => Date.now() - location.updatedAt.getTime() < 90_000)
+    isSelectedDateToday.value && Object.values(driverLocations.value)
+        .some((location) => mapClock.value - location.updatedAt.getTime() < 30_000)
 )
 
 /**
@@ -317,13 +320,12 @@ const hasFreshDriverLocation = computed(() =>
  */
 const mapOrdersFetched = ref<DeliveryMapOrder[]>([])
 
-const mapOrders = computed((): DeliveryMapOrder[] => {
+const mapOrders = computed<DeliveryMapOrder[]>((previous) => {
     const currentRouteOrders = ordersForCurrentDeliveryRoutes(mapOrdersFetched.value, driverLocations.value)
     const focused = focusedOrder.value
-    if (!focused || focused.type !== 'delivery' || currentRouteOrders.some((order) => order.id === focused.id)) {
-        return currentRouteOrders
-    }
-    return [...currentRouteOrders, focused].sort((a, b) => b.id - a.id)
+    const next = focused?.type === 'delivery' && !currentRouteOrders.some(order => order.id === focused.id)
+        ? [...currentRouteOrders, focused].sort((a, b) => b.id - a.id) : currentRouteOrders
+    return previous?.length === next.length && previous.every((item, i) => item === next[i]) ? previous : next
 })
 
 const resolvedBranchId = computed((): number | undefined => {
@@ -335,50 +337,53 @@ const resolvedBranchId = computed((): number | undefined => {
 
 let _watchdogInterval: ReturnType<typeof setInterval> | null = null
 let _pollInFlight = false
-let _lastRealtimeLocationAt = 0
 let _orderRefreshTimer: ReturnType<typeof setTimeout> | null = null
+const GPS_INTERVAL_MS = 15_000
 
-const MAP_FALLBACK_STALE_MS = 2 * 60_000
+function readLocation(loc: DeliverymanLastLocationDto, previous?: DriverLocation): DriverLocation | undefined {
+    const at = Date.parse(loc.recordedAt)
+    if (!Number.isFinite(at) || !Number.isFinite(loc.latitude) || !Number.isFinite(loc.longitude)
+        || Math.abs(loc.latitude) > 90 || Math.abs(loc.longitude) > 180) return previous
+    if (previous && previous.updatedAt.getTime() > at) return previous
+    const accuracyMeters = loc.accuracyMeters != null && Number.isFinite(loc.accuracyMeters) && loc.accuracyMeters >= 0
+        ? loc.accuracyMeters : undefined
+    const name = loc.deliverymanName ?? previous?.name ??
+        deliverymenStats.value.find(item => item.deliverymanId === loc.deliverymanId)?.deliverymanName
+    const deliveryRouteId = loc.deliveryRouteId ?? null
+    if (previous && previous.updatedAt.getTime() === at && previous.name === name &&
+        previous.accuracyMeters === accuracyMeters && previous.deliveryRouteId === deliveryRouteId) return previous
+    return { lat: loc.latitude, lng: loc.longitude, updatedAt: new Date(at), name, deliveryRouteId, accuracyMeters }
+}
 
-/** Incorpora última ubicación del API sin pisar una marca temporal más reciente (p. ej. SignalR). */
-function mergeLastLocationFromApi(
-    prev: Record<number, DriverLocation>,
-    stat: DeliverymanStats,
-    loc: DeliverymanLastLocationDto
-): Record<number, DriverLocation> {
-    const next = { ...prev }
-    const t = new Date(loc.recordedAt).getTime()
-    const cur = next[stat.deliverymanId]
-    if (cur && cur.updatedAt.getTime() > t) return prev
-    next[stat.deliverymanId] = {
-        lat: loc.latitude,
-        lng: loc.longitude,
-        updatedAt: new Date(loc.recordedAt),
-        name: stat.deliverymanName,
-        deliveryRouteId: loc.deliveryRouteId ?? null,
+function mergeSnapshot(rows: DeliverymanLastLocationDto[], initial: Record<number, DriverLocation>) {
+    const current = driverLocations.value
+    const next: Record<number, DriverLocation> = {}
+    for (const loc of rows) {
+        const point = readLocation(loc, current[loc.deliverymanId])
+        if (point) next[loc.deliverymanId] = point
     }
-    return next
+    // Preserve any SignalR updates received after this request began.
+    for (const [id, point] of Object.entries(current)) {
+        if (point !== initial[+id] && !next[+id]) next[+id] = point
+    }
+    if (Object.keys(current).length !== Object.keys(next).length ||
+        Object.keys(next).some(id => current[+id] !== next[+id])) driverLocations.value = next
 }
 
 const mapRefresh = createSerialRefresh(async context => {
     const branchId = resolvedBranchId.value
     const date = selectedDate.value
     const stats = deliverymenStats.value
-    if (!branchId || !stats.length || !liveMapActivated.value) { mapOrdersFetched.value = []; return }
+    if (!branchId || !liveMapActivated.value) { mapOrdersFetched.value = []; return }
     const ids = new Set(stats.map(stat => stat.deliverymanId))
+    const initial = driverLocations.value
+    const live = isSelectedDateToday.value
     const orders: DeliveryMapOrder[] = []
     let page = 1, pages = 1
     do {
-        const result = await deliverymanApi.getMap({ branchId, date, page, pageSize: 200 }, context.signal)
+        const result = await deliverymanApi.getMap({ branchId, date, page, pageSize: 200, live }, context.signal)
         if (!context.isCurrent() || branchId !== resolvedBranchId.value || date !== selectedDate.value) return
-        if (page === 1) {
-            let locations = Object.fromEntries(Object.entries(driverLocations.value).filter(([id]) => ids.has(Number(id))))
-            for (const location of result.locations) {
-                const stat = stats.find(item => item.deliverymanId === location.deliverymanId)
-                if (stat) locations = mergeLastLocationFromApi(locations, stat, location)
-            }
-            driverLocations.value = locations
-        }
+        if (page === 1) mergeSnapshot(result.locations, initial)
         orders.push(...result.orders.items.filter(order => order.deliveryManId != null && ids.has(order.deliveryManId)))
         pages = result.orders.totalPages
         if (page < pages && !result.orders.items.length) throw new Error('La página de pedidos del mapa está incompleta.')
@@ -388,48 +393,54 @@ const mapRefresh = createSerialRefresh(async context => {
 })
 const loadMapOrdersForDeliverymen = (_stats?: DeliverymanStats[]) => mapRefresh.request(true)
 
-async function refreshLiveMapFromApi() {
-    if (_pollInFlight || !navigator.onLine || !liveMapActivated.value || !isPageVisible.value || deliverymenStats.value.length === 0) return
-    _pollInFlight = true
-    try {
-        const list = deliverymenStats.value
-        await loadMapOrdersForDeliverymen(list)
-        _lastRealtimeLocationAt = Date.now()
-    } catch (err) {
-        console.error('Error al sincronizar el mapa en vivo:', err)
-    } finally {
-        _pollInFlight = false
-    }
+const locationsRefresh = createSerialRefresh(async context => {
+    const branchId = resolvedBranchId.value
+    const date = selectedDate.value
+    if (!branchId || _pollInFlight || !navigator.onLine || !liveMapActivated.value ||
+        !isPageVisible.value || !isSelectedDateToday.value) return
+    const initial = driverLocations.value
+    const result = await deliverymanApi.getMap({ branchId, date, live: true, locationsOnly: true }, context.signal)
+    if (!context.isCurrent() || branchId !== resolvedBranchId.value || date !== selectedDate.value || !isPageVisible.value) return
+    const routeChanged = result.locations.some(loc =>
+        (initial[loc.deliverymanId]?.deliveryRouteId ?? null) !== (loc.deliveryRouteId ?? null) &&
+        (!initial[loc.deliverymanId] || Date.parse(loc.recordedAt) >= initial[loc.deliverymanId]!.updatedAt.getTime()))
+    mergeSnapshot(result.locations, initial)
+    if (routeChanged) scheduleMapOrdersRefresh()
+})
+
+function refreshLiveMapFromApi() {
+    return locationsRefresh.request().catch(err => console.error('Error al sincronizar ubicaciones:', err))
 }
 
 const startWatchdog = () => {
-    if (_watchdogInterval || !isSelectedDateToday.value) return
+    if (_watchdogInterval || !isSelectedDateToday.value || !isPageVisible.value) return
+    mapClock.value = Date.now()
     _watchdogInterval = setInterval(() => {
-        if (connectionState.value === 'connected'
-            && Date.now() - _lastRealtimeLocationAt < MAP_FALLBACK_STALE_MS) return
+        mapClock.value = Date.now()
+        if (!isSelectedDateToday.value) { stopPolling(); return }
         void refreshLiveMapFromApi()
-    }, 60_000)
+    }, GPS_INTERVAL_MS)
 }
 
 async function activateLiveMap() {
-    if (liveMapActivated.value || deliverymenStats.value.length === 0) return
+    if (liveMapActivated.value || !resolvedBranchId.value) return
     liveMapActivated.value = true
     liveMapBootstrapping.value = true
     _pollInFlight = true
     try {
         const list = deliverymenStats.value
         await loadMapOrdersForDeliverymen(list)
-        _lastRealtimeLocationAt = Date.now()
-        startWatchdog()
     } catch (err: any) {
         error('Error al cargar ubicaciones', err.message)
     } finally {
         _pollInFlight = false
         liveMapBootstrapping.value = false
+        startWatchdog()
     }
 }
 
 const stopPolling = () => {
+    locationsRefresh.cancel()
     if (_watchdogInterval) { clearInterval(_watchdogInterval); _watchdogInterval = null }
     if (_orderRefreshTimer) { clearTimeout(_orderRefreshTimer); _orderRefreshTimer = null }
 }
@@ -444,27 +455,16 @@ function scheduleMapOrdersRefresh() {
     }, 500)
 }
 
-function handleDeliverymanLocationUpdate(data: any) {
-    if (!isSelectedDateToday.value || !liveMapActivated.value || !data?.deliverymanId) return
-    if (!deliverymenStats.value.some((s) => s.deliverymanId === data.deliverymanId)) return
-    const stat = deliverymenStats.value.find(s => s.deliverymanId === data.deliverymanId)
-    const t = new Date(data.recordedAt).getTime()
-    const cur = driverLocations.value[data.deliverymanId]
-    if (cur && cur.updatedAt.getTime() > t) return
-    const previousRouteId = cur?.deliveryRouteId ?? null
-    const nextRouteId = typeof data.deliveryRouteId === 'number' ? data.deliveryRouteId : null
-    _lastRealtimeLocationAt = Date.now()
-    driverLocations.value = {
-        ...driverLocations.value,
-        [data.deliverymanId]: {
-            lat: data.latitude,
-            lng: data.longitude,
-            updatedAt: new Date(data.recordedAt),
-            name: stat?.deliverymanName,
-            deliveryRouteId: nextRouteId,
-        },
-    }
-    if (previousRouteId !== nextRouteId) scheduleMapOrdersRefresh()
+function handleDeliverymanLocationUpdate(data: DeliverymanLastLocationDto) {
+    if (!isSelectedDateToday.value || !liveMapActivated.value || !isPageVisible.value || !data?.deliverymanId) return
+    const previous = driverLocations.value[data.deliverymanId]
+    if (data.branchId != null ? data.branchId !== resolvedBranchId.value :
+        !previous && !deliverymenStats.value.some(s => s.deliverymanId === data.deliverymanId)) return
+    const point = readLocation(data, previous)
+    if (!point || point === previous) return
+    mapClock.value = Date.now()
+    driverLocations.value = { ...driverLocations.value, [data.deliverymanId]: point }
+    if ((previous?.deliveryRouteId ?? null) !== point.deliveryRouteId) scheduleMapOrdersRefresh()
 }
 
 const mapOrderEvents = [
@@ -494,14 +494,8 @@ const loadData = async () => {
         deliverymenStatsRaw.value = overview.deliverymen
         advances.value = overview.advances
         if (liveMapActivated.value) {
-            const forMap = deliverymenStats.value
-            if (forMap.length === 0) {
-                driverLocations.value = {}
-                mapOrdersFetched.value = []
-                stopPolling()
-            } else {
-                await loadMapOrdersForDeliverymen(forMap)
-            }
+            await loadMapOrdersForDeliverymen()
+            startWatchdog()
         } else {
             driverLocations.value = {}
             mapOrdersFetched.value = []
@@ -536,10 +530,6 @@ async function initializeView() {
 
     try {
         await loadData()
-        if (liveMapActivated.value && deliverymenStats.value.length > 0) {
-            _lastRealtimeLocationAt = Date.now()
-            startWatchdog()
-        }
         if (focusOrderId.value != null) {
             await nextTick()
             liveMapSection.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -548,6 +538,13 @@ async function initializeView() {
         liveMapBootstrapping.value = false
     }
 }
+
+watch([selectedDate, resolvedBranchId], () => {
+    stopPolling()
+    mapRefresh.cancel()
+    driverLocations.value = {}
+    mapOrdersFetched.value = []
+}, { flush: 'sync' })
 
 async function handleDateChange() {
     focusOrderId.value = null
@@ -776,6 +773,7 @@ onMounted(() => {
 onUnmounted(() => {
     overviewRead.invalidate()
     mapRefresh.dispose()
+    locationsRefresh.dispose()
     stopPolling()
     off('DeliverymanLocationUpdate', handleDeliverymanLocationUpdate)
     mapOrderEvents.forEach(eventName => off(eventName, scheduleMapOrdersRefresh))
@@ -787,9 +785,12 @@ watch(connectionState, (state, previous) => {
 })
 
 watch(isPageVisible, (visible, wasVisible) => {
-    if (!liveMapActivated.value || !visible || wasVisible) return
+    if (!liveMapActivated.value || !isSelectedDateToday.value) return
+    if (!visible) { stopPolling(); return }
+    if (wasVisible) return
+    startWatchdog()
     reconnectNow()
-    void refreshLiveMapFromApi()
+    void loadMapOrdersForDeliverymen().catch(err => console.error('Error al recuperar el mapa:', err))
 })
 </script>
 

@@ -40,7 +40,7 @@ export interface MyDeliverymanDayStateDto {
 }
 
 class DeliverymanApi extends BaseApi {
-    getMap(params: { branchId: number; date: string; page?: number; pageSize?: number }, signal?: AbortSignal) {
+    getMap(params: { branchId: number; date: string; live?: boolean; locationsOnly?: boolean; page?: number; pageSize?: number }, signal?: AbortSignal) {
         return this.get<{ orders: PagedResult<DeliveryMapOrder>; locations: DeliverymanLastLocationDto[] }>('/deliverymen/map', { params, signal })
     }
 
@@ -176,6 +176,9 @@ class DeliverymanApi extends BaseApi {
 }
 
 export interface DeliverymanLastLocationDto {
+    branchId?: number
+    deliverymanName?: string
+    accuracyMeters?: number | null
     deliverymanId: number
     deliveryRouteId: number | null
     latitude: number
