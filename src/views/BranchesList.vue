@@ -302,8 +302,6 @@ const submitCreate = async (data: {
     posCopyEtaMinMinutes: number
     posCopyEtaRangeMinutes: number
     deliveryTrackingAutoCloseTime: string
-    deliveryTrackingLightIntervalSeconds: number
-    deliveryTrackingActiveIntervalSeconds: number
     deliveryTrackingStayThresholdMinutes: number
     deliveryTrackingStayRadiusMeters: number
     deliveryTrackingAllowedDistanceMeters: number
@@ -329,8 +327,6 @@ const submitCreate = async (data: {
             posCopyEtaMinMinutes: data.posCopyEtaMinMinutes,
             posCopyEtaRangeMinutes: data.posCopyEtaRangeMinutes,
             deliveryTrackingAutoCloseTime: data.deliveryTrackingAutoCloseTime,
-            deliveryTrackingLightIntervalSeconds: data.deliveryTrackingLightIntervalSeconds,
-            deliveryTrackingActiveIntervalSeconds: data.deliveryTrackingActiveIntervalSeconds,
             deliveryTrackingStayThresholdMinutes: data.deliveryTrackingStayThresholdMinutes,
             deliveryTrackingStayRadiusMeters: data.deliveryTrackingStayRadiusMeters,
             deliveryTrackingAllowedDistanceMeters: data.deliveryTrackingAllowedDistanceMeters,

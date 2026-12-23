@@ -87,12 +87,10 @@
             <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <BaseInput v-model="form.deliveryTrackingAutoCloseTime" type="time"
                     label="Cierre automático" required />
-                <BaseInput :model-value="form.deliveryTrackingLightIntervalSeconds"
-                    @update:model-value="(v) => { form.deliveryTrackingLightIntervalSeconds = positiveInteger(v, 300) }"
-                    type="number" :min="1" :step="1" label="Frecuencia liviana (seg)" />
-                <BaseInput :model-value="form.deliveryTrackingActiveIntervalSeconds"
-                    @update:model-value="(v) => { form.deliveryTrackingActiveIntervalSeconds = positiveInteger(v, 30) }"
-                    type="number" :min="1" :step="1" label="Frecuencia con pedido (seg)" />
+                <div class="md:col-span-2 self-center text-sm text-gray-600">
+                    <strong>GPS cada 15 segundos</strong>
+                    <p>Durante toda la jornada, incluso sin pedidos asignados.</p>
+                </div>
             </div>
 
             <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -215,8 +213,6 @@ interface BranchFormData {
     posCopyEtaMinMinutes: number
     posCopyEtaRangeMinutes: number
     deliveryTrackingAutoCloseTime: string
-    deliveryTrackingLightIntervalSeconds: number
-    deliveryTrackingActiveIntervalSeconds: number
     deliveryTrackingStayThresholdMinutes: number
     deliveryTrackingStayRadiusMeters: number
     deliveryTrackingAllowedDistanceMeters: number
@@ -246,8 +242,6 @@ const form = reactive({
     posCopyEtaMinMinutes: 30,
     posCopyEtaRangeMinutes: 15,
     deliveryTrackingAutoCloseTime: '21:00',
-    deliveryTrackingLightIntervalSeconds: 300,
-    deliveryTrackingActiveIntervalSeconds: 30,
     deliveryTrackingStayThresholdMinutes: 10,
     deliveryTrackingStayRadiusMeters: 20,
     deliveryTrackingAllowedDistanceMeters: 50,
@@ -322,8 +316,6 @@ const isFormValid = computed(() => {
         form.latitude !== 0 &&
         form.longitude !== 0 &&
         form.deliveryTrackingAutoCloseTime.length >= 5 &&
-        form.deliveryTrackingLightIntervalSeconds > 0 &&
-        form.deliveryTrackingActiveIntervalSeconds > 0 &&
         form.deliveryTrackingStayThresholdMinutes > 0 &&
         form.deliveryTrackingStayRadiusMeters > 0 &&
         form.deliveryTrackingAllowedDistanceMeters > 0 &&
@@ -447,8 +439,6 @@ const handleSubmit = () => {
         posCopyEtaMinMinutes: Math.max(0, Math.min(10080, Math.round(Number(form.posCopyEtaMinMinutes) || 0))),
         posCopyEtaRangeMinutes: Math.max(0, Math.min(10080, Math.round(Number(form.posCopyEtaRangeMinutes) || 0))),
         deliveryTrackingAutoCloseTime: `${form.deliveryTrackingAutoCloseTime.slice(0, 5)}:00`,
-        deliveryTrackingLightIntervalSeconds: form.deliveryTrackingLightIntervalSeconds,
-        deliveryTrackingActiveIntervalSeconds: form.deliveryTrackingActiveIntervalSeconds,
         deliveryTrackingStayThresholdMinutes: form.deliveryTrackingStayThresholdMinutes,
         deliveryTrackingStayRadiusMeters: form.deliveryTrackingStayRadiusMeters,
         deliveryTrackingAllowedDistanceMeters: form.deliveryTrackingAllowedDistanceMeters,
@@ -520,8 +510,6 @@ watch(
                 typeof newBranch.deliveryTrackingAutoCloseTime === 'string'
                     ? newBranch.deliveryTrackingAutoCloseTime.slice(0, 5)
                     : '21:00'
-            form.deliveryTrackingLightIntervalSeconds = positiveInteger(newBranch.deliveryTrackingLightIntervalSeconds, 300)
-            form.deliveryTrackingActiveIntervalSeconds = positiveInteger(newBranch.deliveryTrackingActiveIntervalSeconds, 30)
             form.deliveryTrackingStayThresholdMinutes = positiveInteger(newBranch.deliveryTrackingStayThresholdMinutes, 10)
             form.deliveryTrackingStayRadiusMeters = positiveInteger(newBranch.deliveryTrackingStayRadiusMeters, 50)
             form.deliveryTrackingAllowedDistanceMeters = positiveInteger(newBranch.deliveryTrackingAllowedDistanceMeters, 50)
@@ -554,8 +542,6 @@ watch(
             form.posCopyEtaMinMinutes = 30
             form.posCopyEtaRangeMinutes = 15
             form.deliveryTrackingAutoCloseTime = '21:00'
-            form.deliveryTrackingLightIntervalSeconds = 300
-            form.deliveryTrackingActiveIntervalSeconds = 30
             form.deliveryTrackingStayThresholdMinutes = 10
             form.deliveryTrackingStayRadiusMeters = 50
             form.deliveryTrackingAllowedDistanceMeters = 50

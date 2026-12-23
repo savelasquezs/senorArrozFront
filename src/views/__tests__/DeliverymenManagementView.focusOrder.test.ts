@@ -169,6 +169,64 @@ describe('DeliverymenManagementView focused order navigation', () => {
         })
     })
 
+    it('muestra la jornada sin pedidos, procesa SignalR y recupera solo ubicaciones cada 15 s', async () => {
+        vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+        vi.setSystemTime(new Date('2026-07-24T15:00:00Z'))
+        signalRMocks.on.mockClear()
+        const point = { deliverymanId: 20, deliverymanName: 'Ana', branchId: 4, latitude: 6.2, longitude: -75.6,
+            recordedAt: '2026-07-24T15:00:00Z', accuracyMeters: 7, deliveryRouteId: null }
+        const snapshot = { orders: { items: [], totalPages: 0 }, locations: [point] }
+        apiMocks.getDailyOverview.mockResolvedValue({ deliverymen: [], advances: [] })
+        apiMocks.getMap.mockResolvedValue(snapshot)
+        const marker = {
+            props: ['deliverymanLocations'],
+            template: '<span data-test="live">{{ deliverymanLocations[20]?.lat }} · {{ deliverymanLocations[20]?.accuracyMeters }}</span>',
+        }
+        const wrapper = mount(DeliverymenManagementView, { global: { stubs: {
+            MainLayout: { template: '<main><slot /></main>' }, BaseDatePicker: true, BaseButton: true,
+            AdvancesTable: true, AdvanceForm: true, DeliverymanDetailModal: true, LiquidationWizardModal: true,
+            LiquidationConfirmModal: true, DeliverymanOrdersModal: true, AsyncComponentWrapper: marker, DeliveryMap: marker,
+        } } })
+        try {
+            await flushPromises()
+            await vi.dynamicImportSettled()
+            await flushPromises()
+            const onGps = signalRMocks.on.mock.calls.find(([name]) => name === 'DeliverymanLocationUpdate')![1]
+            expect(wrapper.get('[data-test="live"]').text()).toBe('6.2 · 7')
+            await vi.advanceTimersByTimeAsync(14999)
+            expect(apiMocks.getMap).toHaveBeenCalledTimes(1)
+            onGps({ ...point, latitude: 6.3, accuracyMeters: 4, recordedAt: '2026-07-24T15:00:14Z' })
+            onGps({ ...point, latitude: 6.5, branchId: 7, recordedAt: '2026-07-24T15:00:15Z' })
+            onGps(point)
+            await vi.advanceTimersByTimeAsync(1)
+            await flushPromises()
+            expect(apiMocks.getMap).toHaveBeenCalledTimes(2)
+            expect(apiMocks.getMap).toHaveBeenLastCalledWith(expect.objectContaining({
+                branchId: 4, locationsOnly: true, live: true,
+            }), expect.any(AbortSignal))
+            expect(wrapper.get('[data-test="live"]').text()).toBe('6.3 · 4')
+            apiMocks.getMap.mockResolvedValue({ ...snapshot, locations: [] })
+            await vi.advanceTimersByTimeAsync(15000)
+            await flushPromises()
+            expect(wrapper.text()).toContain('Sin ubicaciones de jornadas abiertas')
+            expect(apiMocks.getDailyOverview).toHaveBeenCalledTimes(1)
+            expect(apiMocks.getLastLocation).not.toHaveBeenCalled()
+            const calls = apiMocks.getMap.mock.calls.length
+            vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+            document.dispatchEvent(new Event('visibilitychange'))
+            await vi.advanceTimersByTimeAsync(45000)
+            expect(apiMocks.getMap).toHaveBeenCalledTimes(calls)
+            vi.restoreAllMocks()
+            document.dispatchEvent(new Event('visibilitychange'))
+            await flushPromises()
+            expect(apiMocks.getMap).toHaveBeenCalledTimes(calls + 1)
+        } finally {
+            vi.restoreAllMocks()
+            wrapper.unmount()
+            vi.useRealTimers()
+        }
+    })
+
     it('activa el mapa, valida sucursal y fecha con el pedido y propaga el foco', async () => {
         const wrapper = mount(DeliverymenManagementView, {
             global: {

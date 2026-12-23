@@ -192,8 +192,6 @@ export interface Branch {
     businessHours?: BranchBusinessHour[] | null;
     /** Hora local de Colombia para cerrar jornadas de domiciliarios. */
     deliveryTrackingAutoCloseTime?: string;
-    deliveryTrackingLightIntervalSeconds?: number;
-    deliveryTrackingActiveIntervalSeconds?: number;
     deliveryTrackingStayThresholdMinutes?: number;
     deliveryTrackingStayRadiusMeters?: number;
     deliveryTrackingAllowedDistanceMeters?: number;
