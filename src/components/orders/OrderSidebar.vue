@@ -348,7 +348,8 @@ import BillingRecipientAccess from '@/components/customers/BillingRecipientAcces
 import { billingRecipientComplete } from '@/composables/useBillingRecipients'
 import { useInvoiceResources } from '@/composables/useInvoiceResources'
 import type { BillingRecipient } from '@/types/electronicInvoicing'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onActivated, onDeactivated, onBeforeUnmount, ref, watch } from 'vue'
+import { useDialog } from '@/composables/useDialog'
 import { useOrderPersistence } from '@/composables/useOrderPersistence'
 import { useOrderValidation } from '@/composables/useOrderValidation'
 import { useOrderTabs } from '@/composables/useOrderTabs'
@@ -394,7 +395,7 @@ import type { LocalHour } from '@/types/common'
 import { DateTimeService } from '@/services/domain/DateTimeService'
 import OrderScheduleFields from './OrderScheduleFields.vue'
 import { defaultBusinessCalendar as calendar } from '@/utils/datetime'
-import { getServerOrderPastScheduleError, orderCreationScheduleError, orderPastScheduleError, parseOrderTime, suggestedOrderDelivery } from '@/helpers/orderSchedule'
+import { getServerOrderPastScheduleError, orderBusinessHoursWarning, orderCreationScheduleError, orderPastScheduleError, parseOrderTime, reservationScheduleKey, suggestedOrderDelivery } from '@/helpers/orderSchedule'
 
 
 
@@ -403,6 +404,7 @@ import { getServerOrderPastScheduleError, orderCreationScheduleError, orderPastS
 const { ordersStore } = useOrderPersistence()
 const { createNewTab, closeTab } = useOrderTabs()
 const { submitOrder } = useOrderSubmission()
+const { confirmDialog } = useDialog()
 const { success, error: showError } = useToast()
 const { formatCurrency, formatDateTime } = useFormatting()
 const {
@@ -867,6 +869,36 @@ async function correctSchedule() {
     scheduleSection.value?.querySelector<HTMLInputElement>('input')?.focus({ preventScroll: true })
 }
 
+let sidebarActive = true
+onActivated(() => { sidebarActive = true })
+onDeactivated(() => { sidebarActive = false })
+onBeforeUnmount(() => { sidebarActive = false })
+
+async function confirmOrderHours(order: DraftOrder) {
+    const destination = () => order.whatsappConversationId ? order.branchId : order.branchId || authStore.branchId
+    const branchId = destination()
+    const owner = authStore.user?.id
+    const schedule = reservationScheduleKey(order)
+    const stillCurrent = () => sidebarActive && currentOrder.value === order && owner === authStore.user?.id
+        && destination() === branchId && reservationScheduleKey(order) === schedule
+        && canSubmitOrder.value && !isEditingPayment.value && !benefitConflictExists.value
+    if (!stillCurrent()) return false
+    if (!branchId) return true
+    await branchPosSettings.ensureForBranch(branchId, { forOrderCreation: true, maxAgeMs: 60_000 })
+    if (!stillCurrent() || !validateScheduleForSubmit(order)) return false
+    if (branchPosSettings.loadedBranchId !== branchId) return true
+    const warning = orderBusinessHoursWarning(order, branchPosSettings.businessHours, branchPosSettings.branchName || `#${branchId}`)
+    if (!warning) return true
+    const confirmed = await confirmDialog({
+        ...warning,
+        tone: 'warning',
+        dismissible: false,
+        cancelLabel: 'Volver a editar',
+        confirmLabel: 'Continuar con el pedido',
+    })
+    return confirmed && stillCurrent() && validateScheduleForSubmit(order)
+}
+
 async function performSubmitOrder(order: DraftOrder, tabToClose: string | null) {
     if (isSubmittingOrder.value || checkingInvoiceAvailability.value || !validateScheduleForSubmit(order)) return
     if (order.requestElectronicInvoice === undefined && billingRecipientComplete(order.billingRecipient)) {
@@ -891,6 +923,7 @@ async function performSubmitOrder(order: DraftOrder, tabToClose: string | null) 
     if (!validateScheduleForSubmit(order)) return
     isSubmittingOrder.value = true
     try {
+        if (!await confirmOrderHours(order)) return
         await submitOrder(order)
         if (tabToClose && !editor) {
             closeTab(tabToClose)

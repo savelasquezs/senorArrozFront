@@ -33,6 +33,21 @@ describe('M09-F01 POS settings', () => {
     })
     afterEach(() => { disposePinia(getActivePinia()!) })
 
+    it('refreshes expired hours and clears them when the destination changes', async () => {
+        const store = useBranchPosSettingsStore()
+        const row = { branchId: 1, dayOfWeek: 1, isClosed: true }
+        branchApiMock.getBranchById.mockResolvedValueOnce({ data: { name: 'Centro', businessHours: [row] } })
+            .mockResolvedValueOnce({ data: { name: 'Centro', businessHours: [{ ...row, isClosed: false }] } })
+            .mockRejectedValueOnce(new Error('Sin conexión'))
+        await store.ensureForBranch(1, orderMode)
+        expect(store.businessHours).toEqual([row])
+        await store.ensureForBranch(1, { ...orderMode, maxAgeMs: 0 })
+        expect(store.businessHours[0]?.isClosed).toBe(false)
+        await store.ensureForBranch(2, orderMode)
+        expect(store.businessHours).toEqual([])
+        expect(store.branchName).toBe('')
+    })
+
     it('shares one request and waits for its result before returning to every caller', async () => {
         const next = deferred()
         branchApiMock.getBranchById.mockReturnValue(next.promise)

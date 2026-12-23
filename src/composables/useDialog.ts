@@ -8,6 +8,7 @@ interface CommonDialogOptions {
   message: string
   confirmLabel?: string
   cancelLabel?: string
+  dismissible?: boolean
   tone?: DialogTone
   whatsappTheme?: WhatsAppTheme
 }

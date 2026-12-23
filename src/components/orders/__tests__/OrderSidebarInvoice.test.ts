@@ -1,14 +1,18 @@
 import { config, flushPromises, mount } from '@vue/test-utils'
-import { reactive } from 'vue'
+import { h, reactive } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import OrderSidebar from '../OrderSidebar.vue'
+import DialogHost from '@/components/ui/DialogHost.vue'
+import { __resetDialogsForTests } from '@/composables/useDialog'
+import { orderBusinessHoursWarning } from '@/helpers/orderSchedule'
 import BaseTimePicker from '@/components/ui/BaseTimePicker.vue'
 import { electronicInvoicingApi as api } from '@/services/MainAPI/electronicInvoicingApi'
 import { DateTimeService } from '@/services/domain/DateTimeService'
 import { findCustomerOrdersOnSameBusinessDate } from '@/composables/useCustomerOrderDateConflict'
 
-const harness = vi.hoisted(() => ({ store: {} as Record<string, any>, submit: vi.fn(), closeTab: vi.fn() }))
+const harness = vi.hoisted(() => ({ store: {} as Record<string, any>, submit: vi.fn(), closeTab: vi.fn(), getBranch: vi.fn() }))
+vi.mock('@/services/MainAPI/branchApi', () => ({ branchApi: { getBranchById: harness.getBranch } }))
 vi.mock('@/composables/useOrderPersistence', () => ({ useOrderPersistence: () => ({ ordersStore: harness.store }) }))
 vi.mock('@/composables/useOrderSubmission', () => ({ useOrderSubmission: () => ({ submitOrder: harness.submit }) }))
 vi.mock('@/composables/useOrderTabs', () => ({ useOrderTabs: () => ({ createNewTab: vi.fn(), closeTab: harness.closeTab }) }))
@@ -23,7 +27,7 @@ const stubs = {
     BaseDialog: { props: ['modelValue', 'title'], template: '<div v-if="modelValue" role="dialog" :aria-label="title"><slot /><slot name="footer" /></div>' },
 }
 describe('OrderSidebar', () => {
-    afterEach(() => { vi.useRealTimers() })
+    afterEach(() => { __resetDialogsForTests(); vi.useRealTimers() })
     beforeEach(() => {
         vi.useFakeTimers({ toFake: ['Date'] })
         vi.setSystemTime(new Date('2026-12-07T15:00:00Z')) // 10 a. m. en Medellín
@@ -38,6 +42,76 @@ describe('OrderSidebar', () => {
             updateReservedFor: vi.fn(value => { harness.store.currentOrder.reservedFor = value }),
         })
         harness.submit.mockResolvedValue(undefined)
+        harness.getBranch.mockResolvedValue({ data: { name: 'Centro', businessHours: [] } })
+    })
+    const monday = { branchId: 1, dayOfWeek: 'Monday', isClosed: false, openTime: '10:00:00', closeTime: '18:00:00', displayOrder: 0 }
+    const mountWithDialogs = () => mount({
+        render: () => h('div', [h(OrderSidebar), h(DialogHost)]),
+    }, { attachTo: document.body, global: { stubs: { ...stubs, BaseDialog: false, OrderScheduleFields: true } } })
+
+    it('checks opening and closing in Bogotá and groups both times into one warning', () => {
+        const check = (date: string) => orderBusinessHoursWarning({}, [monday], 'Centro', new Date(date))
+        expect(check('2026-12-07T15:00:00Z')).toBeNull()
+        expect(check('2026-12-07T22:59:59Z')).toBeNull()
+        expect(check('2026-12-07T23:00:00Z')?.message).toContain('Hora actual · 18:00')
+        expect(check('2026-12-08T04:59:00Z')?.message).toContain('lunes')
+        const warning = orderBusinessHoursWarning({
+            prepareAt: new Date('2026-12-07T14:00:00Z'), reservedFor: new Date('2026-12-07T23:00:00Z'),
+        }, [monday], 'Centro')
+        expect(warning?.message).toContain('Preparación · 09:00')
+        expect(warning?.message).toContain('Entrega · 18:00')
+        expect(warning?.message.match(/10:00 a 18:00/g)).toHaveLength(1)
+    })
+
+    it('requires an explicit decision before sending and preserves the draft on cancel', async ({ onTestFinished }) => {
+        Object.assign(harness.store.currentOrder, { billingRecipient: null, notes: 'Sin cebolla' })
+        harness.getBranch.mockResolvedValueOnce({ data: { name: 'Centro', businessHours: [{ ...monday, openTime: '11:00' }] } })
+        const wrapper = mountWithDialogs()
+        onTestFinished(() => wrapper.unmount())
+        const send = wrapper.findAll('button').find(b => b.text().includes('Enviar Pedido'))!
+        await send.trigger('click')
+        await flushPromises()
+        expect(document.body.textContent).toContain('Fuera del horario de atención')
+        expect(document.body.textContent).toContain('Centro')
+        const cancel = document.querySelector<HTMLButtonElement>('[data-dialog-cancel]')!
+        expect(document.activeElement).toBe(cancel)
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+        document.querySelector<HTMLElement>('[class~="bg-black/50"]')!.click()
+        await flushPromises()
+        expect(cancel.isConnected).toBe(true)
+        expect(harness.submit).not.toHaveBeenCalled()
+        cancel.click()
+        await flushPromises()
+        expect(harness.closeTab).not.toHaveBeenCalled()
+        expect(harness.store.currentOrder.notes).toBe('Sin cebolla')
+        await send.trigger('click')
+        await flushPromises()
+        document.querySelector<HTMLButtonElement>('[data-dialog-confirm]')!.click()
+        await flushPromises()
+        expect(harness.submit).toHaveBeenCalledTimes(1)
+        expect(harness.closeTab).toHaveBeenCalledWith('one')
+    })
+
+    it('uses the scheduled day at the destination and discards confirmation if the branch changes', async ({ onTestFinished }) => {
+        Object.assign(harness.store.currentOrder, {
+            type: 'reservation', billingRecipient: null, branchId: 2, workspaceBranchId: 1,
+            prepareAt: new Date('2026-12-08T15:00:00Z'), reservedFor: new Date('2026-12-08T16:00:00Z'),
+        })
+        harness.getBranch.mockResolvedValueOnce({ data: { name: 'Norte', businessHours: [
+            { branchId: 2, dayOfWeek: 2, isClosed: true, openTime: null, closeTime: null },
+        ] } })
+        const wrapper = mountWithDialogs()
+        onTestFinished(() => wrapper.unmount())
+        await wrapper.findAll('button').find(b => b.text().includes('Enviar Pedido'))!.trigger('click')
+        await flushPromises()
+        expect(harness.getBranch).toHaveBeenCalledWith(2, true)
+        expect(document.body.textContent).toContain('Sucursal cerrada')
+        expect(document.body.textContent).toMatch(/Norte no atiende el martes,? 8 de diciembre/)
+        harness.store.currentOrder.branchId = 1
+        document.querySelector<HTMLButtonElement>('[data-dialog-confirm]')!.click()
+        await flushPromises()
+        expect(harness.submit).not.toHaveBeenCalled()
+        expect(harness.closeTab).not.toHaveBeenCalled()
     })
     it('una falla fiscal permite Solo pedido sin solicitar factura', async () => {
         vi.mocked(api.availability).mockRejectedValue(new Error('Proveedor no disponible'))
