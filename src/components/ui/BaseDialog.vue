@@ -118,6 +118,7 @@ function focusInside(event: FocusEvent) {
 }
 function handleKey(event: KeyboardEvent) {
 	if (!props.modelValue || !isTop()) return;
+	if (event.key === 'Escape' && event.target instanceof Element && event.target.closest('[data-interactive-hint-open]')) return;
 	if (event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); closeDialog(); }
 	if (event.key !== 'Tab') return;
 	const elements = controls(), first = elements[0], last = elements[elements.length - 1];
