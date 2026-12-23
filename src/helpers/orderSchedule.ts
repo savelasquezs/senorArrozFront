@@ -1,6 +1,6 @@
 import { TZDate } from '@date-fns/tz'
 import { defaultBusinessCalendar } from '@/utils/datetime'
-import type { LocalHour } from '@/types/common'
+import type { BranchBusinessHour, LocalHour } from '@/types/common'
 import type { DraftOrder } from '@/types/order'
 
 export function parseOrderTime(value: string | number | null): LocalHour | null {
@@ -30,6 +30,46 @@ export function orderScheduleError(prepareAt: Date | null, reservedFor: Date | n
 }
 
 type ScheduleTimes = Pick<DraftOrder, 'prepareAt' | 'reservedFor'>
+
+const weekdays = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
+const businessDate = new Intl.DateTimeFormat('es-CO', {
+    timeZone: defaultBusinessCalendar.timeZone, dateStyle: 'full',
+})
+
+export function orderBusinessHoursWarning(order: ScheduleTimes, hours: BranchBusinessHour[], branchName: string, now = new Date()) {
+    const checks = order.prepareAt || order.reservedFor
+        ? [{ label: 'Preparación', date: order.prepareAt }, { label: 'Entrega', date: order.reservedFor }]
+        : [{ label: 'Hora actual', date: now }]
+    const warnings = new Set<string>()
+    let closed = false
+    for (const { label, date } of checks) {
+        if (!date) continue
+        const instant = new Date(date)
+        if (Number.isNaN(instant.getTime())) continue
+        const day = TZDate.tz(defaultBusinessCalendar.timeZone, instant).getDay()
+        const row = hours.find(h => Number(h.dayOfWeek) === day || String(h.dayOfWeek).toLowerCase() === weekdays[day])
+        if (!row) continue
+        const dateLabel = businessDate.format(instant)
+        if (row.isClosed) {
+            closed = true
+            warnings.add(`La sucursal ${branchName} no atiende el ${dateLabel}.`)
+            continue
+        }
+        const open = row.openTime?.slice(0, 5)
+        const close = row.closeTime?.slice(0, 5)
+        if (!open || !close || !parseOrderTime(open) || !parseOrderTime(close) || open >= close) continue
+        const time = defaultBusinessCalendar.formatTime(instant)
+        if (time >= open && time < close) continue
+        warnings.add(`La sucursal ${branchName} atiende el ${dateLabel} de ${open} a ${close}.`)
+        warnings.add(`${label} · ${time}`)
+    }
+    if (!warnings.size) return null
+    return {
+        title: closed ? 'Sucursal cerrada' : 'Fuera del horario de atención',
+        message: [...warnings].join('\n'),
+    }
+}
+
 export function reservationScheduleKey(schedule?: { prepareAt?: string | Date | null; reservedFor?: string | Date | null } | null): string | null {
     return schedule?.prepareAt && schedule.reservedFor
         ? `${new Date(schedule.prepareAt).getTime()}:${new Date(schedule.reservedFor).getTime()}` : null

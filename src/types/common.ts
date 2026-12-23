@@ -1,5 +1,15 @@
 import type { UserRole } from "./user";
 
+export interface BranchBusinessHour {
+    id?: number | null
+    branchId: number
+    dayOfWeek: number | string
+    openTime: string | null
+    closeTime: string | null
+    isClosed: boolean
+    displayOrder: number
+}
+
 export interface SelectOption {
   value: string | number;
   label: string;
@@ -179,6 +189,7 @@ export interface Branch {
     posCopyEtaMinMinutes?: number;
     /** Minutos adicionales al mínimo para el tope (mín + rango → p. ej. 30-45 min). */
     posCopyEtaRangeMinutes?: number;
+    businessHours?: BranchBusinessHour[] | null;
     /** Hora local de Colombia para cerrar jornadas de domiciliarios. */
     deliveryTrackingAutoCloseTime?: string;
     deliveryTrackingLightIntervalSeconds?: number;

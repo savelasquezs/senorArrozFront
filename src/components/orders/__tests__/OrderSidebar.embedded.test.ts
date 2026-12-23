@@ -4,12 +4,18 @@ import { defineComponent, h } from 'vue'
 import { beforeEach, expect, it, vi } from 'vitest'
 import OrderSidebar from '../OrderSidebar.vue'
 import { provideOrderEditor } from '@/composables/useOrderEditor'
+import { __resetDialogsForTests, useDialog } from '@/composables/useDialog'
 import { appendOrderProducts, createOrderDraft } from '@/helpers/orderDraft'
 import { useOrdersDraftsStore } from '@/store/ordersDrafts'
 import { useProductsStore } from '@/store/products'
 
 vi.mock('@/store/auth', () => ({ useAuthStore: () => ({ user: { id: 7 }, branchId: 1, userRole: 'Cashier', isCashier: true }) }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
+vi.mock('@/services/MainAPI/branchApi', () => ({ branchApi: {
+  getBranchById: vi.fn().mockResolvedValue({ data: { name: 'Centro', businessHours: [
+    { branchId: 1, dayOfWeek: 'friday', isClosed: false, openTime: '04:00:00', closeTime: '05:00:00' },
+  ] } }),
+} }))
 vi.mock('@/composables/useOrderBenefitResolver', async () => {
   const { ref } = await import('vue')
   return { useOrderBenefitResolver: () => ({ activeDailyPromotion: ref(null), activeLoyaltyStep: ref(null), activeDiscountCode: ref(null), conflictExists: ref(false), copyMessage: ref(''), resolveBenefits: vi.fn(), applyDailyPromotion: vi.fn(), applyLoyaltyBenefit: vi.fn(), applyDiscountCode: vi.fn(), clearAppliedBenefit: vi.fn() }) }
@@ -59,7 +65,7 @@ it('uses the existing sidebar, product modal and payment selector on a scoped dr
 it('keeps a WhatsApp reservation open when its time has passed and confirms after correction', async ({ onTestFinished }) => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-11-19T20:00:00Z')) // 3 p. m. en Colombia
-  onTestFinished(() => { vi.useRealTimers() })
+  onTestFinished(() => { __resetDialogsForTests(); vi.useRealTimers() })
   const confirm = vi.fn().mockResolvedValue({ id: 501, branchId: 1 })
   let editor!: ReturnType<typeof provideOrderEditor>
   const wrapper = mount(defineComponent({ setup() {
@@ -100,6 +106,12 @@ it('keeps a WhatsApp reservation open when its time has passed and confirms afte
   expect(fields.props('prepareAt')).toEqual(corrected.prepareAt)
   expect(fields.props('reservedFor')).toEqual(corrected.reservedFor)
   await submit.trigger('click')
+  await flushPromises()
+  const { activeDialog, resolveDialog } = useDialog()
+  expect(activeDialog.value?.options.message).toContain('Entrega · 05:00')
+  expect(activeDialog.value?.options.message).not.toContain('Preparación')
+  expect(confirm).not.toHaveBeenCalled()
+  resolveDialog(true)
   await flushPromises()
   expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(corrected))
 })

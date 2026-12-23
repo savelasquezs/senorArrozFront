@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
 import { branchApi } from '@/services/MainAPI/branchApi'
 import { useAuthStore } from '@/store/auth'
+import type { BranchBusinessHour } from '@/types/common'
 import {
     DEFAULT_POS_COPY_ETA_MIN_MINUTES,
     DEFAULT_POS_COPY_ETA_RANGE_MINUTES,
@@ -20,6 +21,9 @@ export const useBranchPosSettingsStore = defineStore('branchPosSettings', () => 
     const posCopyEtaMinMinutes = ref(DEFAULT_POS_COPY_ETA_MIN_MINUTES)
     const posCopyEtaRangeMinutes = ref(DEFAULT_POS_COPY_ETA_RANGE_MINUTES)
     const loadedBranchId = ref<number | null>(null)
+    const branchName = ref('')
+    const businessHours = ref<BranchBusinessHour[]>([])
+    let loadedAt = 0
     const isLoading = ref(false)
     let requestVersion = 0
     let loadedForOrderCreation: boolean | null = null
@@ -34,6 +38,9 @@ export const useBranchPosSettingsStore = defineStore('branchPosSettings', () => 
         posCopyEtaMinMinutes.value = DEFAULT_POS_COPY_ETA_MIN_MINUTES
         posCopyEtaRangeMinutes.value = DEFAULT_POS_COPY_ETA_RANGE_MINUTES
         loadedBranchId.value = null
+        branchName.value = ''
+        businessHours.value = []
+        loadedAt = 0
         loadedForOrderCreation = null
     }
 
@@ -54,7 +61,7 @@ export const useBranchPosSettingsStore = defineStore('branchPosSettings', () => 
 
     async function ensureForBranch(
         branchId: number | null | undefined,
-        options?: { force?: boolean; forOrderCreation?: boolean },
+        options?: { force?: boolean; forOrderCreation?: boolean; maxAgeMs?: number },
     ): Promise<void> {
         if (branchId == null || !Number.isInteger(branchId) || branchId <= 0) {
             clear()
@@ -66,7 +73,8 @@ export const useBranchPosSettingsStore = defineStore('branchPosSettings', () => 
             return pending.promise
         }
         if (!force && !pending && loadedBranchId.value === branchId
-            && loadedForOrderCreation === forOrderCreation) return
+            && loadedForOrderCreation === forOrderCreation
+            && (options?.maxAgeMs == null || Date.now() - loadedAt < options.maxAgeMs)) return
 
         const version = ++requestVersion
         if (loadedBranchId.value !== branchId) resetValues()
@@ -83,6 +91,9 @@ export const useBranchPosSettingsStore = defineStore('branchPosSettings', () => 
                 const parsed = parseBranchPosCopyMinutes(res.data?.posCopyEtaMinMinutes, res.data?.posCopyEtaRangeMinutes)
                 posCopyEtaMinMinutes.value = parsed.min
                 posCopyEtaRangeMinutes.value = parsed.range
+                branchName.value = res.data?.name ?? ''
+                businessHours.value = res.data?.businessHours ?? []
+                loadedAt = Date.now()
                 loadedBranchId.value = branchId
                 loadedForOrderCreation = forOrderCreation
             } catch {
@@ -107,6 +118,8 @@ export const useBranchPosSettingsStore = defineStore('branchPosSettings', () => 
         posCopyEtaRangeMinutes,
         posCopyMessageEtaPhrase,
         loadedBranchId,
+        branchName,
+        businessHours,
         isLoading,
         ensureForBranch,
         clear,
