@@ -1,4 +1,4 @@
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import type { Ref } from 'vue'
 import { bankPaymentApi } from '@/services/MainAPI/bankPaymentApi'
 import { appPaymentApi } from '@/services/MainAPI/appPaymentApi'
@@ -11,6 +11,8 @@ export function usePersistedOrderPayments(
     onUpdate: (updatedOrder: Partial<OrderDetailView>) => void
 ) {
     const { success, error } = useToast()
+    const savingBankPayment = ref(false)
+    const isSavingBankPayment = computed(() => savingBankPayment.value)
 
     // Computed - Calcular totales
     const totalBankPayments = computed(() =>
@@ -125,8 +127,9 @@ export function usePersistedOrderPayments(
 
     // CRUD Bank Payments
     const addBankPayment = async (bankId: number, amount: number) => {
-        if (!order.value) return null
+        if (!order.value || savingBankPayment.value) return null
 
+        savingBankPayment.value = true
         try {
             const created = await bankPaymentApi.createBankPayment({
                 orderId: order.value.id,
@@ -145,12 +148,15 @@ export function usePersistedOrderPayments(
         } catch (err: any) {
             error('Error', err.message)
             return null
+        } finally {
+            savingBankPayment.value = false
         }
     }
 
     const updateBankPayment = async (paymentId: number, amount: number) => {
-        if (!order.value) return null
+        if (!order.value || savingBankPayment.value) return null
 
+        savingBankPayment.value = true
         try {
             const updated = await bankPaymentApi.update(paymentId, amount, order.value)
             success('Pago actualizado', 5000, 'Monto actualizado exitosamente')
@@ -165,6 +171,8 @@ export function usePersistedOrderPayments(
         } catch (err: any) {
             error('Error', err.message)
             return null
+        } finally {
+            savingBankPayment.value = false
         }
     }
 
@@ -215,6 +223,7 @@ export function usePersistedOrderPayments(
         addAppPayment,
         updateAppPayment,
         removeAppPayment,
+        isSavingBankPayment,
         addBankPayment,
         updateBankPayment,
         removeBankPayment,

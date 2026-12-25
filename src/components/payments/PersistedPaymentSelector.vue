@@ -83,7 +83,7 @@
             <div class="flex items-center justify-between">
                 <label class="text-sm font-medium text-gray-700">Pagos Bancarios (múltiples)</label>
                 <BaseButton v-if="canEdit && canAddPayments" size="sm" variant="secondary"
-                    @click="handleAddBankPayment">
+                    @click="handleAddBankPayment" :disabled="isSavingBankPayment">
                     <PlusIcon class="w-4 h-4 mr-1" />
                     Agregar
                 </BaseButton>
@@ -103,7 +103,7 @@
                 :density="compact ? 'compact' : 'comfortable'" variant="panel"
                 :show-verify-action="canVerify && (payment.branchId === order.branchId || authStore.isSuperadmin)"
                 :show-unverify-action="canUnverify && (payment.branchId === order.branchId || authStore.isSuperadmin)"
-                :show-edit-remove="canEdit && payment.branchId === order.branchId"
+                :show-edit-remove="canEdit && !isSavingBankPayment && payment.branchId === order.branchId"
                 :show-verification-badge="true" @verify="handleVerifyPayment" @unverify="handleUnverifyPayment"
                 @edit="handleEditBankPayment" @remove="onRemoveBankPaymentRow" />
         </div>
@@ -187,7 +187,7 @@
                     Cancelar
                 </BaseButton>
                 <BaseButton @click="saveBankPayment" variant="primary" size="sm"
-                    :disabled="stale || (!selectedBankId && !editingBankPayment)">
+                    :disabled="stale || isSavingBankPayment || (!selectedBankId && !editingBankPayment)">
                     Guardar
                 </BaseButton>
             </template>
@@ -259,6 +259,7 @@ const {
     addAppPayment: addAppPaymentInternal,
     updateAppPayment: updateAppPaymentInternal,
     removeAppPayment: removeAppPaymentInternal,
+    isSavingBankPayment,
     addBankPayment: addBankPaymentInternal,
     updateBankPayment: updateBankPaymentInternal,
     removeBankPayment: removeBankPaymentInternal,
@@ -334,11 +335,13 @@ const closeAppModal = () => {
 
 // Methods - Bank Payments
 const handleAddBankPayment = () => {
+    if (isSavingBankPayment.value) return
     paymentAmount.value = getSuggestedAmount()
     showBankModal.value = true
 }
 
 const handleEditBankPayment = (payment: OrderBankPaymentDetail) => {
+    if (isSavingBankPayment.value) return
     editingBankPayment.value = payment
     paymentAmount.value = payment.amount
     showBankModal.value = true
@@ -353,7 +356,7 @@ const onRemoveBankPaymentRow = (payment: OrderBankPaymentDetail) => {
 }
 
 const saveBankPayment = () => {
-    if (props.stale) return
+    if (props.stale || isSavingBankPayment.value) return
     if (editingBankPayment.value) {
         updateBankPaymentInternal(editingBankPayment.value.id, paymentAmount.value)
     } else if (selectedBankId.value) {
