@@ -29,6 +29,7 @@ const detail = { request, documentNumber: null, justification: 'Asistir a una ci
   returnedAt: null, returnVerifiedAt: null, verificationReason: null, canEdit: false, canReview: true, canCancel: true, canReturn: false, hasReviewer: true,
   attachments: [{ id: 1, fileName: 'confirmacion-cita.pdf', contentType: 'application/pdf', size: 42150, createdAt: request.createdAt, evidenceCode: 'appointment', reviewStatus: 'submitted', supersededAt: null }],
   evidenceRequirements: rules.map(rule => ({ ...rule, status: rule.stage === 'before' ? 'submitted' : 'missing' })), policyVersion: 2 };
+detail.attachments.push({ ...detail.attachments[0], id: 2, fileName: 'cita.jpg', contentType: 'image/jpeg' });
 const rows = [request, { ...request, publicId: '79aa29c2-bf3d-43a4-ab04-683ad36ccce8', kind: 'personal_errand', status: 'approved', requestedIsPaid: false, isPaid: false, supportStatus: 'not_required',
   startsAt: '2026-10-23T05:00:00Z', endsAt: '2026-10-24T05:00:00Z', isAllDay: true, isUnread: false }];
 const fake = `import { reactive, onMounted, onBeforeUnmount } from 'vue';
@@ -52,7 +53,10 @@ export const employeeLeaveApi = {
   history: async () => ({ items: [{ id: 1, operation: 'created', changedAt: '${request.createdAt}', actorName: 'Empleado de prueba', reason: 'Solicitud y soporte recibidos.' }], totalCount: 1, page: 1, totalPages: 1 }),
   read: async () => {}, summary: async () => ({ unread: 1, pendingReview: 1 }), catalog: async () => kinds,
   save: async () => { throw new Error('Visual fixture cannot write requests'); },
-  change: async () => { throw new Error('Visual fixture cannot write decisions'); },
+  attachment: async (_, file) => new Blob([Uint8Array.from(atob(window.fixtureFiles[file.id]), c => c.charCodeAt(0))], { type: file.contentType }),
+  change: async (_, operation, { reason, status, supportStatus, acceptedAttachmentIds }) => {
+    window.lastAction = { operation, reason, status, supportStatus, acceptedAttachmentIds };
+  },
 };`;
 await writeFile(resolve(temp, 'fixtures.ts'), fake);
 await writeFile(resolve(temp, 'Layout.vue'), '<template><main class="min-h-screen bg-gray-50 p-4 md:p-8"><slot /></main></template>');
@@ -74,9 +78,16 @@ const server = await createServer({ configFile: false, root, plugins: [vue(), ta
 let browser, page;
 const errors = [];
 try {
-  await server.listen(); browser = await chromium.launch();
+  await server.listen(); browser = await chromium.launch({ channel: 'chromium' });
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, locale: 'es-CO', timezoneId: 'America/Bogota', reducedMotion: 'reduce' });
-  await context.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort());
+  await context.route(/^https?:/, route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort());
+  const sample = await context.newPage();
+  await sample.setViewportSize({ width: 560, height: 260 });
+  await sample.setContent('<main style="padding:48px;font:22px sans-serif"><b>Confirmación de cita</b><p>21 de octubre · 9 a. m.</p>Comprobante de prueba</main>');
+  await context.addInitScript(files => { window.fixtureFiles = files; }, {
+    1: (await sample.pdf()).toString('base64'), 2: (await sample.screenshot({ type: 'jpeg' })).toString('base64'),
+  });
+  await sample.close();
   page = await context.newPage(); page.on('pageerror', error => errors.push(error.message));
   page.setDefaultTimeout(15000);
   const url = 'http://127.0.0.1:4173/.leave-visual-tmp/index.html';
@@ -112,8 +123,44 @@ try {
   await capture('05-password-confirmation');
   await page.goto(url + '?detail=1'); await page.getByRole('heading', { name: 'Datos de la solicitud', exact: true }).waitFor();
   await capture('06-desktop-detail', true);
-  await page.getByRole('button', { name: 'Verificar documento', exact: true }).click();
-  await capture('07-document-review');
+  const button = name => page.getByRole('button', { name, exact: true });
+  const accept = button('Aceptar permiso');
+  assert.ok(await accept.isDisabled());
+  await button('Revisar').last().click();
+  await page.getByRole('img', { name: 'cita.jpg' }).waitFor();
+  assert.ok(await accept.isDisabled());
+  await button('Revisar').click();
+  await page.locator('iframe[title="confirmacion-cita.pdf"]').waitFor();
+  await page.locator('iframe[title="confirmacion-cita.pdf"]').scrollIntoViewIfNeeded();
+  await page.getByText('Puedes aceptar el permiso y los comprobantes previos juntos.').waitFor();
+  const dialog = page.getByRole('dialog');
+  async function confirm(deny) {
+    await dialog.locator('input[type=password]').fill('test-only');
+    const reason = dialog.locator('textarea');
+    if (deny) {
+      await reason.fill('   ');
+      assert.ok(await button('Confirmar').isDisabled());
+      await reason.fill('x'.repeat(501));
+      assert.ok(await button('Confirmar').isDisabled());
+      await reason.fill('  Falta la fecha  ');
+    } else assert.equal(await reason.count(), 0);
+    await button('Confirmar').click();
+    await dialog.waitFor({ state: 'hidden' });
+    return page.evaluate(() => window.lastAction);
+  }
+  await accept.click();
+  await capture('07a-accept');
+  assert.deepEqual(await confirm(false), { operation: 'decision', reason: '', status: 'approved', supportStatus: null, acceptedAttachmentIds: [1, 2] });
+  await button('Denegar permiso').click();
+  await capture('07b-deny');
+  const denial = await confirm(true);
+  assert.equal(denial.status, 'denied');
+  assert.equal(denial.reason, 'Falta la fecha');
+  await button('Aceptar solo el comprobante').first().click();
+  assert.equal((await confirm(false)).supportStatus, 'verified');
+  await button('Denegar comprobante').last().click();
+  assert.equal((await confirm(true)).supportStatus, 'rejected');
+  await capture('07-document-review', true);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(url); await page.getByRole('heading', { name: 'Permisos laborales', exact: true }).waitFor();
   await capture('08-mobile-inbox', true);
@@ -124,8 +171,14 @@ try {
   await capture('10-mobile-documents');
   await page.goto(url + '?detail=1'); await page.getByRole('heading', { name: 'Datos de la solicitud', exact: true }).waitFor();
   await capture('11-mobile-detail', true);
+  await button('Revisar').last().click();
+  await button('Ampliar imagen').click();
+  for (const width of [320, 768, 1024]) {
+    await page.setViewportSize({ width, height: 844 });
+    await capture('12-review-' + width, true);
+  }
   assert.deepEqual(errors, [], 'unexpected browser exceptions');
-  await writeFile(resolve(output, 'verification.json'), JSON.stringify({ realViews: true, syntheticDataOnly: true, viewports: [1440, 390], horizontalOverflow: false, mobileFooterVisible: true, browserErrors: errors }, null, 2));
+  await writeFile(resolve(output, 'verification.json'), JSON.stringify({ realViews: true, syntheticDataOnly: true, viewports: [1440, 390, 320, 768, 1024], horizontalOverflow: false, mobileFooterVisible: true, browserErrors: errors }, null, 2));
   console.log('Employee leave visual smoke passed; screenshots contain synthetic fixtures only.');
 } catch (error) {
   console.error(error);

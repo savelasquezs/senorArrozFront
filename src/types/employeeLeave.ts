@@ -39,7 +39,7 @@ export interface LeaveInput {
 export interface LeaveAction {
   version: number; password: string; reason: string; status?: LeaveStatus; isPaid?: boolean | null;
   supportRequired?: boolean; supportDueAt?: string | null; supportStatus?: 'verified' | 'rejected' | null;
-  verifyReturn?: boolean; attachmentId?: number | null;
+  verifyReturn?: boolean; attachmentId?: number | null; acceptedAttachmentIds?: number[];
 }
 export const leaveStatusLabels: Record<LeaveStatus, string> = {
   pending: 'Pendiente', approved: 'Aprobado', denied: 'Denegado', postponed: 'Por ajustar', cancelled: 'Cancelado',
