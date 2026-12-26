@@ -3,7 +3,7 @@
     <section class="leaves-page">
       <header class="leave-header">
         <div><p class="leave-eyebrow">Personal / Solicitudes</p><h1 class="leave-title">Permisos laborales</h1>
-          <p class="leave-subtitle">{{ review ? 'Revisa las solicitudes y acompaña cada decisión con una respuesta.' : 'Solicita tu permiso y consulta las respuestas en un solo lugar.' }}</p></div>
+          <p class="leave-subtitle">{{ review ? 'Revisa los comprobantes y acepta el permiso o indica por qué lo deniegas.' : 'Solicita tu permiso y consulta las respuestas en un solo lugar.' }}</p></div>
         <BaseButton @click="formOpen = true"><PlusIcon class="w-4 h-4 mr-2" aria-hidden="true" />Solicitar permiso</BaseButton>
       </header>
       <nav class="leave-tabs" aria-label="Bandejas de permisos">
@@ -42,13 +42,14 @@
               <td><p class="text-xs text-gray-700 max-w-[250px] leading-relaxed">{{ leavePeriod(item) }}</p><p class="leave-help mt-1">{{ leaveDuration(item) }}</p></td>
               <td><LeaveStatusBadge :status="isPaid(item) ? 'paid' : 'unpaid'" :label="isPaid(item) ? 'Remunerado' : 'No remunerado'" /></td>
               <td><LeaveStatusBadge :status="item.status" /></td><td><LeaveStatusBadge v-if="item.supportStatus && item.supportStatus !== 'not_required'" :status="item.supportStatus" /><span v-else class="leave-help">No requerido</span></td>
-              <td><RouterLink :to="detailLink(item.publicId)" :aria-label="`Abrir ${kindName(item.kind)}`" class="text-gray-400 hover:text-emerald-600"><ChevronRightIcon class="w-4 h-4" /></RouterLink></td>
+              <td><RouterLink :to="detailLink(item.publicId)" :aria-label="`${review ? 'Revisar' : 'Abrir'} ${kindName(item.kind)} de ${item.applicantName}`" class="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700"><span v-if="review">Revisar</span><ChevronRightIcon class="w-4 h-4" /></RouterLink></td>
             </tr></tbody></table></div>
           <div class="leave-mobile-list"><RouterLink v-for="item in items" :key="item.publicId" :to="detailLink(item.publicId)" class="leave-mobile-card">
             <div class="flex justify-between items-start gap-3"><div class="min-w-0"><p class="text-sm font-semibold">{{ review ? item.applicantName : kindName(item.kind) }}</p><p class="leave-help mt-1">{{ item.branchName }}{{ review ? ` · ${kindName(item.kind)}` : '' }}</p></div><LeaveStatusBadge :status="item.status" /></div>
             <p class="text-xs text-gray-600 leading-relaxed mt-3">{{ leavePeriod(item) }}</p>
             <div class="flex flex-wrap items-center gap-2 mt-3"><span class="leave-help">{{ leaveDuration(item) }}</span><LeaveStatusBadge :status="isPaid(item) ? 'paid' : 'unpaid'" :label="isPaid(item) ? 'Remunerado' : 'No remunerado'" /><span v-if="item.isUnread" class="leave-help text-emerald-700">Nuevo</span></div>
             <p v-if="item.supportStatus && item.supportStatus !== 'not_required'" class="leave-help mt-2">Soportes: {{ supportStatusLabels[item.supportStatus] }}</p>
+            <span v-if="review" class="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">Revisar<ChevronRightIcon class="w-4 h-4" /></span>
           </RouterLink></div>
         </template>
         <footer class="flex items-center justify-between gap-3 px-5 py-4 border-t border-gray-100"><span class="leave-help">Página {{ page }} de {{ Math.max(1, totalPages) }}</span>

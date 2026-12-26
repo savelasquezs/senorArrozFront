@@ -34,40 +34,49 @@
                 </div>
                 <p v-if="detail.supportDueAt" class="leave-alert leave-alert--warning">Plazo acordado para los soportes: {{ leaveDate(detail.supportDueAt) }}</p>
                 <p v-if="!activeFiles.length" class="leave-help py-2">Todavía no hay documentos adjuntos. Los soportes posteriores pueden entregarse desde aquí.</p>
-                <div v-for="file in activeFiles" :key="file.id" class="leave-file">
-                  <div class="leave-file-top"><DocumentTextIcon class="w-5 h-5 shrink-0 text-emerald-600" /><button class="leave-file-name text-left hover:text-emerald-700" :title="file.fileName" @click="download(file)">{{ file.fileName }}</button><LeaveStatusBadge :status="file.reviewStatus ?? 'submitted'" /></div>
-                  <p class="leave-help mt-1">{{ evidenceLabel(file.evidenceCode) }} · {{ Math.max(1, Math.round(file.size / 1024)) }} KB</p>
-                  <p v-if="file.reviewReason" class="leave-alert mt-2" :class="{ 'leave-alert--warning': file.reviewStatus === 'rejected' }">{{ file.reviewReason }}</p>
-                  <div class="leave-file-actions"><button class="leave-text-button" @click="download(file)">Descargar</button>
-                    <template v-if="canReviewDocuments"><button class="leave-text-button" @click="reviewFile(file, 'verified')">Verificar documento</button><button class="leave-text-button" @click="reviewFile(file, 'rejected')">Solicitar corrección</button></template>
-                    <button v-if="canUpload && file.reviewStatus === 'rejected'" class="leave-text-button" @click="prepareUpload(file)">Reemplazar</button>
-                    <button v-if="detail.canEdit && !requiredBefore(file)" class="leave-text-button text-red-700" @click="prepareRemove(file)">Retirar</button>
-                  </div>
-                </div>
+                <LeaveAttachmentReview v-for="file in activeFiles" :key="file.id" :file="file" :public-id="publicId"
+                  :label="evidenceLabel(file.evidenceCode)" :can-review="canReviewDocuments" @viewed="viewedFiles.add($event)">
+                  <button v-if="canUpload && file.reviewStatus === 'rejected'" class="leave-text-button" @click="prepareUpload(file)">Reemplazar</button>
+                  <button v-if="detail.canEdit && !requiredBefore(file)" class="leave-text-button text-red-700" @click="prepareRemove(file)">Retirar</button>
+                  <template #review>
+                    <div v-if="canReviewDocuments" class="space-y-2">
+                      <p v-if="canDecide && requiredBefore(file) && file.reviewStatus === 'submitted'" class="leave-help">Al aceptar el permiso también aceptas este comprobante.</p>
+                      <div class="flex flex-wrap gap-2">
+                        <BaseButton v-if="file.reviewStatus !== 'verified'" size="sm" variant="secondary" @click="reviewFile(file, 'verified')">Aceptar solo el comprobante</BaseButton>
+                        <BaseButton v-if="file.reviewStatus !== 'rejected'" size="sm" variant="secondary" @click="reviewFile(file, 'rejected')">Denegar comprobante</BaseButton>
+                      </div>
+                    </div>
+                  </template>
+                </LeaveAttachmentReview>
                 <BaseButton v-if="canUpload && activeFiles.length < 5" variant="secondary" size="sm" @click="prepareUpload()"><PaperClipIcon class="w-4 h-4 mr-2" />Adjuntar soporte</BaseButton>
                 <details v-if="archivedFiles.length" class="text-xs border-t border-gray-100 pt-3"><summary class="cursor-pointer text-gray-500">Documentos reemplazados ({{ archivedFiles.length }})</summary><div v-for="file in archivedFiles" :key="file.id" class="py-2"><button class="leave-text-button" @click="download(file)">{{ file.fileName }}</button><p class="leave-help">{{ file.reviewReason }} · Reemplazado {{ leaveDate(file.supersededAt) }}</p></div></details>
                 <p class="leave-help flex items-start gap-2"><LockClosedIcon class="w-3.5 h-3.5 shrink-0 mt-0.5" />Solo el solicitante y sus revisores autorizados pueden descargar estos documentos.</p>
               </div>
             </article>
-            <article v-if="!detail.request.isPeriodRecord" class="leave-panel">
-              <div class="leave-panel-heading"><h2>Regreso al trabajo</h2></div><div class="leave-panel-body">
-                <dl class="leave-data-grid"><div><dt>Regreso registrado</dt><dd>{{ leaveDate(detail.returnedAt) }}</dd></div><div><dt>Verificación del regreso</dt><dd>{{ leaveDate(detail.returnVerifiedAt) }}</dd></div></dl>
-                <div class="flex flex-wrap gap-2 mt-4"><BaseButton v-if="detail.canReturn" size="sm" @click="prepare('return')">Ya regresé</BaseButton><BaseButton v-if="detail.canReview && detail.request.status === 'approved' && detail.returnedAt && !detail.returnVerifiedAt" variant="secondary" size="sm" @click="verifyReturn">Verificar regreso</BaseButton></div>
+            <article class="leave-panel"><div class="leave-panel-heading"><h2>{{ canDecide ? 'Decisión del permiso' : detail.decidedAt ? 'Respuesta registrada' : 'Seguimiento' }}</h2></div>
+              <div class="leave-panel-body space-y-4">
+                <template v-if="detail.decidedAt"><LeaveStatusBadge :status="detail.request.status" /><p class="text-sm text-gray-700 whitespace-pre-wrap">{{ detail.decisionReason }}</p><p class="leave-help">{{ detail.decidedByName }}<br />{{ leaveDate(detail.decidedAt) }}</p><p v-if="detail.isPaid !== null" class="text-xs font-semibold">{{ detail.isPaid ? 'Remuneración reconocida' : 'Permiso sin remuneración' }}</p></template>
+                <p v-else-if="!detail.canReview" class="leave-help">La solicitud está pendiente de respuesta. Te avisaremos cuando tenga una actualización.</p>
+                <template v-if="canDecide">
+                  <p v-if="missingPrior.length" class="leave-alert leave-alert--warning">Falta un comprobante válido de {{ missingPrior.map(x => x.label).join(', ') }}.</p>
+                  <p v-else-if="unseenPrior.length" class="leave-alert">Usa «Revisar» para abrir los comprobantes previos. Revisados {{ pendingPrior.length - unseenPrior.length }} de {{ pendingPrior.length }}.</p>
+                  <p v-else-if="pendingPrior.length" class="leave-help">Puedes aceptar el permiso y los comprobantes previos juntos.</p>
+                  <div class="grid gap-3 sm:grid-cols-2">
+                    <BaseButton :disabled="approvalBlocked || changed" @click="prepare('decision', 'approved')">Aceptar permiso</BaseButton>
+                    <BaseButton variant="danger" :disabled="changed" @click="prepare('decision', 'denied')">Denegar permiso</BaseButton>
+                  </div>
+                </template>
+                <div v-if="canDecide || detail.canEdit || detail.canCancel" class="flex flex-wrap gap-3 border-t border-gray-100 pt-3">
+                  <button v-if="canDecide" class="leave-text-button" :disabled="changed" @click="prepare('decision', 'postponed')">Pedir ajuste</button>
+                  <button v-if="detail.canEdit" class="leave-text-button" @click="editing = true">Modificar solicitud</button><button v-if="detail.canCancel" class="leave-text-button text-gray-500" @click="prepare('cancel')">Cancelar solicitud</button></div>
               </div>
             </article>
           </div>
           <aside class="leave-detail-stack">
-            <article class="leave-panel"><div class="leave-panel-heading"><h2>{{ detail.decidedAt ? 'Respuesta registrada' : detail.canReview ? 'Tu revisión' : 'Seguimiento' }}</h2></div>
-              <div class="leave-panel-body space-y-4">
-                <template v-if="detail.decidedAt"><LeaveStatusBadge :status="detail.request.status" /><p class="text-sm text-gray-700 whitespace-pre-wrap">{{ detail.decisionReason }}</p><p class="leave-help">{{ detail.decidedByName }}<br />{{ leaveDate(detail.decidedAt) }}</p><p v-if="detail.isPaid !== null" class="text-xs font-semibold">{{ detail.isPaid ? 'Remuneración reconocida' : 'Permiso sin remuneración' }}</p></template>
-                <p v-else class="leave-help">{{ detail.canReview ? 'Consulta el motivo y verifica los soportes previos. Los posteriores pueden quedar pendientes.' : 'La solicitud está pendiente de respuesta. Te avisaremos cuando tenga una actualización.' }}</p>
-                <template v-if="detail.canReview && ['pending','postponed'].includes(detail.request.status)">
-                  <p v-if="approvalBlocked" class="leave-alert leave-alert--warning">Antes de aprobar: verifica {{ unverifiedPrior.map(x => x.label).join(', ') }}.</p>
-                  <BaseButton class="w-full" :disabled="approvalBlocked || changed" @click="prepare('decision', 'approved')">Aprobar permiso</BaseButton>
-                  <div class="grid grid-cols-2 gap-2"><BaseButton variant="secondary" size="sm" @click="prepare('decision', 'postponed')">Pedir ajuste</BaseButton><BaseButton variant="danger" size="sm" @click="prepare('decision', 'denied')">Denegar</BaseButton></div>
-                  <p class="leave-help">Los derechos legales no se rechazan por conveniencia operativa. La decisión requiere motivo y tu contraseña.</p>
-                </template>
-                <div v-if="detail.canEdit || detail.canCancel" class="flex flex-wrap gap-3 border-t border-gray-100 pt-3"><button v-if="detail.canEdit" class="leave-text-button" @click="editing = true">Modificar solicitud</button><button v-if="detail.canCancel" class="leave-text-button text-gray-500" @click="prepare('cancel')">Cancelar solicitud</button></div>
+            <article v-if="!detail.request.isPeriodRecord" class="leave-panel">
+              <div class="leave-panel-heading"><h2>Regreso al trabajo</h2></div><div class="leave-panel-body">
+                <dl class="leave-data-grid !grid-cols-1"><div><dt>Regreso registrado</dt><dd>{{ leaveDate(detail.returnedAt) }}</dd></div><div><dt>Verificación del regreso</dt><dd>{{ leaveDate(detail.returnVerifiedAt) }}</dd></div></dl>
+                <div class="flex flex-wrap gap-2 mt-4"><BaseButton v-if="detail.canReturn" size="sm" @click="prepare('return')">Ya regresé</BaseButton><BaseButton v-if="detail.canReview && detail.request.status === 'approved' && detail.returnedAt && !detail.returnVerifiedAt" variant="secondary" size="sm" @click="verifyReturn">Verificar regreso</BaseButton></div>
               </div>
             </article>
             <article class="leave-panel"><div class="leave-panel-heading"><h2>Historial</h2></div><div class="leave-panel-body"><div class="leave-timeline">
@@ -81,32 +90,33 @@
     <BaseDialog v-model="actionOpen" :title="actionTitle" size="3xl" scroll-body :show-close-button="!confirming" :close-on-backdrop="!confirming">
       <form :id="actionFormId" class="space-y-4" @submit.prevent="confirmPreparedAction">
         <p class="leave-help">{{ detail?.request.applicantName }} · {{ kind?.label }}</p>
-        <template v-if="actionType === 'upload'"><p v-if="replacement" class="leave-alert">Reemplazarás {{ replacement.fileName }}. La aprobación y el documento anterior se conservan.</p>
-          <LeaveAttachmentsPicker v-model="pendingFiles" :requirements="kind?.evidence ?? []" :max-files="1" :disabled="confirming"
-            :fixed-evidence-code="replacement?.evidenceCode" :show-requirements="false" /></template>
-        <template v-else>
-          <p v-if="selectedFile" class="leave-alert">Documento: {{ selectedFile.fileName }}</p>
-          <template v-if="actionType === 'decision' && action.status === 'approved'">
-            <BaseSelect v-model="paidChoice" :options="paidOptions" label="Remuneración reconocida" :disabled="kind?.paidByCompanyPolicy || confirming" :searchable="false" required teleport-dropdown />
-            <p v-if="kind?.paidByCompanyPolicy" class="leave-help">Esta categoría no puede convertirse en permiso no remunerado.</p>
-            <template v-if="detail?.supportRequired"><label class="flex gap-2 text-xs items-center text-gray-600"><input v-model="setDue" type="checkbox" :disabled="confirming" class="accent-emerald-600" />Definir plazo para los soportes pendientes</label>
-              <BaseDateTimePicker v-if="setDue" v-model="supportDue" label="Plazo acordado" :disabled="confirming" /></template>
-          </template>
-          <div><label :for="`${actionFormId}-reason`" class="leave-label">Motivo / observaciones <span class="text-red-500">*</span></label>
-            <textarea :id="`${actionFormId}-reason`" v-model="action.reason" class="leave-input resize-y" required rows="9" :disabled="confirming"
-              :aria-invalid="reasonTooLong" :aria-describedby="`${actionFormId}-reason-help`" placeholder="Escribe una respuesta clara para el trabajador…" />
-            <div class="mt-2 flex flex-wrap items-start justify-between gap-2">
-              <p v-if="reasonTooLong" :id="`${actionFormId}-reason-help`" class="leave-error" role="alert">El motivo no puede superar los 500 caracteres. Reduce el texto para continuar.</p>
-              <p v-else :id="`${actionFormId}-reason-help`" class="leave-help">Máximo 500 caracteres.</p>
-              <span class="text-xs tabular-nums" :class="reasonTooLong ? 'text-red-700' : 'text-gray-500'">{{ reasonLength }} / 500</span>
-            </div>
-          </div>
-        </template>
+        <p v-if="replacement" class="leave-alert">Reemplazarás {{ replacement.fileName }}. La aprobación y el documento anterior se conservan.</p>
+        <LeaveAttachmentsPicker v-model="pendingFiles" :requirements="kind?.evidence ?? []" :max-files="1" :disabled="confirming"
+          :fixed-evidence-code="replacement?.evidenceCode" :show-requirements="false" />
         <p v-if="actionError" class="leave-error" role="alert">{{ actionError }}</p>
       </form>
-      <template #footer><BaseButton variant="secondary" :disabled="confirming" @click="actionOpen = false">Cancelar</BaseButton><BaseButton :form="actionFormId" type="submit" :disabled="confirming || changed || reasonTooLong">Confirmar con contraseña</BaseButton></template>
+      <template #footer><BaseButton variant="secondary" :disabled="confirming" @click="actionOpen = false">Cancelar</BaseButton><BaseButton :form="actionFormId" type="submit" :disabled="confirming || changed">Confirmar con contraseña</BaseButton></template>
     </BaseDialog>
-    <PasswordConfirmation v-model="confirming" :description="confirmationDescription" :action="confirmAction" />
+    <PasswordConfirmation v-model="confirming" :description="confirmationDescription" :action="confirmAction"
+      :disabled="changed || invalidReason || (approving && approvalBlocked)" v-slot="{ busy: submitting }">
+      <p v-if="changed" role="alert" class="leave-error">La solicitud cambió. Cierra la ventana y revisa la versión actual.</p>
+      <p v-if="approving && pendingPrior.length" class="leave-alert">También aceptas {{ pendingPrior.length === 1 ? 'el comprobante previo' : `los ${pendingPrior.length} comprobantes previos` }}.</p>
+      <template v-if="approving">
+        <p v-if="kind?.paidByCompanyPolicy" class="leave-help">Permiso remunerado</p>
+        <BaseSelect v-else v-model="paidChoice" :options="paidOptions" label="Remuneración reconocida" :disabled="submitting" :searchable="false" required teleport-dropdown />
+        <template v-if="detail?.supportRequired"><label class="flex gap-2 text-xs items-center text-gray-600"><input v-model="setDue" type="checkbox" :disabled="submitting" class="accent-emerald-600" />Definir plazo para los soportes pendientes</label>
+          <BaseDateTimePicker v-if="setDue" v-model="supportDue" label="Plazo acordado" :disabled="submitting" /></template>
+      </template>
+      <div v-if="needsReason"><label :for="`${actionFormId}-reason`" class="leave-label">{{ reasonLabel }} (obligatorio)</label>
+        <textarea :id="`${actionFormId}-reason`" v-model="action.reason" class="leave-input resize-y" required rows="4" :disabled="submitting"
+          :aria-invalid="reasonTooLong" :aria-describedby="`${actionFormId}-reason-help`" placeholder="Escribe el motivo para el empleado…" />
+        <div class="mt-2 flex flex-wrap items-start justify-between gap-2">
+          <p v-if="reasonTooLong" :id="`${actionFormId}-reason-help`" class="leave-error" role="alert">El motivo no puede superar los 500 caracteres. Reduce el texto para continuar.</p>
+          <p v-else :id="`${actionFormId}-reason-help`" class="leave-help">Máximo 500 caracteres.</p>
+          <span class="text-xs tabular-nums" :class="reasonTooLong ? 'text-red-700' : 'text-gray-500'">{{ reasonLength }} / 500</span>
+        </div>
+      </div>
+    </PasswordConfirmation>
   </div>
 </template>
 <script setup lang="ts">
@@ -120,13 +130,14 @@ import BaseDateTimePicker from '@/components/ui/BaseDateTimePicker.vue';
 import PasswordConfirmation from '@/components/auth/PasswordConfirmation.vue';
 import EmployeeLeaveForm from '@/components/users/EmployeeLeaveForm.vue';
 import LeaveStatusBadge from '@/components/users/LeaveStatusBadge.vue';
+import LeaveAttachmentReview from '@/components/users/LeaveAttachmentReview.vue';
 import LeaveAttachmentsPicker from '@/components/users/LeaveAttachmentsPicker.vue';
 import { useAuthStore } from '@/store/auth';
 import { useEmployeeLeavesStore } from '@/store/employeeLeaves';
 import { useEmployeeLeaveUpdates, type EmployeeLeaveRefreshContext } from '@/composables/useEmployeeLeaveUpdates';
 import type { RefreshContext } from '@/utils/serialRefresh';
 import { employeeLeaveApi } from '@/services/MainAPI/employeeLeaveApi';
-import { colombiaLocal, colombiaUtc, leaveDate, leaveDuration, leavePeriod, leaveStatusLabels, leaveHistoryLabels,
+import { colombiaLocal, colombiaUtc, leaveDate, leaveDuration, leavePeriod, leaveHistoryLabels,
   type LeaveAction, type LeaveAttachment, type LeaveDetail, type LeaveHistory, type LeavePendingFile, type LeaveStatus } from '@/types/employeeLeave';
 import '@/assets/employee-leaves.css';
 const route = useRoute(), auth = useAuthStore(), store = useEmployeeLeavesStore(), actionFormId = useId();
@@ -149,16 +160,29 @@ const recognizedPaid = computed(() => detail.value?.isPaid ?? requestedPaid.valu
 const activeFiles = computed(() => detail.value?.attachments.filter(x => !x.supersededAt) ?? []);
 const archivedFiles = computed(() => detail.value?.attachments.filter(x => !!x.supersededAt) ?? []);
 const requirements = computed(() => detail.value?.evidenceRequirements ?? []);
-const unverifiedPrior = computed(() => requirements.value.filter(x => x.required && x.stage === 'before' && x.status !== 'verified'));
-const approvalBlocked = computed(() => unverifiedPrior.value.length > 0);
+const viewedFiles = reactive(new Set<number>());
+const missingPrior = computed(() => requirements.value.filter(x => x.required && x.stage === 'before' && ['missing', 'rejected'].includes(x.status)));
+const pendingPrior = computed(() => activeFiles.value.filter(file => requiredBefore(file) && file.reviewStatus === 'submitted'));
+const unseenPrior = computed(() => pendingPrior.value.filter(file => !viewedFiles.has(file.id)));
+const approvalBlocked = computed(() => missingPrior.value.length > 0 || unseenPrior.value.length > 0);
+const canDecide = computed(() => detail.value?.canReview && ['pending', 'postponed'].includes(detail.value.request.status));
 const mutable = computed(() => ['pending','postponed','approved'].includes(detail.value?.request.status ?? ''));
 const canUpload = computed(() => detail.value?.request.userId === auth.user?.id && mutable.value);
-const canReviewDocuments = computed(() => detail.value?.canReview && mutable.value);
+const canReviewDocuments = computed(() => !!detail.value?.canReview && mutable.value);
 const evidenceLabel = (code?: string) => kind.value?.evidence?.find(x => x.code === code)?.label ?? 'Información adicional';
 const requiredBefore = (file: LeaveAttachment) => requirements.value.some(x => x.code === file.evidenceCode && x.required && x.stage === 'before');
-const actionTitle = computed(() => actionType.value === 'decision' ? `${leaveStatusLabels[action.status ?? 'pending']}: registrar respuesta`
-  : ({ cancel: 'Cancelar solicitud', return: 'Registrar mi regreso', verify: action.attachmentId ? action.supportStatus === 'verified' ? 'Verificar documento' : 'Solicitar corrección' : 'Verificar regreso', upload: replacement.value ? 'Reemplazar soporte' : 'Adjuntar soporte', remove: 'Retirar documento' })[actionType.value]);
-const confirmationDescription = computed(() => `${actionTitle.value}. ${selectedFile.value?.fileName ?? pendingFiles.value[0]?.file.name ?? ''}`);
+const approving = computed(() => actionType.value === 'decision' && action.status === 'approved');
+const acceptingFile = computed(() => actionType.value === 'verify' && action.supportStatus === 'verified');
+const needsReason = computed(() => !approving.value && !acceptingFile.value && !['upload', 'return'].includes(actionType.value));
+const invalidReason = computed(() => needsReason.value && (!reasonLength.value || reasonTooLong.value));
+const reasonLabel = computed(() => action.status === 'denied' || action.supportStatus === 'rejected' ? 'Motivo de la denegación' : 'Motivo');
+const actionTitle = computed(() => {
+  if (actionType.value === 'decision') return approving.value ? 'Aceptar permiso' : action.status === 'denied' ? 'Denegar permiso' : 'Pedir ajuste';
+  if (actionType.value === 'verify') return action.verifyReturn ? 'Verificar regreso' : acceptingFile.value ? 'Aceptar comprobante' : 'Denegar comprobante y pedir su reemplazo';
+  return { cancel: 'Cancelar solicitud', return: 'Registrar mi regreso', upload: replacement.value ? 'Reemplazar soporte' : 'Adjuntar soporte', remove: 'Retirar documento' }[actionType.value];
+});
+const confirmationDescription = computed(() => [actionTitle.value, detail.value?.request.applicantName, kind.value?.label,
+  selectedFile.value?.fileName ?? pendingFiles.value[0]?.file.name].filter(Boolean).join(' · '));
 async function loadHistory(page = 1, context?: RefreshContext) {
   if (context && !context.isCurrent()) return;
   historyController?.abort();
@@ -216,7 +240,7 @@ function prepare(type: typeof actionType.value, status?: LeaveStatus) {
     supportStatus: null, verifyReturn: false, attachmentId: null });
   paidChoice.value = requestedPaid.value ? 'yes' : 'no'; setDue.value = !!detail.value.supportDueAt;
   supportDue.value = colombiaLocal(detail.value.supportDueAt ?? new Date(Date.now() + 86400000).toISOString());
-  if (type === 'return') confirming.value = true; else actionOpen.value = true;
+  if (type === 'upload') actionOpen.value = true; else confirming.value = true;
 }
 function reviewFile(file: LeaveAttachment, status: 'verified' | 'rejected') { prepare('verify'); selectedFile.value = file; action.attachmentId = file.id; action.supportStatus = status; }
 function verifyReturn() { prepare('verify'); action.verifyReturn = true; }
@@ -225,14 +249,13 @@ function prepareRemove(file: LeaveAttachment) { prepare('remove'); selectedFile.
 function confirmPreparedAction() {
   actionError.value = '';
   if (confirming.value || changed.value) return;
-  if (actionType.value === 'upload' && pendingFiles.value.length !== 1) { actionError.value = 'Selecciona el documento que deseas enviar.'; return; }
-  if (actionType.value !== 'upload' && !action.reason.trim()) { actionError.value = 'Escribe el motivo de la operación.'; return; }
-  if (reasonTooLong.value) { actionError.value = 'El motivo no puede superar los 500 caracteres.'; return; }
-  if (setDue.value) { try { colombiaUtc(supportDue.value); } catch { actionError.value = 'Revisa la fecha del plazo.'; return; } }
+  if (pendingFiles.value.length !== 1) { actionError.value = 'Selecciona el documento que deseas enviar.'; return; }
   confirming.value = true;
 }
 async function confirmAction(password: string) {
   if (!detail.value || changed.value || actionOwner !== auth.user?.id) throw new Error('Actualiza la solicitud antes de confirmar.');
+  if (invalidReason.value) throw new Error('Escribe un motivo de 1 a 500 caracteres.');
+  if (approving.value && approvalBlocked.value) throw new Error('Revisa los comprobantes previos.');
   const id = publicId.value, ticket = generation;
   try {
     if (actionType.value === 'upload') {
@@ -241,7 +264,14 @@ async function confirmAction(password: string) {
     } else if (actionType.value === 'remove') {
       if (!selectedFile.value) throw new Error('Selecciona el soporte.');
       await employeeLeaveApi.removeAttachment(id, selectedFile.value.id, { ...action, password });
-    } else await employeeLeaveApi.change(id, actionType.value, { ...action, password, isPaid: paidChoice.value === 'yes', supportDueAt: setDue.value ? colombiaUtc(supportDue.value) : null });
+    } else await employeeLeaveApi.change(id, actionType.value, {
+      ...action, password, reason: action.reason.trim(),
+      ...(approving.value && {
+        isPaid: paidChoice.value === 'yes',
+        supportDueAt: setDue.value ? colombiaUtc(supportDue.value) : null,
+        acceptedAttachmentIds: pendingPrior.value.map(file => file.id),
+      }),
+    });
     if (ticket !== generation || actionOwner !== auth.user?.id) return;
     actionOpen.value = false; pendingFiles.value = []; selectedFile.value = undefined; replacement.value = undefined; store.invalidate(); await reload();
   } catch (e: any) {
@@ -251,6 +281,7 @@ async function confirmAction(password: string) {
 }
 async function download(file: LeaveAttachment) { try { await employeeLeaveApi.download(publicId.value, file); } catch (e) { error.value = (e as Error).message; } }
 function clearPrivateState() {
+  viewedFiles.clear(); action.reason = '';
   generation++; updates.cancel(); historyGeneration++; historyController?.abort(); historyController = undefined;
   detail.value = undefined; history.value = []; historyPage.value = 1; historyPages.value = 1;
   editing.value = false; actionOpen.value = false; confirming.value = false; changed.value = false; loading.value = false;

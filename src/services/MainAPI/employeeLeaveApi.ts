@@ -37,8 +37,12 @@ class EmployeeLeaveApi extends BaseApi {
   removeAttachment(id: string, attachmentId: number, data: LeaveAction) {
     return this.send<{ publicId: string }>({ method: 'DELETE', url: `${root}/${id}/attachments/${attachmentId}`, data });
   }
-  async download(id: string, file: LeaveAttachment) {
-    const blob = await this.get<Blob>(`${root}/${id}/attachments/${file.id}`, { responseType: 'blob', branchScope: 'none', timeout: 60000 });
+  attachment(id: string, file: LeaveAttachment, signal?: AbortSignal) {
+    return this.get<Blob>(`${root}/${id}/attachments/${file.id}`, { responseType: 'blob', branchScope: 'none', timeout: 60000, signal });
+  }
+  async download(id: string, file: LeaveAttachment, signal?: AbortSignal) {
+    const blob = await this.attachment(id, file, signal);
+    if (signal?.aborted) return;
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a'); anchor.href = url; anchor.download = file.fileName;
     document.body.appendChild(anchor); anchor.click(); anchor.remove();
