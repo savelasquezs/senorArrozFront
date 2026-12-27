@@ -46,6 +46,9 @@ export interface WhatsAppTestConnectionResult {
 
 export interface WhatsAppStatus {
   queuedTextLineIds?: number[]
+  recoveryScope?: string
+  queuedMediaLineIds?: number[]
+  recoveryMediaKinds?: string[]
   enabled: boolean
   branchIds: number[]
 }
@@ -640,3 +643,13 @@ export interface WhatsAppDraftQuote {
   errors: string[]
 }
 export interface WhatsAppConversationPage { items: WhatsAppConversation[]; nextCursor: string | null; hasMore: boolean }
+
+export interface WhatsAppRecovery {
+  conversationId: number
+  lineId: number
+  revision: number
+  scope: string
+  startedAt: string
+  authorizedAt?: string
+  kind: 'text' | 'image' | 'audio' | 'video' | 'document' | 'sticker'
+}
