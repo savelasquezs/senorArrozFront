@@ -4,6 +4,25 @@ import Procedure from '@/components/users/DisciplinaryProcedure.vue'
 import {discipline,type RecordData} from '@/services/MainAPI/discipline'
 const item={id:'demo',state:'approved',facts:[],version:2} as unknown as RecordData
 afterEach(()=>vi.restoreAllMocks())
+it.each(['approve','deadline'])('permite indicar vacaciones al guardar %s sin inventar una hora de entrega',async action=>{
+  const record={...item,defenseDays:3,state:action==='approve'?'draft':'waiting',publications:action==='approve'?[]:[
+    {id:'doc',kind:'approve',at:'2026-12-31T19:00:00Z',deliveredAt:'2026-12-31T19:03:00Z',version:2,text:''}
+  ]}
+  vi.spyOn(discipline,'get').mockResolvedValue({enabled:false,notices:[]})
+  const post=vi.spyOn(discipline,'post').mockResolvedValue(record)
+  const view=mount(Procedure,{props:{item:record,signer:true,disabled:false}})
+  await flushPromises()
+  await view.get('select').setValue(action)
+  await flushPromises()
+  await view.get('input[type=date]').setValue('2027-01-19')
+  expect(view.find('input[type=datetime-local]').exists()).toBe(false)
+  expect(view.text()).toContain('3 días hábiles después')
+  await view.get('input[type=checkbox]').setValue(true)
+  await view.get('button.primary').trigger('click')
+  await flushPromises()
+  expect(post.mock.calls[0]?.[1]).toMatchObject({vacationUntil:'2027-01-19',until:null,at:null,action})
+  view.unmount()
+})
 it('corrige el plazo antes de entregar y conserva la apertura anterior sin aprobar ni notificar',async()=>{
   const doc={id:'doc',version:8,kind:'approve',at:'2026-12-27T21:32:00Z',text:''}
   const record={...item,version:8,publications:[doc],defenseDays:5}

@@ -17,6 +17,7 @@
     <div v-for="doc in item.publications" :key="doc.id" class="flex flex-wrap items-center gap-2">
       <button @click="emit('download','documents/'+doc.id,doc.kind+'.pdf')">{{names[doc.kind]}} · v{{doc.version}}</button>
       <small>{{date(doc.at)}} {{doc.deliveredAt?' · Entregado '+date(doc.deliveredAt):''}}</small>
+      <small v-if="doc.vacationUntil">Vacaciones hasta el {{doc.vacationUntil.split('-').reverse().join('/')}}</small>
       <button v-if="doc.delivery || doc.closedAt" @click="emit('download','documents/'+doc.id+'?original=true',doc.kind+'-original.pdf')">Ver original</button>
     </div>
     <details v-if="item.replacedOpenings?.length" class="rounded-lg bg-slate-50 p-3 text-sm">
@@ -56,7 +57,9 @@
         <p v-else>Sin teléfono personal verificado. Puedes registrar la entrega personal.</p>
       </template>
       <p v-if="active?.status==='uncertain'">Envío sin confirmar. Verifica con la persona antes de renovar el acceso.</p>
-      <p class="text-sm">El aviso y la consulta por sí solos no inician plazos.</p>
+      <p v-if="item.state==='approved'" class="text-sm">Al abrir la comunicación con código, el portal registra el recibido y calcula el vencimiento si todas las pruebas están disponibles.</p>
+      <p v-else-if="item.state==='waiting'" class="text-sm">Para dar más tiempo por vacaciones, elige «Fijar o ampliar plazo».</p>
+      <p v-else-if="item.state==='decided'||item.state==='resolved'" class="text-sm">La entrega de esta actuación requiere confirmación.</p>
     </fieldset>
     <fieldset v-if="signer&&item.state!=='closed'" :disabled="pending||disabled" class="space-y-3">
       <label class="block">Siguiente acción
@@ -70,10 +73,16 @@
         <p v-if="action==='correctTerm'" class="rounded-md bg-amber-50 p-3">El expediente volverá a borrador con {{channel?.correctionDays}} días hábiles. Se conservará la apertura anterior y se desactivará su enlace y QR. No se enviará ningún aviso.</p>
         <p v-if="action==='amend'" class="text-sm">Usa esta opción para añadir una prueba nueva y volver a entregar la apertura con todos sus soportes.</p>
         <p v-if="action==='approve'">El PDF y los anexos quedarán fijos. Revisa los datos antes de aprobar.</p>
+        <div v-if="action==='approve'||action==='deadline'" class="rounded-lg bg-stone-50 p-3">
+          <label class="block">Último día de vacaciones (opcional)
+            <input type="date" v-model="vacationUntil" class="block mt-1" />
+          </label>
+          <p class="mt-1 text-sm">Se conservará el acceso y se contarán {{item.defenseDays}} días hábiles después de las vacaciones o de la entrega, lo que ocurra más tarde.</p>
+        </div>
         <label v-if="isDelivery" class="block">Fecha y hora de entrega efectiva
           <input type="datetime-local" v-model="at" />
         </label>
-        <label v-if="action==='deadline'||isDelivery&&item.state!=='resolved'" class="block">
+        <label v-if="action==='deadline'&&!vacationUntil||isDelivery&&item.state!=='resolved'" class="block">
           {{item.state==='decided'?'Impugnación hasta':'Descargos hasta'}} (hora de Colombia)
           <input type="datetime-local" v-model="until" />
           <p v-if="isDelivery && item.state==='approved'" class="text-sm">Si el inicio está pendiente, deja el plazo vacío. Confirma festivos, descansos y acceso a todos los anexos.</p>
@@ -95,7 +104,7 @@
         <p v-else-if="closingOutcome" class="rounded-md bg-slate-50 p-2">
           <b>Resultado al cerrar</b> · {{results[closingOutcome]}}
         </p>
-        <label class="block">{{prompt[action]||'Fundamento y resultado'}}
+        <label class="block">{{action==='deadline'&&vacationUntil?'Aclaración sobre la ampliación (opcional)':prompt[action]||'Fundamento y resultado'}}
           <textarea ref="editor" v-model="text" class="block w-full" :rows="action==='verbal'?8:3" maxlength="12000" />
         </label>
         <button v-if="action==='verbal'" type="button" :disabled="text.length>11972" @click="addExchange">Añadir pregunta y respuesta</button>
@@ -129,9 +138,10 @@ const actionsText:Record<string,string>={approve:'Aprobar apertura',archive:'Arc
 const names:Record<string,string>={approve:'Apertura',response:'Acuse de descargos',verbal:'Acta',requestVerbal:'Solicitud de diligencia',decide:'Decisión',appeal:'Impugnación',resolve:'Resolución',receipt:'Constancia',deadline:'Plazo',deliver:'Constancia y plazo',close:'Cierre'}
 const prompt:Record<string,string>={correctTerm:'Motivo de la corrección',approve:'Aclaración para el trabajador (opcional)',deliver:'Quién recibió y cómo quedó constancia',deliverDigital:'Cómo se verificó la recepción del documento y de todos sus anexos',response:'Versión del trabajador',verbal:'Transcripción completa de los descargos',decide:'Decisión motivada, medida o archivo',appeal:'Motivos y pruebas de la impugnación'}
 const outcome=ref(''),editor=ref<HTMLTextAreaElement>()
+const vacationUntil=ref('')
 const action=ref(''),at=ref(''),until=ref(''),text=ref(''),review=ref(''),findings=ref<string[]>([]),confirmed=ref(false),pending=ref(false),error=ref('')
 type Notice={kind?:string;emailStatus?:string;id:string;documentId:string;status:string;createdAt:string;accessedAt?:string;expiresAt:string;revokedAt?:string}
-type Channel={enabled:boolean;notifyBoth?:boolean;pair?:{key:string;ending:string;email:string};correctionDays?:number;documentId:string;ending?:string;notices:Notice[]}
+type Channel={version?:number;enabled:boolean;notifyBoth?:boolean;pair?:{key:string;ending:string;email:string};correctionDays?:number;documentId:string;ending?:string;notices:Notice[]}
 const mailStatuses:Record<string,string>={pending:'En cola',processing:'Enviando',sent:'Aceptado por el proveedor',retry:'Reintento pendiente',failed:'Fallido'}
 const statuses:Record<string,string>={pdf:'Acceso desde el PDF',pending:'En cola',sending:'Enviando',accepted:'Aceptado por WhatsApp',delivered:'Entregado por WhatsApp',failed:'Fallido',uncertain:'Por verificar'}
 const channel=ref<Channel>(),checked=ref(false),reasons=ref<Record<string,string>>({})
@@ -175,7 +185,15 @@ async function refresh(){
   if(!props.signer||!props.item.publications?.length && action.value!=='approve')return
   try{
     const response=await discipline.get<Channel>(root+'/'+props.item.id+'/notices')
-    if(seq===revision)channel.value=response
+    if(seq!==revision)return
+    channel.value=response
+    if(response.version && response.version>props.item.version){
+      const current=await discipline.get<RecordData>(root+'/'+props.item.id)
+      if(seq===revision && current.id===props.item.id){
+        action.value=''
+        emit('update',current)
+      }
+    }
   }catch{if(seq===revision)error.value='No se pudo consultar el canal privado. Vuelve a abrir el expediente.'}
 }
 watch(()=>[props.item.id,props.item.version,props.signer],refresh,{immediate:true})
@@ -183,8 +201,12 @@ const limit=computed(()=>props.item.state==='waiting'?props.item.deadline:props.
 const date=(s:string)=>new Date(s).toLocaleString('es-CO',{timeZone:'America/Bogota'})
 const utc=(s:string)=>s?new Date(s+'-05:00').toISOString():null
 watch(outcome,()=>{confirmed.value=false})
+watch(vacationUntil,()=>{
+  if(vacationUntil.value)until.value=''
+  confirmed.value=false
+})
 watch(action,()=>{
-  outcome.value=at.value=until.value=text.value=review.value=error.value=''
+  vacationUntil.value=outcome.value=at.value=until.value=text.value=review.value=error.value=''
   confirmed.value=false
   notify.value=true
   findings.value=props.item.facts.map(()=>'')
@@ -205,7 +227,7 @@ async function request(path:string,input:unknown,upload=false){
 }
 function advance(){
   if(!canAdvance.value)return
-  void request('/actions',{outcome:needsOutcome.value?outcome.value:undefined,version:props.item.version,action:action.value,text:text.value,at:utc(at.value),until:utc(until.value),review:review.value,findings:findings.value,confirmed:confirmed.value,notifyContact:notifyContact.value})
+  void request('/actions',{outcome:needsOutcome.value?outcome.value:undefined,version:props.item.version,action:action.value,text:text.value,at:utc(at.value),until:utc(until.value),vacationUntil:vacationUntil.value||undefined,review:review.value,findings:findings.value,confirmed:confirmed.value,notifyContact:notifyContact.value})
 }
 function attach(e:Event){
   const input=e.target as HTMLInputElement,file=input.files?.[0];input.value=''

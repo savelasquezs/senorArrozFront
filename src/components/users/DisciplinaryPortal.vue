@@ -11,8 +11,18 @@
       <b class="block">Expediente cerrado</b>{{data.closure}}
     </p>
     <p v-else class="rounded-lg bg-emerald-50 p-3">
-      {{limit?'Plazo hasta el '+date(limit)+' (Colombia).':'El inicio del plazo está pendiente de confirmar.'}}
-      <template v-if="!appeal && !limit && data.defenseDays">
+      <span v-if="opened" class="block text-sm">Apertura recibida el {{date(opened)}} (Colombia).</span>
+      <span v-if="opened && limit && data.defenseDays" class="block text-sm">Plazo inicial de {{data.defenseDays}} días hábiles.</span>
+      <b v-if="limit" class="block mb-1">Plazo hasta el {{date(limit)}} (Colombia).</b>
+      <span v-else-if="data.receiptFor" role="status" class="block mb-1">
+        <template v-if="!receiptError">Verificando la apertura y sus pruebas…</template>
+        <template v-else>
+          {{receiptError}}
+          <button class="mt-2 block bg-white" :disabled="busy" @click="confirmOpening">Reintentar verificación</button>
+        </template>
+      </span>
+      <span v-else class="block">La sede aún no ha confirmado la fecha límite.</span>
+      <template v-if="!appeal && !limit && !data.receiptFor && data.defenseDays">
         Tienes {{data.defenseDays}} días hábiles para responder, contados desde el día hábil siguiente a la entrega completa.
       </template>
       <template v-if="hasStay && !appeal">
@@ -56,7 +66,7 @@
 </template>
 <script setup lang="ts">
 import DeliveryStaySummary from '@/components/delivery/DeliveryStaySummary.vue'
-import {computed,onBeforeUnmount,ref} from 'vue'
+import {computed,onBeforeUnmount,onMounted,ref} from 'vue'
 import {saveBlob,type PortalRecord} from '@/services/MainAPI/discipline'
 import {validateLeaveFile} from '@/types/employeeLeave'
 const props=defineProps<{id:string;session:string;initial:PortalRecord;evidenceNumber?:number}>()
@@ -65,11 +75,37 @@ const data=ref(props.initial),busy=ref(false),error=ref(''),received=ref(false),
 const hasStay=computed(()=>data.value.facts.some(f=>f.stayContext))
 const appeal=computed(()=>['review','appealed','decided'].includes(data.value.status))
 const canRespond=computed(()=>['waiting','approved','review','appealed','decided'].includes(data.value.status))
+const opened=computed(()=>appeal.value?undefined:[...data.value.docs].reverse().find(doc=>doc.kind==='approve')?.deliveredAt)
+const receiptError=ref('')
 const limit=computed(()=>appeal.value?data.value.reviewUntil:data.value.deadline)
 const titles:Record<string,string>={approve:'Apertura',response:'Acuse de descargos',verbal:'Acta',requestVerbal:'Solicitud verbal',decide:'Decisión',appeal:'Acuse de impugnación',resolve:'Resolución',receipt:'Constancia',deadline:'Plazo'}
-const date=(s:string)=>new Date(s).toLocaleString('es-CO',{timeZone:'America/Bogota',dateStyle:'short',timeStyle:'short'})
+const date=(s:string)=>new Date(s).toLocaleString('es-CO',{timeZone:'America/Bogota',dateStyle:'medium',timeStyle:'short'})
 const abort=new AbortController()
-onBeforeUnmount(()=>abort.abort())
+function whenVisible(){
+  if(document.visibilityState==='hidden')return
+  document.removeEventListener('visibilitychange',whenVisible)
+  void confirmOpening()
+}
+onMounted(()=>{
+  if(!data.value.receiptFor)return
+  if(document.visibilityState==='hidden')document.addEventListener('visibilitychange',whenVisible)
+  else whenVisible()
+})
+onBeforeUnmount(()=>{
+  document.removeEventListener('visibilitychange',whenVisible)
+  abort.abort()
+})
+async function confirmOpening(){
+  const fileId=data.value.receiptFor
+  if(!fileId||busy.value)return
+  busy.value=true;receiptError.value=''
+  try{
+    const response=await send('receipt',JSON.stringify({id:props.id,session:props.session,fileId}))
+    data.value=await response.json()
+  }catch{
+    receiptError.value='No pudimos confirmar el recibido y el plazo. Vuelve a intentarlo o avisa a la sede si falta algún soporte.'
+  }finally{busy.value=false}
+}
 async function send(path:string,body:FormData|string){
   const url=(import.meta.env.VITE_API_URL||'http://localhost:8080/api').replace(/\/$/,'')+'/disciplinary-portal/'+path
   const response=await fetch(url,{method:'POST',body,credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',signal:abort.signal,
