@@ -98,6 +98,8 @@ export function whatsappConversationBranchLabel(conversation: WhatsAppConversati
 }
 
 export function conversationTitle(conversation: WhatsAppConversation) {
+  if (conversation.operationalContact?.isSharedPhone)
+    return conversation.operationalContact.name || conversation.phoneNumber || 'Celular de domicilios'
   return conversation.operationalContact?.name || conversation.contactName || conversation.customerName || conversation.whatsAppUsername || conversation.phoneNumber || 'Usuario de WhatsApp'
 }
 
