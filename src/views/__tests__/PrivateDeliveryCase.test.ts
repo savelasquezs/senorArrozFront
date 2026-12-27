@@ -36,7 +36,7 @@ describe('Consulta privada', () => {
   it.each(['','/evidencia/1'])('autentica el enlace privado %s y abre el hecho solicitado',async suffix=>{
     history.replaceState(null,'','/mi-caso#d-'+id+suffix)
     const record={employee:'Persona de prueba',branch:'Demo',version:3,docs:[],files:[],status:'waiting',
-      deadline:'2026-12-28T22:00:00Z',facts:[{id:'1',incidentId:10,articles:['118.22'],stayContext:{
+      defenseDays:3,deadline:suffix?'2026-12-28T22:00:00Z':null,facts:[{id:'1',incidentId:10,articles:['118.22'],stayContext:{
         lunch:'12:00 a 12:30',leave:'Aprobado · 15:00 a 15:30',assessment:'Coincidencia parcial',
         centerLatitude:6.2,centerLongitude:-75.5,orders:[{orderId:23,role:'before',label:'Entrega anterior · #23 · 12:50',address:'Carrera 20 # 5-12'}]
       }}]}
@@ -62,7 +62,8 @@ describe('Consulta privada', () => {
     expect(view.text()).toContain('Carrera 20 # 5-12')
     expect(view.text()).toContain(suffix?'Ocultar mapa':'Ver permanencia y pedidos en el mapa')
     expect(JSON.parse(request.mock.calls[1]![1].body).id).toBe(id)
-    expect(view.text()).toContain('Plazo hasta el')
+    expect(view.text()).toContain(suffix?'Plazo hasta el':'3 días hábiles')
+    expect(view.text()).not.toContain('cinco días')
     expect(view.text()).toContain('decidiremos con las pruebas comunicadas')
     expect(request).toHaveBeenCalledTimes(2)
     await view.get('textarea').setValue('Tengo una explicación')

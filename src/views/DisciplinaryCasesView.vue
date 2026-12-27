@@ -133,7 +133,7 @@ function nextAction(row:RecordData){
   return labels[row.state]
 }
 const labels:Record<string,string>={draft:'Borrador privado',amending:'Añadir pruebas',approved:'Por entregar',waiting:'Descargos',decided:'Comunicar decisión',review:'Impugnación abierta',appealed:'Resolver impugnación',resolved:'Comunicar resolución',closed:'Cerrado'}
-const events:Record<string,string>={notice:'Aviso privado solicitado',revoke:'Acceso retirado',created:'Creación',edited:'Edición',uploaded:'Anexo',removed:'Soporte retirado',approve:'Apertura aprobada',deliver:'Entrega',amend:'Nuevo traslado',verbal:'Acta',response:'Descargos',responseFile:'Prueba recibida',requestVerbal:'Diligencia solicitada',deadline:'Plazo',decide:'Decisión',appeal:'Impugnación',resolve:'Resolución',archive:'Archivo',close:'Cierre'}
+const events:Record<string,string>={notice:'Aviso privado solicitado',revoke:'Acceso retirado',created:'Creación',edited:'Edición',correctTerm:'Corrección de plazo antes de entregar',uploaded:'Anexo',removed:'Soporte retirado',approve:'Apertura aprobada',deliver:'Entrega',amend:'Nuevo traslado',verbal:'Acta',response:'Descargos',responseFile:'Prueba recibida',requestVerbal:'Diligencia solicitada',deadline:'Plazo',decide:'Decisión',appeal:'Impugnación',resolve:'Resolución',archive:'Archivo',close:'Cierre'}
 const date=(value:string)=>new Date(value).toLocaleString('es-CO',{timeZone:'America/Bogota'})
 function rule(code:string){return context.value?.rules.find(r=>r.code===code)}
 function filterRules(f:Fact){

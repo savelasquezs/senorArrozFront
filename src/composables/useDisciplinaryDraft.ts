@@ -35,6 +35,7 @@ export function useDisciplinaryDraft(){
             fact.stayContext=stored?.stayContext
           }
           item.branch=saved.branch
+          item.defenseDays=saved.defenseDays
           dirty.value=false
         }
         error.value=''
