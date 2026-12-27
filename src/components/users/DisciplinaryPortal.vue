@@ -27,7 +27,7 @@
     <div v-for="(f,index) in data.facts" :key="f.id" class="space-y-2 border-t pt-4">
       <h2 class="font-bold">Hecho {{index+1}} · {{f.day}}</h2>
       <p class="whitespace-pre-wrap break-words">{{f.story}}</p>
-      <DeliveryStaySummary v-if="f.stayContext" :context="f.stayContext" with-map />
+      <DeliveryStaySummary v-if="f.stayContext" :context="f.stayContext" with-map :open-evidence="index+1===evidenceNumber" />
       <p>RIT {{data.regulation}} · Art. {{f.articles.join(', ')}}</p>
       <p v-if="f.observation">{{f.observation}}</p>
       <button v-if="f.incidentId" :disabled="busy" @click="download(undefined,'seguimiento.json',f.incidentId)">Descargar registro GPS</button>
@@ -56,7 +56,7 @@ import DeliveryStaySummary from '@/components/delivery/DeliveryStaySummary.vue'
 import {computed,onBeforeUnmount,ref} from 'vue'
 import {saveBlob,type PortalRecord} from '@/services/MainAPI/discipline'
 import {validateLeaveFile} from '@/types/employeeLeave'
-const props=defineProps<{id:string;session:string;initial:PortalRecord}>()
+const props=defineProps<{id:string;session:string;initial:PortalRecord;evidenceNumber?:number}>()
 const emit=defineEmits<{close:[]}>()
 const data=ref(props.initial),busy=ref(false),error=ref(''),received=ref(false),verbal=ref(false),text=ref(''),picker=ref<HTMLInputElement>()
 const hasStay=computed(()=>data.value.facts.some(f=>f.stayContext))

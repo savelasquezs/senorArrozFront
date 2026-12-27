@@ -88,6 +88,7 @@ import type {
 } from '@/services/MainAPI/deliveryTrackingIncidentsApi'
 import {
   drawStayOrders,
+  stayOrderHtml,
   loadDeliveryMap,
   escapeMapHtml,
   formatStayDuration,
@@ -403,7 +404,7 @@ function stayPopup(deliveryman: DeliveryPlaybackDeliveryman, stay: DeliveryPlayb
   const end = stay.endedAt ? formatDateTime(stay.endedAt) : 'Sin dato'
   const review = props.stayContext
   const relatedOrders = review && Math.abs(time(review.startedAt) - time(stay.startedAt)) < 1000
-    ? review.orders.map(o => '<br>' + escapeMapHtml(o.label)).join('')
+    ? review.orders.map(o => '<br>' + stayOrderHtml(o)).join('')
     : stay.orders.map(orderDescription).join('')
   return `<div style="max-width:320px;font-size:12px;line-height:1.45"><b>Estadía · ${escapeMapHtml(deliveryman.deliverymanName)}</b><br>Inicio: ${formatDateTime(stay.startedAt)}<br>Evidencia hasta: ${end}<br>Duración respaldada: <b>${duration}</b><br>Puntos agrupados: ${stay.pointCount}<br>Ubicación aproximada: ${stay.centerLatitude.toFixed(6)}, ${stay.centerLongitude.toFixed(6)}<br>Radio observado: ${Math.round(stay.radiusMeters)} m<br>Distancia a sucursal: ${stay.distanceToBranchMeters == null ? 'sin dato' : `${Math.round(stay.distanceToBranchMeters)} m`}<br>Distancia al pedido: ${stay.distanceToOrderMeters == null ? 'sin dato' : `${Math.round(stay.distanceToOrderMeters)} m`}${relatedOrders || '<br>Sin pedidos relacionados'}</div>`
 }

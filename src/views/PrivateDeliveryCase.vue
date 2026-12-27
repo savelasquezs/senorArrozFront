@@ -5,7 +5,7 @@
         <img :src="'/favicon.png'" alt="" class="h-11 w-11 rounded-xl" />
         <div><b class="text-lg">Señor Arroz</b><p class="text-xs text-slate-600">{{privateCase?'Consulta privada':'Domicilios · Consulta privada'}}</p></div>
       </header>
-      <DisciplinaryPortal v-if="portal" :id="id" :session="portal.session" :initial="portal.record" @close="close" />
+      <DisciplinaryPortal v-if="portal" :id="id" :session="portal.session" :initial="portal.record" :evidence-number="evidenceNumber" @close="close" />
       <section v-else-if="!record" class="mx-auto mt-[9vh] max-w-sm rounded-2xl border border-stone-200 bg-white p-6 shadow-sm">
         <h1 class="text-xl font-bold">{{ closed ? 'Consulta no disponible' : privateCase ? 'Consulta tu expediente' : 'Consulta tu recorrido' }}</h1>
         <p class="my-3 text-sm leading-relaxed text-slate-600">{{ closed ? 'El enlace venció o fue retirado. Consulta con tu administrador.' : 'Para proteger tu información, solicita un código en tu WhatsApp registrado.' }}</p>
@@ -54,7 +54,10 @@ import DisciplinaryPortal from '@/components/users/DisciplinaryPortal.vue'
 import type { PortalRecord } from '@/services/MainAPI/discipline'
 const privateCase=location.hash.startsWith('#d-')
 const portal=shallowRef<{session:string;record:PortalRecord}>()
-const id = location.hash.slice(privateCase?3:1).replace(/^([a-f0-9]{8})([a-f0-9]{4})([a-f0-9]{4})([a-f0-9]{4})([a-f0-9]{12})$/i, '$1-$2-$3-$4-$5')
+const link = location.hash.slice(privateCase?3:1)
+const evidence = privateCase ? link.match(/\/evidencia\/([1-9]|1\d|20)$/) : null
+const evidenceNumber = evidence ? Number(evidence[1]) : undefined
+const id = (evidence ? link.slice(0, evidence.index) : link).replace(/^([a-f0-9]{8})([a-f0-9]{4})([a-f0-9]{4})([a-f0-9]{4})([a-f0-9]{12})$/i, '$1-$2-$3-$4-$5')
 history.replaceState(null,'',location.pathname)
 const closed = ref(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id))
 const code = ref(''), sent = ref(false), busy = ref(false), error = ref(''), wait = ref(0)
@@ -85,8 +88,19 @@ const tick = window.setInterval(() => {
 },1000)
 function close() { portal.value=undefined;record.value = undefined; closed.value = true; code.value = '' }
 const abort = new AbortController()
+function reopenEvidence() {
+  if (!location.hash.startsWith('#d-')) return
+  close()
+  location.reload()
+}
 window.addEventListener('pagehide',close)
-onUnmounted(() => { abort.abort(); clearInterval(tick); window.removeEventListener('pagehide',close) })
+window.addEventListener('hashchange',reopenEvidence)
+onUnmounted(() => {
+  abort.abort()
+  clearInterval(tick)
+  window.removeEventListener('pagehide',close)
+  window.removeEventListener('hashchange',reopenEvidence)
+})
 async function submit(verify:boolean) {
   if (busy.value || closed.value) return
   busy.value = true

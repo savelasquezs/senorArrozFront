@@ -1,11 +1,15 @@
 <template>
-  <section class="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-800">
+  <section ref="panel" class="scroll-mt-4 space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-800">
     <h3 class="font-semibold">Pedidos y horarios del día <span class="font-normal text-slate-600">· Hora de Colombia</span></h3>
     <ul v-if="context.orders.length" class="space-y-1.5">
       <li v-for="order in context.orders" :key="order.orderId" class="flex items-start gap-2">
         <span class="inline-block size-5 shrink-0 rounded-full text-center text-xs font-bold leading-5 text-white"
           :style="{ background: stayOrderStyles[order.role].color }">{{ stayOrderStyles[order.role].label }}</span>
-        <span>{{ order.label }}<span v-if="order.latitude == null || order.longitude == null" class="text-slate-600"> · Sin ubicación</span></span>
+        <span class="min-w-0 break-words">
+          {{ order.label }}
+          <span class="block font-medium">{{ order.address || 'Dirección no registrada' }}<span
+            v-if="order.latitude == null || order.longitude == null" class="font-normal text-slate-600"> · Sin coordenadas</span></span>
+        </span>
       </li>
     </ul>
     <p v-else>Sin pedido vinculado a la permanencia.</p>
@@ -28,12 +32,16 @@
 </template>
 
 <script setup lang="ts">
-import { defineAsyncComponent, ref } from 'vue'
+import { defineAsyncComponent, onMounted, ref } from 'vue'
 import { preloadDeliveryMap, stayOrderStyles } from '@/composables/useDeliveryRoutePlayback'
 import type { DeliveryStayReview } from '@/services/MainAPI/deliveryTrackingIncidentsApi'
 
-defineProps<{ context: DeliveryStayReview; withMap?: boolean }>()
-const open = ref(false)
+const props = defineProps<{ context: DeliveryStayReview; withMap?: boolean; openEvidence?: boolean }>()
+const panel = ref<HTMLElement>()
+const open = ref(!!props.openEvidence)
+onMounted(() => {
+  if (open.value) panel.value?.scrollIntoView?.({ block: 'start' })
+})
 function toggleMap() {
   open.value = !open.value
   if (open.value) preloadDeliveryMap()

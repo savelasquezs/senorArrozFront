@@ -134,17 +134,21 @@ export function drawStayOrders(map: google.maps.Map, info: google.maps.InfoWindo
     bounds.extend(position)
     const marker = new google.maps.Marker({
       map, position, zIndex: 26,
-      title: group.map(o => o.label).join('\n'),
+      title: group.map(o => [o.label, o.address].filter(Boolean).join(' · ')).join('\n'),
       label: { text: letters, color: '#ffffff', fontWeight: '700', fontSize: '12px' },
       icon: { path: google.maps.SymbolPath.CIRCLE, fillColor: style.color, fillOpacity: 1,
         strokeWeight: 2, strokeColor: '#ffffff', scale: Math.max(13, letters.length * 4 + 4) },
     })
     marker.addListener('click', () => {
-      info.setContent(group.map(o => '<b>' + escapeMapHtml(o.label) + '</b>').join('<br>'))
+      info.setContent(group.map(stayOrderHtml).join('<br>'))
       info.open({ map, anchor: marker })
     })
     return marker
   })
+}
+
+export function stayOrderHtml(order: DeliveryStayOrder) {
+  return '<b>' + escapeMapHtml(order.label) + '</b><br>' + escapeMapHtml(order.address || 'Dirección no registrada')
 }
 
 export function escapeMapHtml(value: unknown) {

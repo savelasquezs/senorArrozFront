@@ -97,6 +97,7 @@ export interface DeliveryStayOrder {
   orderId: number
   role: 'before' | 'during' | 'after' | 'reference' | 'untimed'
   label: string
+  address?: string | null
   latitude: number | null
   longitude: number | null
 }

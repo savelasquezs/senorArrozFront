@@ -131,9 +131,20 @@ describe('DeliveryRoutePlayback overlays', () => {
     })
   })
 
+  it('mantiene el intervalo y el centro GPS cuando no se puede cargar el mapa', async () => {
+    vi.stubEnv('VITE_GOOGLE_MAPS_API_KEY', '')
+    const evidence = mount(DeliveryIncidentEvidenceMap, { props: { locations: [], showStayRadius: true,
+      startedAt: data.from, endedAt: data.to, centerLatitude: 6.25, centerLongitude: -75.51, radiusMeters: 20 } })
+    await flushPromises()
+    expect(evidence.text()).toContain('Registro GPS')
+    expect(evidence.text()).toContain('6.250000, -75.510000 · Radio de 20 m')
+    expect(evidence.text()).not.toContain('Estadía agrupada')
+    evidence.unmount()
+  })
+
   it('muestra pedidos de la permanencia en ambos mapas incluso antes de reproducir', async () => {
     const orders = [
-      { orderId: 31, role: 'before' as const, label: 'Entrega anterior · #31 · 11:55', latitude: 6.2, longitude: -75.5 },
+      { orderId: 31, role: 'before' as const, label: 'Entrega anterior · #31 · 11:55', address: 'Calle 42 # 10-15', latitude: 6.2, longitude: -75.5 },
       { orderId: 32, role: 'after' as const, label: 'Entrega posterior · #32 · 12:20', latitude: 6.3, longitude: -75.5 },
       { orderId: 33, role: 'untimed' as const, label: 'Sin hora de entrega · #33', latitude: null, longitude: null },
     ]
@@ -147,6 +158,7 @@ describe('DeliveryRoutePlayback overlays', () => {
     expect(importLibrary).toHaveBeenCalledTimes(1)
     const previous = markerInstances.filter(m => m.title.includes('#31'))
     expect(previous).toHaveLength(2)
+    expect(previous.every(m => m.title.includes('Calle 42 # 10-15'))).toBe(true)
     expect(previous[0]!.options.label.text).toBe('A')
     expect(markerInstances.filter(m => m.title.includes('#32'))).toHaveLength(2)
     expect(markerInstances.some(m => m.title.includes('#33'))).toBe(false)

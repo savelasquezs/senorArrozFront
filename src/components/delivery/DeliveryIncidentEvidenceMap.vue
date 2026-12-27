@@ -1,10 +1,14 @@
 <template>
   <div>
-    <div v-if="error" class="flex h-72 items-center justify-center rounded-xl border border-amber-200 bg-amber-50 px-6 text-center text-sm text-amber-800">
-      {{ error }}
+    <div v-if="error" class="space-y-1 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+      <p>{{ error }}</p>
+      <p v-if="start && end">Registro GPS · {{ formatDateTime(start) }} – {{ formatDateTime(end) }} (Colombia)</p>
+      <p v-if="showStayRadius && centerLatitude != null && centerLongitude != null">
+        Centro aproximado · {{ centerLatitude.toFixed(6) }}, {{ centerLongitude.toFixed(6) }} · Radio de {{ Math.round(radiusMeters) }} m
+      </p>
     </div>
     <div v-else ref="mapContainer" class="h-[420px] w-full rounded-xl border border-gray-200" />
-    <div class="mt-2 flex flex-wrap gap-3 text-xs text-gray-600">
+    <div v-if="!error" class="mt-2 flex flex-wrap gap-3 text-xs text-gray-600">
       <span v-if="showStayRadius" class="flex items-center gap-1"><i class="h-2.5 w-2.5 rounded-full bg-amber-400" /> Estadía agrupada</span>
       <span v-if="locations.length" class="flex items-center gap-1"><i class="h-2.5 w-2.5 rounded-full bg-gray-400" /> Margen</span>
       <span v-if="!reviewOrders?.length && hasCurrentRouteOrder()" class="flex items-center gap-1"><i class="h-2.5 w-2.5 rounded-full bg-violet-600" /> Pedido de ruta en curso</span>
@@ -15,9 +19,9 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { supportedStayDuration } from '@/utils/trackingEvidence'
-import { loadDeliveryMap, drawStayOrders, escapeMapHtml, formatStayDuration } from '@/composables/useDeliveryRoutePlayback'
+import { loadDeliveryMap, drawStayOrders, stayOrderHtml, escapeMapHtml, formatStayDuration } from '@/composables/useDeliveryRoutePlayback'
 import type { DeliveryStayOrder, DeliveryIncidentLocationEvidence, DeliveryPlaybackStay } from '@/services/MainAPI/deliveryTrackingIncidentsApi'
 
 const props = defineProps<{
@@ -42,6 +46,8 @@ const props = defineProps<{
   orderLongitude?: number | null
 }>()
 
+const start = computed(() => props.stay?.startedAt || props.startedAt)
+const end = computed(() => props.endedAt || props.stay?.endedAt)
 const mapContainer = ref<HTMLDivElement | null>(null)
 const error = ref('')
 let map: google.maps.Map | null = null
@@ -65,10 +71,10 @@ function currentDurationSeconds() {
 
 function stayDetails() {
   const stay = props.stay
-  const startedAt = stay?.startedAt || props.startedAt
-  const endedAt = props.endedAt || stay?.endedAt
+  const startedAt = start.value
+  const endedAt = end.value
   if (props.reviewOrders && startedAt && endedAt) {
-    const orders = props.reviewOrders.map(o => '<br>' + escapeMapHtml(o.label)).join('')
+    const orders = props.reviewOrders.map(o => '<br>' + stayOrderHtml(o)).join('')
     return `<div style="max-width:300px"><b>Permanencia</b><br>${formatDateTime(startedAt)} – ${formatDateTime(endedAt)}<br>Radio observado: ${Math.round(props.radiusMeters)} m${orders}</div>`
   }
   const orders = stay?.orders || []
@@ -230,7 +236,7 @@ function resolveCenter() {
 async function initialize() {
   const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY
   if (!apiKey) {
-    error.value = 'Google Maps no está configurado. La evidencia numérica continúa disponible.'
+    error.value = 'El mapa no está disponible.'
     return
   }
   try {
@@ -248,7 +254,7 @@ async function initialize() {
     infoWindow = new google.maps.InfoWindow()
     renderEvidence()
   } catch {
-    error.value = 'No fue posible cargar el mapa. La evidencia numérica continúa disponible.'
+    error.value = 'No fue posible cargar el mapa.'
   }
 }
 
