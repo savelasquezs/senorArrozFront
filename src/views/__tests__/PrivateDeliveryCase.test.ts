@@ -6,6 +6,44 @@ const id = 'a8eb44ba-d6d2-4b98-821b-538c3d532438'
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 
 describe('Consulta privada', () => {
+  it.each(['','/correo','/evidencia/1'])('registra una única entrega al mostrar la apertura %s y responde con la versión recibida',async suffix=>{
+    history.replaceState(null,'','/mi-caso#d-'+id+suffix)
+    const doc={id:'documento',kind:'approve',version:2,at:'2026-12-31T19:00:00Z'}
+    const record={employee:'Prueba',branch:'Sede',version:2,docs:[doc],facts:[],files:[],status:'approved',defenseDays:3,receiptFor:doc.id}
+    const delivered={...record,status:'waiting',receiptFor:null,version:3,docs:[{...doc,deliveredAt:'2026-12-31T19:01:00Z'}],deadline:'2027-01-07T04:59:59.999Z'}
+    const request=vi.fn()
+      .mockResolvedValueOnce({ok:true,status:204})
+      .mockResolvedValueOnce({ok:true,status:200,json:async()=>({record,session:'test',serverTime:doc.at,expiresAt:'2026-12-31T19:20:00Z'})})
+      .mockResolvedValueOnce({ok:false,status:409})
+      .mockResolvedValueOnce({ok:true,status:200,json:async()=>delivered})
+      .mockResolvedValueOnce({ok:true,status:200,json:async()=>({...delivered,version:4})})
+    vi.stubGlobal('fetch',request)
+    const view=mount(PrivateDeliveryCase)
+    await view.get('form').trigger('submit')
+    await flushPromises()
+    expect(view.text()).toContain('registrará el recibido')
+    expect(request).toHaveBeenCalledTimes(1)
+    await view.get('input').setValue('123456')
+    await view.get('form').trigger('submit')
+    await flushPromises()
+    expect(request.mock.calls[2]![0]).toContain('/disciplinary-portal/receipt')
+    expect(JSON.parse(request.mock.calls[2]![1].body)).toEqual({id,session:'test',fileId:doc.id})
+    expect(view.text()).toContain('No pudimos confirmar')
+    expect(view.text()).not.toContain('Apertura recibida')
+    await view.get('[role=status] button').trigger('click')
+    await flushPromises()
+    expect(view.text()).toContain('Apertura recibida el')
+    expect(view.text()).toContain('Plazo inicial de 3 días hábiles')
+    expect(view.text()).toContain('Plazo hasta el')
+    expect(view.text()).not.toContain('pendiente de confirmar')
+    document.dispatchEvent(new Event('visibilitychange'))
+    await view.get('textarea').setValue('Mi versión')
+    await view.get('form').trigger('submit')
+    await flushPromises()
+    expect(request.mock.calls[4]![1].body.get('version')).toBe('3')
+    expect(request).toHaveBeenCalledTimes(5)
+    view.unmount()
+  })
   it('no solicita códigos durante la vista previa y limita la consulta a un caso', async () => {
     history.replaceState(null, '', '/mi-caso#' + id)
     const request = vi.fn().mockResolvedValueOnce({ok:true,status:204}).mockResolvedValueOnce({

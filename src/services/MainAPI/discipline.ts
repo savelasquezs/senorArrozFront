@@ -13,12 +13,12 @@ export type RecordData = {
   summary?:string; dueAt?:string; checkDelivery?:boolean
   defenseDays?:number; replacedOpenings?:{id:string;version:number;at:string}[]
   closure?:string; deadline?:string; reviewUntil?:string; responses?:Attachment[]
-  publications?:{id:string;kind:string;at:string;version:number;text:string;deliveredAt?:string;delivery?:{channel:string};outcome?:string;closedAt?:string}[]
+  publications?:{id:string;kind:string;at:string;version:number;text:string;deliveredAt?:string;vacationUntil?:string;delivery?:{channel:string};outcome?:string;closedAt?:string}[]
   facts:Fact[]; files:Attachment[]; history:{kind:string;actor:number;at:string;version:number;text?:string}[]
 }
 export type Context = {people:{id:number;name:string}[]; rules:Rule[]; signer:boolean; branchId:number; regulation:string}
 export type PortalRecord = Pick<RecordData,'employee'|'branch'|'version'|'closure'|'defenseDays'|'deadline'|'reviewUntil'|'facts'|'files'|'responses'> & {
-  status:string; employer:string;regulation:string;docs:{id:string;kind:string;at:string;version:number;deliveredAt?:string}[]
+  status:string; receiptFor?:string|null; employer:string;regulation:string;docs:{id:string;kind:string;at:string;version:number;deliveredAt?:string}[]
 }
 export type Assessment = {mode:string;message?:string;items:{code:string;reason:string;question:string}[]}
 export type Source = {existing?:string; userId:number;branchId:number;day:string;story:string;context:string;stayContext?:DeliveryStayReview}
