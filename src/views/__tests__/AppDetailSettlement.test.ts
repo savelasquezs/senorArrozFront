@@ -29,6 +29,7 @@ async function mountDetail() {
     mocks.confirm.mockResolvedValue(true)
     const wrapper = shallowMount(AppDetail, { global: { stubs: {
         BaseCard: { template: '<section><slot name="header" /><slot /></section>' },
+        BaseButton: { template: '<button><slot /></button>' },
     } } })
     await flushPromises()
     const button = (label: string) => wrapper.findAll('button').find(b => b.text() === label)!
@@ -81,5 +82,27 @@ it('locks during confirmation and releases on cancellation and failed mutation',
     await flushPromises()
     expect(mocks.unsettle).toHaveBeenCalledTimes(2)
     expect(mocks.payments).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+})
+
+it('keeps the confirmed selection even if a list refresh clears selection during the dialog', async () => {
+    const { wrapper, button } = await mountDetail()
+    await wrapper.findAll('tbody input[type="checkbox"]')[0].setValue(true)
+    let confirm!: (result: boolean) => void
+    mocks.confirm.mockImplementationOnce(() => new Promise<boolean>(resolve => { confirm = resolve }))
+    const batch = wrapper.findAll('button').find(b => b.text().includes('Liquidar Seleccionados'))!
+    batch.element.click()
+    batch.element.click()
+    await flushPromises()
+    expect(mocks.confirm).toHaveBeenCalledTimes(1)
+    expect(mocks.settle).not.toHaveBeenCalled()
+    await button('Actualizar').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('button').some(b => b.text().includes('Liquidar Seleccionados'))).toBe(false)
+    confirm(true)
+    await flushPromises()
+    expect(mocks.settle).toHaveBeenCalledTimes(1)
+    expect(mocks.settle).toHaveBeenCalledWith(11)
+    expect(mocks.settleMultiple).not.toHaveBeenCalled()
     wrapper.unmount()
 })
