@@ -105,7 +105,6 @@
           </details>
           <button class="primary" :disabled="busy||saving" @click="save">Guardar borrador</button>
         </template>
-        <button v-if="record.version && (editable||record.state==='amending')" :disabled="busy" @click="task(()=>download('pdf','expediente.pdf'))">Descargar PDF</button>
       </div>
       <DisciplinaryProcedure v-if="record.version" :item="record" :signer="context.signer" :disabled="busy||dirty||saving"
         @pending="processing=$event" @update="record=$event" @download="(path,name)=>task(()=>download(path,name))" />

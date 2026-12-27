@@ -10,20 +10,28 @@
     <p v-if="item.defenseDays && (['draft','approved','amending'].includes(item.state) || item.state==='waiting' && !limit)" class="text-sm">
       <b>Descargos · {{item.defenseDays}} días hábiles</b> desde el día hábil siguiente a la entrega completa.
     </p>
-    <div v-for="doc in item.replacedOpenings" :key="doc.id" class="flex flex-wrap items-center gap-2">
-      <button @click="emit('download','documents/'+doc.id,'apertura-anterior.pdf')">Apertura · v{{doc.version}} · Sin entregar</button>
-      <small>Solo historial · {{date(doc.at)}}</small>
+    <div v-if="item.state==='draft'||item.state==='amending'" class="flex flex-wrap items-center gap-2">
+      <button :disabled="disabled||pending" @click="emit('download','pdf','apertura-borrador-v'+item.version+'.pdf')">Ver borrador de apertura · v{{item.version}} (PDF)</button>
+      <small>Vista previa sin aprobar ni enviar.</small>
     </div>
     <div v-for="doc in item.publications" :key="doc.id" class="flex flex-wrap items-center gap-2">
       <button @click="emit('download','documents/'+doc.id,doc.kind+'.pdf')">{{names[doc.kind]}} · v{{doc.version}}</button>
       <small>{{date(doc.at)}} {{doc.deliveredAt?' · Entregado '+date(doc.deliveredAt):''}}</small>
       <button v-if="doc.delivery || doc.closedAt" @click="emit('download','documents/'+doc.id+'?original=true',doc.kind+'-original.pdf')">Ver original</button>
     </div>
+    <details v-if="item.replacedOpenings?.length" class="rounded-lg bg-slate-50 p-3 text-sm">
+      <summary class="cursor-pointer font-medium">Historial de aperturas sustituidas</summary>
+      <p class="my-2">Estos documentos conservan el plazo anterior. Solo para consulta, no entregar.</p>
+      <div v-for="doc in item.replacedOpenings" :key="doc.id" class="flex flex-wrap items-center gap-2">
+        <button @click="emit('download','documents/'+doc.id,'apertura-sustituida-v'+doc.version+'-no-entregar.pdf')">Apertura sustituida · v{{doc.version}}</button>
+        <small>Sin entregar · {{date(doc.at)}}</small>
+      </div>
+    </details>
     <button v-for="file in item.responses" :key="file.id" @click="emit('download','files/'+file.id,file.name)">{{file.name}}</button>
     <fieldset v-if="channel && (channel.enabled || channel.notices.length)" :disabled="pending||disabled" class="space-y-2 rounded-lg bg-slate-50 p-3">
       <div class="flex flex-wrap items-center justify-between gap-2"><b>Consulta privada</b><button @click="refresh">Actualizar estado</button></div>
       <div v-for="n in channel.notices" :key="n.id" class="border-t pt-2">
-        <p>{{n.kind && names[n.kind] || (n.documentId===channel.documentId?'Documento actual':'Documento anterior')}} · {{date(n.createdAt)}}</p>
+        <p>{{noticeTitle(n)}} · {{date(n.createdAt)}}</p>
         <p v-if="n.revokedAt">Acceso retirado</p>
         <p v-else-if="n.emailStatus" class="text-sm">WhatsApp · {{statuses[n.status]}}<br />Correo · {{mailStatuses[n.emailStatus] || 'Por verificar'}}</p>
         <p v-else>{{statuses[n.status]}}</p>
@@ -127,6 +135,11 @@ type Channel={enabled:boolean;notifyBoth?:boolean;pair?:{key:string;ending:strin
 const mailStatuses:Record<string,string>={pending:'En cola',processing:'Enviando',sent:'Aceptado por el proveedor',retry:'Reintento pendiente',failed:'Fallido'}
 const statuses:Record<string,string>={pdf:'Acceso desde el PDF',pending:'En cola',sending:'Enviando',accepted:'Aceptado por WhatsApp',delivered:'Entregado por WhatsApp',failed:'Fallido',uncertain:'Por verificar'}
 const channel=ref<Channel>(),checked=ref(false),reasons=ref<Record<string,string>>({})
+function noticeTitle(n:Notice){
+  const previous=props.item.replacedOpenings?.find(doc=>doc.id===n.documentId)
+  if(previous)return 'Apertura sustituida · v'+previous.version
+  return n.kind && names[n.kind] || (n.documentId===channel.value?.documentId?'Documento actual':'Documento anterior')
+}
 const active=computed(()=>channel.value?.notices.find(n=>n.documentId===channel.value?.documentId&&!n.revokedAt))
 const isDelivery=computed(()=>action.value==='deliver'||action.value==='deliverDigital')
 const results:Record<string,string>={
