@@ -53,7 +53,7 @@
             <button class="break-all" @click="task(()=>download('files/'+file.id,file.name))">{{file.name}}</button>
             <button v-if="editable" @click="task(()=>remove(file.id))">Quitar</button>
           </div>
-          <label v-if="editable" class="block text-sm">Hasta 5 archivos privados de 5 MiB por hecho.
+          <label v-if="editable||record.state==='amending'" class="block text-sm">Hasta 5 archivos privados de 5 MiB por hecho.
             <input class="mt-1 block w-full" type="file" multiple accept=".pdf,.png,.jpg,.jpeg" @change="upload($event,fact.id)" />
           </label>
         </div>
@@ -88,13 +88,16 @@
           </details>
           <button class="primary" :disabled="busy||saving" @click="save">Guardar borrador</button>
         </template>
-        <button v-if="record.version" :disabled="busy" @click="task(()=>download('pdf','expediente.pdf'))">Descargar PDF</button>
+        <button v-if="record.version && (editable||record.state==='amending')" :disabled="busy" @click="task(()=>download('pdf','expediente.pdf'))">Descargar PDF</button>
       </div>
+      <DisciplinaryProcedure v-if="record.version" :item="record" :signer="context.signer" :disabled="busy||dirty||saving"
+        @update="record=$event" @download="(path,name)=>task(()=>download(path,name))" />
       <details><summary>Historial</summary><p v-for="event in record.history" :key="event.version">{{date(event.at)}} · {{events[event.kind]||event.kind}} · Usuario {{event.actor}} {{event.text}}</p></details>
     </template>
   </main>
 </template>
 <script setup lang="ts">
+import DisciplinaryProcedure from '@/components/users/DisciplinaryProcedure.vue'
 import {ref,watch} from 'vue'
 import {useRoute} from 'vue-router'
 import {useBranchContextStore} from '@/store/branchContext'
@@ -103,8 +106,8 @@ import {discipline as api,root,type Context,type Fact,type RecordData} from '@/s
 const {record,dirty,busy,saving,error,editable,answers,thinking,contextHint,task,change,flush,start,edit,attachIncident,suggest,upload,remove,download}=useDisciplinaryDraft()
 const route=useRoute(),branch=useBranchContextStore()
 const context=ref<Context>(),rows=ref<RecordData[]>([]),page=ref(1),more=ref(false),person=ref(0),state=ref(''),incident=ref<number>(),search=ref<Record<string,string>>({})
-const labels:Record<string,string>={draft:'Borrador privado'}
-const events:Record<string,string>={created:'Creación',edited:'Edición',uploaded:'Anexo',removed:'Soporte retirado'}
+const labels:Record<string,string>={draft:'Borrador privado',amending:'Añadir pruebas',approved:'Por entregar',waiting:'Descargos',decided:'Comunicar decisión',review:'Impugnación abierta',appealed:'Resolver impugnación',resolved:'Comunicar resolución',closed:'Cerrado'}
+const events:Record<string,string>={created:'Creación',edited:'Edición',uploaded:'Anexo',removed:'Soporte retirado',approve:'Apertura aprobada',deliver:'Entrega',amend:'Nuevo traslado',verbal:'Acta',response:'Descargos',responseFile:'Prueba recibida',requestVerbal:'Diligencia solicitada',deadline:'Plazo',decide:'Decisión',appeal:'Impugnación',resolve:'Resolución',archive:'Archivo',close:'Cierre'}
 const date=(value:string)=>new Date(value).toLocaleString('es-CO',{timeZone:'America/Bogota'})
 function rule(code:string){return context.value?.rules.find(r=>r.code===code)}
 function filterRules(f:Fact){
@@ -139,7 +142,7 @@ function load(){
 }
 watch(()=>[branch.revision,route.fullPath],load,{immediate:true})
 </script>
-<style scoped>
+<style>
 .cases{color:#1e3435}
 .cases button,.cases input:not([type=checkbox]),.cases select,.cases textarea{padding:.55rem .75rem;border:1px solid #b7cac6;border-radius:.5rem;background:white;max-width:100%}
 .cases button,.cases summary{color:#006450;cursor:pointer;font-weight:600;font-size:.9rem}

@@ -8,6 +8,8 @@ export type Fact = { id:string; day:string|null; story:string; incidentId?:numbe
 export type Attachment = {id:string; factId:string; name:string; mime:string; size:number}
 export type RecordData = {
   id:string; userId:number; employee:string; branchId:number; branch:string; state:string; version:number; updatedAt:string
+  deadline?:string; reviewUntil?:string; responses?:Attachment[]
+  publications?:{id:string;kind:string;at:string;version:number;text:string;deliveredAt?:string}[]
   facts:Fact[]; files:Attachment[]; history:{kind:string;actor:number;at:string;version:number;text?:string}[]
 }
 export type Context = {people:{id:number;name:string}[]; rules:Rule[]; signer:boolean; branchId:number; regulation:string}
