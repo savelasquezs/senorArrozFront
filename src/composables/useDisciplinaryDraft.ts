@@ -82,7 +82,8 @@ export function useDisciplinaryDraft(){
     const text=f.story,rev=seq,caseId=record.value?.id
     thinking.value=f.id
     try{
-      const result=await api.post<Assessment>(root+'/suggest',{story:text},{timeout:15000})
+      const input=f.incidentId ? {story:text,incidentId:f.incidentId} : {story:text}
+      const result=await api.post<Assessment>(root+'/suggest',input,{timeout:15000})
       if(caseId===record.value?.id&&rev===seq)answers.value[f.id]=result
     }catch{if(caseId===record.value?.id)error.value='IA no disponible. Usa la búsqueda manual.'}
     finally{thinking.value=''}

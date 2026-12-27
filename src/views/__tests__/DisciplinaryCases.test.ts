@@ -4,15 +4,35 @@ import {createPinia,setActivePinia} from 'pinia'
 import {discipline as api,root} from '@/services/MainAPI/discipline'
 import Cases from '@/views/DisciplinaryCasesView.vue'
 
-const route=vi.hoisted(()=>({query:{employee:'2' as string|undefined},fullPath:'/faltas'}))
+const route=vi.hoisted(()=>({query:{employee:'2' as string|undefined,incident:undefined as string|undefined},fullPath:'/faltas'}))
 vi.mock('vue-router',()=>({useRoute:()=>route,onBeforeRouteLeave:vi.fn()}))
 vi.mock('@/store/branchContext',()=>({useBranchContextStore:()=>({revision:0,selectedBranchId:1,markDirty:vi.fn()})}))
 beforeEach(()=>{
   route.query.employee='2'
+  route.query.incident=undefined
   setActivePinia(createPinia())
   vi.spyOn(api,'get').mockResolvedValue({branchId:1,people:[{id:2,name:'Persona de prueba'}],rules:[{code:'117.1',text:'Puntualidad',page:27}]})
 })
 afterEach(()=>vi.restoreAllMocks())
+
+it('vincula la revisión a la incidencia sin enviar horarios del cliente ni marcar artículos',async()=>{
+  route.query.incident='71'
+  const story='El GPS registró una permanencia. Ruta #47.'
+  vi.mocked(api.get).mockResolvedValueOnce({branchId:1,people:[{id:2,name:'Persona de prueba'}],rules:[{code:'118.22',text:'Regla de ruta',page:30}]})
+    .mockResolvedValueOnce({day:'2026-12-01',story,userId:2,branchId:1,context:'',stayContext:{
+      startedAt:'2026-12-01T18:00:00Z',endedAt:'2026-12-01T18:20:00Z',orders:[],lunch:'12:00 a 12:30',
+      leave:'Sin registro',assessment:'Fuera de horarios',centerLatitude:null,centerLongitude:null,radiusMeters:20}})
+  const post=vi.spyOn(api,'post').mockResolvedValue({mode:'ai',items:[{code:'118.22',reason:'Relación con la ruta',question:'¿Qué motivó la parada?'}]})
+  const view=mount(Cases)
+  await flushPromises()
+  await view.findAll('button').find(b=>b.text()==='Revisar con IA')!.trigger('click')
+  await flushPromises()
+  expect(post.mock.calls[0]?.slice(0,2)).toEqual([root+'/suggest',{story,incidentId:71}])
+  expect(view.text()).toContain('12:00 a 12:30')
+  expect(view.text()).toContain('¿Qué motivó la parada?')
+  expect(view.get<HTMLInputElement>('input[type="checkbox"][value="118.22"]').element.checked).toBe(false)
+  view.unmount()
+})
 
 it('permite probar la IA sin elegir empleado ni guardar una novedad',async()=>{
   route.query.employee=undefined
