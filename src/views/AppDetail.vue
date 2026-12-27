@@ -375,23 +375,21 @@ const settlePayment = async (paymentId: number) => {
     if (paymentMutationPending.value) return
     paymentMutationPending.value = true
     try {
-        try {
-            const payment = appPayments.value.find(item => item.id === paymentId)
-            if (payment && (payment.expectedNetAmount != null || isWompiPayment(payment))) {
-                const actualAmount = await requestActualSettlementAmount(payment.expectedNetAmount ?? payment.amount, formatCurrency, wompiSettlementOptions(payment))
-                if (actualAmount == null) return
-                paymentsRead.invalidate()
-                await appPaymentsStore.settleMultiple({ paymentIds: [paymentId], actualAmount })
-            } else {
-                paymentsRead.invalidate()
-                await appPaymentsStore.settle(paymentId)
-            }
-            success('Pago liquidado', 3000, 'El pago se ha liquidado correctamente')
-            await fetchAppPayments()
-            selectedPayments.value = selectedPayments.value.filter(id => id !== paymentId)
-        } catch (error: any) {
-            showError('Error', error.message || 'No se pudo liquidar el pago')
+        const payment = appPayments.value.find(item => item.id === paymentId)
+        if (payment && (payment.expectedNetAmount != null || isWompiPayment(payment))) {
+            const actualAmount = await requestActualSettlementAmount(payment.expectedNetAmount ?? payment.amount, formatCurrency, wompiSettlementOptions(payment))
+            if (actualAmount == null) return
+            paymentsRead.invalidate()
+            await appPaymentsStore.settleMultiple({ paymentIds: [paymentId], actualAmount })
+        } else {
+            paymentsRead.invalidate()
+            await appPaymentsStore.settle(paymentId)
         }
+        success('Pago liquidado', 3000, 'El pago se ha liquidado correctamente')
+        await fetchAppPayments()
+        selectedPayments.value = selectedPayments.value.filter(id => id !== paymentId)
+    } catch (error: any) {
+        showError('Error', error.message || 'No se pudo liquidar el pago')
     } finally {
         paymentMutationPending.value = false
     }
@@ -407,38 +405,36 @@ const settleSelectedPayments = async () => {
         const selected = appPayments.value.filter(p => paymentIds.includes(p.id))
         const totalAmount = selected.reduce((sum, p) => sum + (p.expectedNetAmount ?? p.amount), 0)
 
-        try {
-            if (selected.some(payment => payment.expectedNetAmount != null || isWompiPayment(payment))) {
-                const actualAmount = await requestActualSettlementAmount(totalAmount, formatCurrency, {
-                    description: `Vas a liquidar ${paymentIds.length} pagos.`,
-                    ...(selected.every(isWompiPayment) ? { grossAmount: selected.reduce((sum, p) => sum + p.amount, 0), bankName: selected[0]?.bankName } : {}),
-                })
-                if (actualAmount == null) return
+        if (selected.some(payment => payment.expectedNetAmount != null || isWompiPayment(payment))) {
+            const actualAmount = await requestActualSettlementAmount(totalAmount, formatCurrency, {
+                description: `Vas a liquidar ${paymentIds.length} pagos.`,
+                ...(selected.every(isWompiPayment) ? { grossAmount: selected.reduce((sum, p) => sum + p.amount, 0), bankName: selected[0]?.bankName } : {}),
+            })
+            if (actualAmount == null) return
+            paymentsRead.invalidate()
+            await appPaymentsStore.settleMultiple({ paymentIds, actualAmount })
+        } else {
+            const confirmed = await confirmDialog({
+                title: 'Liquidar pagos seleccionados',
+                message: `¿Estás seguro de liquidar ${paymentIds.length} pagos por un total de ${formatCurrency(totalAmount)}?`,
+                confirmLabel: 'Liquidar',
+            })
+            if (!confirmed) return
+
+            if (paymentIds.length === 1) {
                 paymentsRead.invalidate()
-                await appPaymentsStore.settleMultiple({ paymentIds, actualAmount })
-            } else {
-                const confirmed = await confirmDialog({
-                    title: 'Liquidar pagos seleccionados',
-                    message: `¿Estás seguro de liquidar ${paymentIds.length} pagos por un total de ${formatCurrency(totalAmount)}?`,
-                    confirmLabel: 'Liquidar',
-                })
-                if (!confirmed) return
-
-                if (paymentIds.length === 1) {
-                    paymentsRead.invalidate()
                 await appPaymentsStore.settle(paymentIds[0])
-                } else {
-                    paymentsRead.invalidate()
+            } else {
+                paymentsRead.invalidate()
                 await appPaymentsStore.settleMultiple({ paymentIds })
-                }
             }
-
-            success('Pagos liquidados', 3000, `${paymentIds.length} pagos se han liquidado correctamente`)
-            await fetchAppPayments()
-            selectedPayments.value = []
-        } catch (error: any) {
-            showError('Error', error.message || 'No se pudieron liquidar los pagos')
         }
+
+        success('Pagos liquidados', 3000, `${paymentIds.length} pagos se han liquidado correctamente`)
+        await fetchAppPayments()
+        selectedPayments.value = []
+    } catch (error: any) {
+        showError('Error', error.message || 'No se pudieron liquidar los pagos')
     } finally {
         paymentMutationPending.value = false
     }
