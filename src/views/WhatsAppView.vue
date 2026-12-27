@@ -1578,6 +1578,7 @@ const textQueue = useWhatsAppTextQueue(
     return { scope, lineId: chat.branchLineId, revision: chat.attentionRevision }
   },
   computed(() => isOnline.value && isPageVisible.value && whatsappStore.enabled && !loadingStatus.value && !statusLoadError.value),
+  sessionKey,
 )
 const queuedTextEnabled = computed(() => {
   const lineId = selectedConversation.value?.branchLineId

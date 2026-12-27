@@ -36,7 +36,7 @@ export function useWhatsAppTextQueue(owner: Ref<string>, messages: (id: number) 
   confirmed: (message: WhatsAppMessage) => void,
   onSuggestionRepliesSent?: (conversationId: number, replies: NonNullable<TextIntent['suggestionReplies']>) => void,
   context?: (id: number) => Pick<WhatsAppRecovery, 'scope' | 'lineId' | 'revision'> | undefined,
-  ready?: Readonly<Ref<boolean>>) {
+  ready?: Readonly<Ref<boolean>>, legacyOwner?: Readonly<Ref<string>>) {
   const files = new Map<string, File>()
   const preparing = new Map<string, Promise<void>>()
   const verifying = new Set<string>()
@@ -208,7 +208,7 @@ export function useWhatsAppTextQueue(owner: Ref<string>, messages: (id: number) 
         } catch (caught) {
           if (!visible(scope, item)) continue
           const error = caught as QueueError
-          if (definite(error) || error.serverCode === 'send_review' || error.status === 401) {
+          if (expired(item) || definite(error) || error.serverCode === 'send_review' || error.status === 401) {
             update(key, { state: 'unknown', error: error.message })
           } else {
             update(key, { state: 'pending', error: error.message })
@@ -300,6 +300,22 @@ export function useWhatsAppTextQueue(owner: Ref<string>, messages: (id: number) 
     stop()
     try {
       const saved = scope ? JSON.parse(sessionStorage.getItem(storageKey(scope)) ?? '[]') as QueuedText[] : []
+      const oldKey = scope && legacyOwner?.value ? storageKey(legacyOwner.value) : undefined
+      const legacy = oldKey && sessionStorage.getItem(oldKey)
+      if (legacy && oldKey) {
+        let previous: QueuedText[] = []
+        try { previous = JSON.parse(legacy) } catch {}
+        if (!Array.isArray(previous)) previous = []
+        for (const { requestId, conversationId, operationId } of previous) {
+          if (requestId && conversationId && !saved.some(row => row.requestId === requestId)) {
+            saved.push({ requestId, conversationId, operationId, state: 'unknown', text: 'Envío anterior sin confirmar' })
+          }
+        }
+        try {
+          sessionStorage.setItem(storageKey(scope), JSON.stringify(saved))
+          sessionStorage.removeItem(oldKey)
+        } catch {}
+      }
       entries.value = saved.map(item => ({
         ...item,
         state: expired(item) ? (item.state === 'failed' && !context ? 'failed' : 'unknown')

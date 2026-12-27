@@ -209,11 +209,73 @@ describe('recuperación de WhatsApp', () => {
     expect(api.startQueuedText.mock.calls[1]![6]).toMatchObject({ startedAt: original.recovery!.startedAt, authorizedAt: expect.any(String) })
   })
 
+  it('keeps an expired submission under review if its timeout arrives late', async () => {
+    let fail!: (error: Error) => void
+    api.startQueuedText.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject }))
+    const queue = mount(undefined, true)
+    queue.enqueue({ conversationId: 1, text: 'mensaje' })
+    await vi.advanceTimersByTimeAsync(300000)
+    fail(new Error('timeout'))
+    await flushPromises()
+    expect(queue.entries.value[0]?.state).toBe('unknown')
+    expect(api.getQueuedText).not.toHaveBeenCalled()
+  })
+
+  it('recovers at 4:59 with the original key and never after 5:00', async () => {
+    api.startQueuedText.mockRejectedValue(new Error('timeout'))
+    api.getQueuedText.mockImplementation(async id => ({ data: { missing: true, requestId: id } }))
+    const queue = mount(undefined, true)
+    queue.enqueue({ conversationId: 1, text: 'mensaje' })
+    vi.setSystemTime(Date.now() + 297500)
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(api.startQueuedText).toHaveBeenCalledTimes(2)
+    expect(api.startQueuedText.mock.calls[1]).toEqual(api.startQueuedText.mock.calls[0])
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(api.startQueuedText).toHaveBeenCalledTimes(2)
+    expect(queue.entries.value[0]?.state).toBe('unknown')
+  })
+
+  it('imports old undated entries only for manual review without exposing old content', () => {
+    sessionStorage.setItem('whatsapp:text-queue:legacy', JSON.stringify([
+      { requestId: 'old', conversationId: 2, text: 'private', state: 'queued' },
+    ]))
+    scope = effectScope()
+    const queue = scope.run(() => useWhatsAppTextQueue(owner, () => [], vi.fn(), undefined, undefined, undefined, ref('legacy')))!
+    expect(queue.entries.value[0]).toMatchObject({ requestId: 'old', state: 'unknown' })
+    expect(JSON.stringify(queue.entries.value)).not.toContain('private')
+    expect(sessionStorage.getItem('whatsapp:text-queue:legacy')).toBeNull()
+    expect(api.startQueuedText).not.toHaveBeenCalled()
+  })
+
+  it('checks the original file after losing browser storage and rejects a different selection', async () => {
+    vi.stubGlobal('indexedDB', undefined)
+    const { File } = await import('node:buffer')
+    const file = (content: string) => new File([content], 'file.jpg', { type: 'image/jpeg' }) as unknown as globalThis.File
+    api.startQueuedMedia.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(accepted(12))
+    api.getQueuedText.mockImplementation(async requestId => ({ data: { missing: true, requestId } }))
+    const queue = mount(undefined, true)
+    queue.enqueue({ conversationId: 1, text: 'archivo' }, file('a'))
+    await vi.waitFor(() => expect(api.getQueuedText).toHaveBeenCalledTimes(1))
+    scope.stop()
+    const reload = mount(undefined, true)
+    await vi.waitFor(() => expect(reload.entries.value[0]?.fileMissing).toBe(true))
+    await reload.reselect(reload.entries.value[0]!, file('b'))
+    expect(reload.entries.value[0]?.error).toContain('no coincide')
+    await reload.reselect(reload.entries.value[0]!, file('a'))
+    await flushPromises()
+    expect(api.startQueuedMedia).toHaveBeenCalledTimes(1)
+    reload.retry(reload.entries.value[0]!)
+    await vi.waitFor(() => expect(api.startQueuedMedia).toHaveBeenCalledTimes(2))
+    expect(api.startQueuedMedia.mock.calls[0]![0]).toBe(api.startQueuedMedia.mock.calls[1]![0])
+  })
+
   it('recovers only the interrupted file in a batch with its original key', async () => {
     const { IDBFactory, IDBKeyRange } = await import('fake-indexeddb')
     vi.stubGlobal('indexedDB', new IDBFactory())
     vi.stubGlobal('IDBKeyRange', IDBKeyRange)
     const { File } = await import('node:buffer')
+    vi.stubGlobal('File', File)
     const queue = mount(undefined, true)
     api.startQueuedMedia.mockResolvedValueOnce(accepted(1)).mockResolvedValueOnce(accepted(2))
       .mockRejectedValueOnce(new Error('timeout')).mockResolvedValueOnce(accepted(3))
@@ -223,6 +285,9 @@ describe('recuperación de WhatsApp', () => {
     for (const i of [1, 2, 3]) queue.enqueue({ conversationId: 5, text: i === 1 ? 'foto' : '' },
       new File([String(i)], i + '.jpg', { type: 'image/jpeg' }) as unknown as globalThis.File)
     await vi.waitFor(() => expect(api.startQueuedMedia).toHaveBeenCalledTimes(3))
+    await flushPromises()
+    scope.stop()
+    mount(undefined, true)
     await vi.advanceTimersByTimeAsync(2500)
     await vi.waitFor(() => expect(api.startQueuedMedia).toHaveBeenCalledTimes(4))
     expect(api.startQueuedMedia.mock.calls.map(call => call[3])).toEqual(['foto', '', '', ''])
