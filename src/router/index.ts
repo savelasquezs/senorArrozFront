@@ -12,7 +12,7 @@ function page(path: string, name: string, component: RouteRecordSingleView['comp
   roles?: string[], requiresAuth = true): RouteRecordRaw {
   return { path, name, component, meta: { requiresAuth, requiresRole: roles, title,
     noCard: ['Dashboard', 'OrdersNew', 'OrderDetail', 'WhatsApp', 'WhatsAppTemplates'].includes(name),
-    hideQuickOrder: ['Dashboard', 'WhatsApp', 'EmployeeLunches', 'EmployeeLeaves', 'EmployeeLeaveDetail', 'Inventario'].includes(name),
+    hideQuickOrder: ['DisciplinaryCases', 'Dashboard', 'WhatsApp', 'EmployeeLunches', 'EmployeeLeaves', 'EmployeeLeaveDetail', 'Inventario'].includes(name),
   } };
 }
 const routes: RouteRecordRaw[] = [
@@ -46,6 +46,7 @@ const routes: RouteRecordRaw[] = [
   page('/inventory', 'Inventario', () => import('@/views/InventoryView.vue'), 'Inventario', admin),
   page('/expenses/menu-attribution', 'ExpenseMenuAttribution', () => import('@/views/ExpenseMenuAttributionView.vue'), 'Imputación gastos — menú', admin),
   page('/cash-register', 'CashRegister', () => import('@/views/CashRegisterView.vue'), 'Cuadre de Caja', office),
+  page('/faltas', 'DisciplinaryCases', () => import('@/views/DisciplinaryCasesView.vue'), 'Faltas y seguimiento', admin),
   page('/delivery-incidents', 'DeliveryTrackingIncidents', () => import('@/views/DeliveryTrackingIncidentsView.vue'), 'Revisión de seguimiento', admin),
   page('/delivery-alerts', 'DeliveryTrackingAlerts', () => import('@/views/DeliveryTrackingAlertsView.vue'), 'Alertas de seguimiento', admin),
   page('/integrations/apps/rappi', 'RappiOrders', () => import('@/views/RappiOrdersView.vue'), 'Pedidos Rappi', office),
@@ -66,7 +67,7 @@ const router = createRouter({ history: createWebHistory(), routes: [
 let accountRefresh: Promise<boolean> | undefined;
 router.beforeEach(async (to, _from, next) => {
   if (to.name === 'PrivateDeliveryCase') {
-    document.title = 'Mi recorrido · Señor Arroz'
+    document.title = to.hash.startsWith('#d-') ? 'Consulta privada · Señor Arroz' : 'Mi recorrido · Señor Arroz'
     return next()
   }
   const auth = useAuthStore(), branches = useBranchContextStore();

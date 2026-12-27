@@ -244,7 +244,7 @@
           <div class="mt-4 grid gap-4 sm:grid-cols-2">
             <label class="text-sm font-medium text-gray-700">Estado de revisión
               <select v-model="reviewForm.reviewStatus" class="mt-1 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm">
-                <option v-for="option in reviewStatusOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+                <option v-for="option in reviewStatusOptions.filter(o => !disciplineAccess.enabled || o.value !== 'referred_to_disciplinary_process' || detail?.reviewStatus === o.value)" :key="option.value" :value="option.value">{{ option.label }}</option>
               </select>
             </label>
             <label v-if="detail.incidentType === 'stay'" class="text-sm font-medium text-gray-700">Clasificación final
@@ -262,6 +262,7 @@
           </label>
           <div class="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <p class="text-xs text-gray-500">{{ detail.reviewedAt ? `Última revisión: ${formatDateTime(detail.reviewedAt)} por ${detail.reviewedByUserName || 'usuario administrativo'}` : 'Aún no ha sido revisado.' }}</p>
+            <router-link v-if="disciplineAccess.staff && detail.reviewStatus !== 'referred_to_disciplinary_process'" class="font-semibold text-emerald-800" :to="{path:'/faltas',query:{incident:detail.id,branch:detail.branchId}}">Preparar expediente</router-link>
             <BaseButton :loading="saving" @click="saveReview">Guardar revisión</BaseButton>
           </div>
         </section>
@@ -345,6 +346,8 @@ const Fact = defineComponent({
   ]),
 })
 
+import { useDisciplineAccess } from '@/services/MainAPI/discipline'
+const disciplineAccess = useDisciplineAccess()
 const authStore = useAuthStore()
 const toast = useToast()
 const items = ref<DeliveryTrackingIncidentListItem[]>([])

@@ -152,6 +152,8 @@
         <!-- Create/Edit User Dialog -->
         <BaseDialog v-model="showDialog" :title="editingUser ? 'Editar Usuario' : 'Nuevo Usuario'"
             :icon="editingUser ? PencilIcon : PlusIcon" size="lg">
+            <router-link v-if="disciplineAccess.staff && editingUser?.active && editingUser.id !== authStore.user?.id && (!('accountType' in editingUser) || editingUser.accountType !== 'terminal')"
+              :to="{path:'/faltas',query:{employee:editingUser.id,branch:branchId}}" class="mb-3 inline-flex font-semibold text-emerald-800">Registrar novedad</router-link>
             <UserForm :user="editingUser" :branch-id="branchId" :branch-options="branchSelectOptions"
                 @submit="handleSubmit" @cancel="closeDialog" :loading="usersStore.isLoading" />
         </BaseDialog>
@@ -206,6 +208,8 @@ const emit = defineEmits<{
 }>()
 
 const usersStore = useUsersStore()
+import { useDisciplineAccess } from '@/services/MainAPI/discipline'
+const disciplineAccess = useDisciplineAccess()
 const authStore = useAuthStore()
 const branchesStore = useBranchesStore()
 
