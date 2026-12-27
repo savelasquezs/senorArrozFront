@@ -20,6 +20,19 @@
         <button class="primary" :disabled="!person || busy" @click="choose(person)">Registrar novedad</button>
       </div>
       <p v-if="!person" class="text-sm">Elige un empleado para registrar una novedad.</p>
+      <details v-if="!person" class="text-sm">
+        <summary>Probar la IA sin crear un expediente</summary>
+        <p class="my-2">{{example.story}}</p>
+        <button :disabled="!!thinking" @click="suggest(example)">{{thinking?'Revisando…':'Revisar ejemplo con IA'}}</button>
+        <div v-if="answers.example && !thinking" class="mt-3 max-w-2xl space-y-2" role="status">
+          <b>{{answers.example.mode==='ai'?'Sugerencias de IA':'Revisión local del RIT'}}</b>
+          <p v-if="answers.example.message">{{answers.example.message}}</p>
+          <div v-for="item in answers.example.items" :key="item.code" class="border-l-2 border-emerald-600 pl-3">
+            <b>Art. {{item.code}} · pág. {{rule(item.code)?.page}}</b> {{item.reason}}
+            <p>{{item.question}}</p>
+          </div>
+        </div>
+      </details>
       <p v-if="busy" role="status">Cargando…</p>
       <p v-else-if="!rows.length" class="rounded-lg bg-slate-50 p-5">Sin expedientes para esta selección.</p>
       <button v-for="r in rows" :key="r.id" class="flex w-full flex-wrap justify-between gap-2 text-left" :disabled="busy" @click="task(()=>edit(r.id))">
@@ -108,6 +121,7 @@ import {newFact,useDisciplinaryDraft} from '@/composables/useDisciplinaryDraft'
 import {discipline as api,root,type Context,type Fact,type RecordData} from '@/services/MainAPI/discipline'
 const {record,dirty,busy,saving,error,editable,answers,thinking,contextHint,task,change,flush,start,edit,attachIncident,suggest,upload,remove,download}=useDisciplinaryDraft()
 const route=useRoute(),branch=useBranchContextStore()
+const example:Fact={id:'example',day:null,story:'Se reportó una llegada tarde de 18 minutos. Está pendiente verificar si había autorización para cambiar el turno.',articles:[]}
 const processing=ref(false),context=ref<Context>(),rows=ref<RecordData[]>([]),page=ref(1),more=ref(false),person=ref(0),state=ref(''),incident=ref<number>(),search=ref<Record<string,string>>({})
 const groups={drafts:'Borradores',waitingResponse:'Esperando respuesta',todo:'Por resolver',closed:'Cerrados'}
 function nextAction(row:RecordData){
