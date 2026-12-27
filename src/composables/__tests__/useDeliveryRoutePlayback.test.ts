@@ -5,6 +5,7 @@ import {
   formatStayDuration,
   gapThreshold,
   hasTechnicalGap,
+  indexPlayback,
 } from '@/composables/useDeliveryRoutePlayback'
 import type { DeliveryPlaybackPoint, DeliveryTrackingIncidentDetail } from '@/services/MainAPI/deliveryTrackingIncidentsApi'
 
@@ -54,6 +55,18 @@ describe('delivery route playback utilities', () => {
   it('formatea duraciones menores y mayores a una hora', () => {
     expect(formatStayDuration(65)).toBe('01:05')
     expect(formatStayDuration(3665)).toBe('01:01:05')
+  })
+
+  it('separa jornadas y cortes del dispositivo sin perder puntos posteriores', () => {
+    const points = [point(1, 0), point(2, 1), point(3, 2), { ...point(4, 3), workSessionId: 4 }]
+    const timeline = indexPlayback({
+      deliverymanId: 1, deliverymanName: 'Prueba', branchId: 1, branchName: 'Centro', stays: [], points,
+      events: [{ id: 1, deliverymanId: 1, eventType: 'gps_disabled', recordedAt: '2026-07-26T17:00:30Z',
+        syncedAt: '2026-07-26T17:00:30Z', batteryLevelPercent: null, internetAvailable: true, gpsEnabled: false,
+        locationPermissionGranted: true, details: null, workSessionId: 3 }],
+    })
+    expect(timeline.gapAfter).toEqual(new Set([0, 2]))
+    expect(timeline.times).toEqual(points.map(p => Date.parse(p.recordedAt)))
   })
 
   it('detecta huecos temporales y técnicos', () => {

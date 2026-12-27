@@ -15,7 +15,7 @@
     </dl>
     <p class="font-medium text-slate-900">{{ context.assessment }}</p>
     <template v-if="withMap && context.centerLatitude != null && context.centerLongitude != null">
-      <button type="button" class="font-semibold text-emerald-800 underline" :aria-expanded="open" @click="open = !open">
+      <button type="button" class="font-semibold text-emerald-800 underline" :aria-expanded="open" @click="toggleMap">
         {{ open ? 'Ocultar mapa' : 'Ver permanencia y pedidos en el mapa' }}
       </button>
       <DeliveryIncidentEvidenceMap v-if="open" :locations="[]" show-stay-radius
@@ -29,10 +29,14 @@
 
 <script setup lang="ts">
 import { defineAsyncComponent, ref } from 'vue'
-import { stayOrderStyles } from '@/composables/useDeliveryRoutePlayback'
+import { preloadDeliveryMap, stayOrderStyles } from '@/composables/useDeliveryRoutePlayback'
 import type { DeliveryStayReview } from '@/services/MainAPI/deliveryTrackingIncidentsApi'
 
 defineProps<{ context: DeliveryStayReview; withMap?: boolean }>()
 const open = ref(false)
+function toggleMap() {
+  open.value = !open.value
+  if (open.value) preloadDeliveryMap()
+}
 const DeliveryIncidentEvidenceMap = defineAsyncComponent(() => import('./DeliveryIncidentEvidenceMap.vue'))
 </script>

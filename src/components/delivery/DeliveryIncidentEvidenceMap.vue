@@ -16,9 +16,8 @@
 
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from 'vue'
-import { importLibrary, setOptions } from '@googlemaps/js-api-loader'
 import { supportedStayDuration } from '@/utils/trackingEvidence'
-import { drawStayOrders, escapeMapHtml, formatStayDuration } from '@/composables/useDeliveryRoutePlayback'
+import { loadDeliveryMap, drawStayOrders, escapeMapHtml, formatStayDuration } from '@/composables/useDeliveryRoutePlayback'
 import type { DeliveryStayOrder, DeliveryIncidentLocationEvidence, DeliveryPlaybackStay } from '@/services/MainAPI/deliveryTrackingIncidentsApi'
 
 const props = defineProps<{
@@ -51,7 +50,6 @@ let routeLine: google.maps.Polyline | null = null
 let stayCircle: google.maps.Circle | null = null
 let stayMarker: google.maps.Marker | null = null
 let infoWindow: google.maps.InfoWindow | null = null
-let counterTimer: number | null = null
 
 const hasOrder = () => (props.orderLatitude != null && props.orderLongitude != null)
   || Boolean(props.stay?.orders.some(order => order.latitude != null && order.longitude != null))
@@ -79,15 +77,6 @@ function stayDetails() {
     return `<div style="margin-top:6px"><b>${escapeMapHtml(roles)} #${order.orderId}</b><br>${escapeMapHtml(order.address || 'Dirección no disponible')}${order.deliveredAt ? `<br>Entregado: ${formatDateTime(order.deliveredAt)}` : ''}</div>`
   }).join('')
   return `<div style="max-width:320px;font-size:12px;line-height:1.45"><b>Estadía agrupada</b><br>Inicio: ${startedAt ? formatDateTime(startedAt) : 'sin dato'}<br>Evidencia hasta: ${endedAt ? formatDateTime(endedAt) : 'sin dato'}<br>Duración respaldada: <b>${formatStayDuration(currentDurationSeconds())}</b><br>Puntos agrupados: ${stay?.pointCount ?? props.pointCount ?? props.locations.filter(point => point.isCorePoint).length}<br>Ubicación aproximada: ${props.centerLatitude?.toFixed(6) ?? '—'}, ${props.centerLongitude?.toFixed(6) ?? '—'}<br>Radio observado: ${Math.round(props.radiusMeters)} m<br>Sucursal: ${escapeMapHtml(props.branchName || 'sin dato')} · ${props.distanceToBranchMeters == null ? 'sin distancia' : `${Math.round(props.distanceToBranchMeters)} m`}<br>Distancia al pedido: ${props.distanceToOrderMeters == null ? 'sin dato' : `${Math.round(props.distanceToOrderMeters)} m`}${orderRows || (props.orderId ? `<div style="margin-top:6px"><b>Pedido relacionado #${props.orderId}</b><br>${escapeMapHtml(props.orderAddress || 'Dirección no disponible')}</div>` : '<br>Sin pedidos relacionados')}</div>`
-}
-
-function updateStayCounter() {
-  stayMarker?.setLabel({
-    text: formatStayDuration(currentDurationSeconds()),
-    color: '#111827',
-    fontSize: '12px',
-    fontWeight: '700',
-  })
 }
 
 function clearEvidence() {
@@ -246,8 +235,7 @@ async function initialize() {
   }
   try {
     const mapId = import.meta.env.VITE_GOOGLE_MAPS_MAP_ID
-    setOptions({ key: apiKey, v: 'weekly', ...(mapId ? { mapIds: [mapId] } : {}) })
-    const { Map: GoogleMap } = await importLibrary('maps') as google.maps.MapsLibrary
+    const { Map: GoogleMap } = await loadDeliveryMap()
     if (!mapContainer.value) return
     map = new GoogleMap(mapContainer.value, {
       center: resolveCenter() || { lat: 4.711, lng: -74.0721 },
@@ -264,15 +252,11 @@ async function initialize() {
   }
 }
 
-watch(() => [props.locations, props.centerLatitude, props.centerLongitude, props.radiusMeters, props.orderLatitude, props.orderLongitude, props.stay, props.reviewOrders],
-  () => renderEvidence(), { deep: true })
+watch(() => [props.locations, props.centerLatitude, props.centerLongitude, props.radiusMeters,
+  props.orderLatitude, props.orderLongitude, props.stay, props.reviewOrders, props.durationSeconds], renderEvidence)
 
-onMounted(() => {
-  void initialize()
-  counterTimer = window.setInterval(updateStayCounter, 1_000)
-})
+onMounted(initialize)
 onUnmounted(() => {
-  if (counterTimer != null) window.clearInterval(counterTimer)
   clearEvidence()
   infoWindow?.close()
   infoWindow = null

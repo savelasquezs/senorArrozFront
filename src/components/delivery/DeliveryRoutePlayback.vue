@@ -1,6 +1,6 @@
 <template>
   <div class="space-y-3">
-    <div v-for="driver in data.deliverymen" :key="driver.deliverymanId" class="space-y-1 text-sm">
+    <div v-for="driver in data.deliverymen" :key="driver.deliverymanId" v-memo="[driver]" class="space-y-1 text-sm">
       <template v-if="driver.coverage">
         <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
           <strong>{{ driver.deliverymanName }}</strong>
@@ -32,7 +32,7 @@
     </div>
 
     <div class="rounded-xl border border-gray-200 bg-white p-3">
-      <div class="relative mb-2 h-3">
+      <div v-memo="[data, incidentStart, incidentEnd]" class="relative mb-2 h-3">
         <div v-if="incidentStart != null && incidentEnd != null" class="absolute top-0 h-3 rounded bg-amber-300/70" :style="incidentBandStyle" />
         <i v-for="event in allEvents" :key="event.id" class="absolute top-0 h-3 w-0.5 bg-red-500" :style="{ left: `${percent(time(event.recordedAt))}%` }" :title="event.eventType" />
       </div>
@@ -46,7 +46,7 @@
           <BaseButton size="sm" variant="outline" @click="engine.goToEnd">Final</BaseButton>
         </div>
         <div class="flex items-center gap-2 text-xs text-gray-600">
-          <span>{{ formatClock(engine.currentTimestamp.value) }} / {{ formatDuration(engine.duration.value) }}</span>
+          <span>{{ formatClock(engine.displayTimestamp.value) }} / {{ formatDuration(engine.duration.value) }}</span>
           <select :value="engine.playbackRate.value" class="rounded border border-gray-300 px-2 py-1" @change="engine.setPlaybackRate(Number(($event.target as HTMLSelectElement).value))">
             <option v-for="rate in rates" :key="rate" :value="rate">{{ rate }}x</option>
           </select>
@@ -76,7 +76,6 @@
 <script setup lang="ts">
 import { supportedStayDuration } from '@/utils/trackingEvidence'
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { importLibrary, setOptions } from '@googlemaps/js-api-loader'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseLoading from '@/components/ui/BaseLoading.vue'
 import type {
@@ -89,10 +88,10 @@ import type {
 } from '@/services/MainAPI/deliveryTrackingIncidentsApi'
 import {
   drawStayOrders,
+  loadDeliveryMap,
   escapeMapHtml,
   formatStayDuration,
-  gapThreshold,
-  hasTechnicalGap,
+  indexPlayback,
   isPointInsideStay,
   useDeliveryRoutePlayback,
 } from '@/composables/useDeliveryRoutePlayback'
@@ -110,10 +109,16 @@ interface StayOverlay {
   marker: google.maps.Marker
   circle: google.maps.Circle
   stay: DeliveryPlaybackStay
+  duration: number
 }
 
 interface DeliverymanMapState {
+  timeline: ReturnType<typeof indexPlayback>
   renderedPointCount: number
+  nextMarker: number
+  markerFrame: number | null
+  lastSecond: number
+  head: google.maps.Polyline | null
   pointMarkers: Map<number, google.maps.Marker>
   evidenceHalos: Map<number, google.maps.Marker>
   routeLines: google.maps.Polyline[]
@@ -129,10 +134,9 @@ const error = ref('')
 const hiddenIds = reactive(new Set<number>())
 const colors = ['#2563eb', '#dc2626', '#059669', '#7c3aed', '#d97706', '#0891b2']
 const rates = [0.5, 1, 2, 5, 10, 30, 60]
-const engine = useDeliveryRoutePlayback(
-  () => new Date(props.data.from).getTime(),
-  () => new Date(props.data.to).getTime(),
-)
+const start = computed(() => Date.parse(props.data.from))
+const end = computed(() => Date.parse(props.data.to))
+const engine = useDeliveryRoutePlayback(() => start.value, () => end.value)
 const allEvents = computed(() => props.data.deliverymen.flatMap(item => item.events))
 const allStayOrders = computed(() => props.stayContext?.orders.length ? [] : props.data.deliverymen.flatMap(item => item.stays.flatMap(stay => stay.orders)))
 const hasCurrentRouteOrders = computed(() => allStayOrders.value.some(order => order.roles.includes('current_route')))
@@ -141,8 +145,7 @@ const hasRelatedOrders = computed(() => allStayOrders.value.some(order => order.
 const mapStates = new Map<number, DeliverymanMapState>()
 const activePositions = new Map<number, google.maps.LatLngLiteral>()
 const pulseMarkers = new Set<google.maps.Marker>()
-const gapThresholds = new Map<number, number>()
-let counterTimer: number | null = null
+const evidenceIds = computed(() => new Set(props.evidencePointIds))
 
 let map: google.maps.Map | null = null
 let infoWindow: google.maps.InfoWindow | null = null
@@ -152,15 +155,15 @@ let cameraMovingProgrammatically = false
 let cameraMoveToken = 0
 let lastCameraMoveAt = 0
 
-const time = (value: string) => new Date(value).getTime()
+const time = Date.parse
 const percent = (value: number) => Math.max(0, Math.min(100,
-  ((value - new Date(props.data.from).getTime())
-    / Math.max(1, new Date(props.data.to).getTime() - new Date(props.data.from).getTime())) * 100))
+  ((value - start.value) / Math.max(1, end.value - start.value)) * 100))
 const incidentBandStyle = computed(() => ({
   left: `${percent(props.incidentStart!)}%`,
   width: `${percent(props.incidentEnd!) - percent(props.incidentStart!)}%`,
 }))
-const formatDateTime = (value: string) => new Date(value).toLocaleString('es-CO', { timeZone: 'America/Bogota' })
+const dateFormatter = new Intl.DateTimeFormat('es-CO', { dateStyle: 'short', timeStyle: 'medium', timeZone: 'America/Bogota' })
+const formatDateTime = (value: string) => dateFormatter.format(time(value))
 const popup = (deliveryman: DeliveryPlaybackDeliveryman, point: DeliveryPlaybackPoint) =>
   props.privateView ? formatDateTime(point.recordedAt) :
   `<div style="max-width:260px;font-size:12px"><b>${escapeMapHtml(deliveryman.deliverymanName)}</b><br>${formatDateTime(point.recordedAt)}<br>${point.latitude.toFixed(6)}, ${point.longitude.toFixed(6)}<br>Precisión: ${point.accuracyMeters == null ? 'sin dato' : `${Math.round(point.accuracyMeters)} m`} · Batería: ${point.batteryLevelPercent == null ? 'sin dato' : `${point.batteryLevelPercent}%`}<br>GPS: ${point.gpsEnabled === false ? 'apagado' : 'activo'} · Internet: ${point.internetAvailable === false ? 'no' : 'sí'}<br>Modo: ${escapeMapHtml(point.trackingMode || 'sin dato')}<br>Sincronización: ${point.syncedAt ? formatDateTime(point.syncedAt) : 'sin dato'}${point.syncedAt && time(point.syncedAt) - time(point.recordedAt) > 60000 ? '<br><b>Enviado offline</b>' : ''}<br>Ruta: ${point.deliveryRouteId ?? '—'} · Jornada: ${point.workSessionId ?? '—'}</div>`
@@ -169,20 +172,22 @@ function formatDuration(milliseconds: number) {
   return formatStayDuration(milliseconds / 1000)
 }
 
-function formatClock(timestamp: number) {
-  return new Intl.DateTimeFormat('es-CO', {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    timeZone: 'America/Bogota',
-  }).format(new Date(timestamp))
-}
+const clockFormatter = new Intl.DateTimeFormat('es-CO', {
+  hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'America/Bogota',
+})
+const formatClock = (timestamp: number) => clockFormatter.format(timestamp)
 
-function getMapState(deliverymanId: number) {
+function getMapState(driver: DeliveryPlaybackDeliveryman) {
+  const deliverymanId = driver.deliverymanId
   const existing = mapStates.get(deliverymanId)
   if (existing) return existing
   const state: DeliverymanMapState = {
+    timeline: indexPlayback(driver),
     renderedPointCount: -1,
+    nextMarker: 0,
+    markerFrame: null,
+    lastSecond: -1,
+    head: null,
     pointMarkers: new Map(),
     evidenceHalos: new Map(),
     routeLines: [],
@@ -196,6 +201,8 @@ function getMapState(deliverymanId: number) {
 }
 
 function clearMapState(state: DeliverymanMapState) {
+  if (state.markerFrame != null) cancelAnimationFrame(state.markerFrame)
+  state.head?.setMap(null)
   state.pointMarkers.forEach(marker => marker.setMap(null))
   state.evidenceHalos.forEach(marker => marker.setMap(null))
   state.stayMarkers.forEach(({ marker, circle }) => {
@@ -221,15 +228,6 @@ function clearObjects() {
   pulseMarkers.forEach(marker => marker.setMap(null))
   pulseMarkers.clear()
   activePositions.clear()
-  gapThresholds.clear()
-}
-
-function getGapThreshold(deliveryman: DeliveryPlaybackDeliveryman) {
-  const existing = gapThresholds.get(deliveryman.deliverymanId)
-  if (existing != null) return existing
-  const value = gapThreshold(deliveryman.points)
-  gapThresholds.set(deliveryman.deliverymanId, value)
-  return value
 }
 
 function moveCamera(action: () => void) {
@@ -275,20 +273,18 @@ function centerOnRouteStart() {
   moveCamera(() => map!.fitBounds(bounds, 80))
 }
 
-function occurredPointCount(points: DeliveryPlaybackPoint[], timestamp: number) {
+function occurredPointCount(points: number[], timestamp: number) {
   let low = 0
   let high = points.length
   while (low < high) {
     const middle = Math.floor((low + high) / 2)
-    if (time(points[middle]!.recordedAt) <= timestamp) low = middle + 1
+    if (points[middle]! <= timestamp) low = middle + 1
     else high = middle
   }
   return low
 }
 
-function interpolate(a: DeliveryPlaybackPoint, b: DeliveryPlaybackPoint, timestamp: number) {
-  const start = time(a.recordedAt)
-  const end = time(b.recordedAt)
+function interpolate(a: DeliveryPlaybackPoint, b: DeliveryPlaybackPoint, timestamp: number, start: number, end: number) {
   const ratio = end === start ? 0 : Math.max(0, Math.min(1, (timestamp - start) / (end - start)))
   return {
     lat: a.latitude + (b.latitude - a.latitude) * ratio,
@@ -340,54 +336,30 @@ function createEvidenceHalo(point: DeliveryPlaybackPoint) {
   })
 }
 
-const gapStarts = computed(() => new Set(props.data.deliverymen.flatMap(d =>
-  (d.coverage?.gaps ?? []).map(g => d.deliverymanId + '/' + time(g.from)))))
-function missing(d: DeliveryPlaybackDeliveryman, a: DeliveryPlaybackPoint, b: DeliveryPlaybackPoint, threshold:number) {
-  return a.workSessionId !== b.workSessionId || gapStarts.value.has(d.deliverymanId + '/' + time(a.recordedAt))
-    || hasTechnicalGap(a,b,d.events,threshold)
-}
-
-function syncRouteLines(
-  state: DeliverymanMapState,
-  deliveryman: DeliveryPlaybackDeliveryman,
-  occurred: DeliveryPlaybackPoint[],
-  color: string,
-) {
-  const threshold = deliveryman.coverage ? Infinity : getGapThreshold(deliveryman)
-  const segments: Array<{ path: google.maps.LatLngLiteral[]; gap: boolean }> = []
-  let current: google.maps.LatLngLiteral[] = []
-
-  occurred.forEach((point, index) => {
-    const position = { lat: point.latitude, lng: point.longitude }
-    const previous = occurred[index - 1]
-    if (previous && missing(deliveryman, previous, point, threshold)) {
-      if (current.length > 1) segments.push({ path: current, gap: false })
-      current = [position]
-    } else {
-      current.push(position)
+function syncRouteLines(state: DeliverymanMapState, points: DeliveryPlaybackPoint[], count: number, color: string) {
+  const { gapAfter } = state.timeline
+  let start = Math.max(0, state.renderedPointCount)
+  if (count < start) {
+    state.routeLines.forEach(line => line.setMap(null))
+    state.routeLines = []
+    start = 0
+  }
+  for (let i = Math.max(start, 1); i < count; i++) {
+    if (gapAfter.has(i - 1)) continue
+    const point = points[i]!
+    if (i > 1 && !gapAfter.has(i - 2)) {
+      state.routeLines[state.routeLines.length - 1]!.getPath().push(new google.maps.LatLng(point.latitude, point.longitude))
+      continue
     }
-  })
-  if (current.length > 1) segments.push({ path: current, gap: false })
-
-  segments.forEach((segment, index) => {
-    let line = state.routeLines[index]
-    if (!line) {
-      line = new google.maps.Polyline({ map })
-      state.routeLines.push(line)
+    const previous = points[i - 1]!
+    const path = [{ lat: previous.latitude, lng: previous.longitude }, { lat: point.latitude, lng: point.longitude }]
+    while (i + 1 < count && !gapAfter.has(i)) {
+      i++
+      const current = points[i]!
+      path.push({ lat: current.latitude, lng: current.longitude })
     }
-    line.setOptions({
-      map,
-      path: segment.path,
-      strokeColor: segment.gap ? '#6b7280' : color,
-      strokeOpacity: segment.gap ? .7 : 1,
-      strokeWeight: segment.gap ? 3 : 4,
-      icons: segment.gap
-        ? [{ icon: { path: 'M 0,-1 0,1', strokeOpacity: 1, scale: 3 }, offset: '0', repeat: '12px' }]
-        : [],
-    })
-  })
-  while (state.routeLines.length > segments.length)
-    state.routeLines.pop()!.setMap(null)
+    state.routeLines.push(new google.maps.Polyline({ map, path, strokeColor: color, strokeWeight: 4 }))
+  }
 }
 
 function showPointPulse(point: DeliveryPlaybackPoint, color: string) {
@@ -492,15 +464,10 @@ function syncStayOverlays(
         strokeWeight: 2,
         clickable: true,
       })
-      overlay = { marker, circle, stay }
+      overlay = { marker, circle, stay, duration: stayDurationSeconds(stay, playhead) }
       state.stayMarkers.set(key, overlay)
       marker.addListener('click', () => openStay(deliveryman, state.stayMarkers.get(key)?.stay || stay, marker))
       circle.addListener('click', () => openStay(deliveryman, state.stayMarkers.get(key)?.stay || stay, marker))
-    } else {
-      overlay.stay = stay
-      overlay.marker.setPosition(position)
-      overlay.circle.setCenter(position)
-      overlay.circle.setRadius(Math.max(stay.radiusMeters, 5))
     }
   })
 
@@ -549,53 +516,59 @@ function syncStayOverlays(
   })
 }
 
+function removePoint(state: DeliverymanMapState, id: number) {
+  state.pointMarkers.get(id)?.setMap(null)
+  state.pointMarkers.delete(id)
+  state.evidenceHalos.get(id)?.setMap(null)
+  state.evidenceHalos.delete(id)
+}
+
+function addPoint(state: DeliverymanMapState, driver: DeliveryPlaybackDeliveryman, point: DeliveryPlaybackPoint, color: string) {
+  const evidence = evidenceIds.value.has(point.id)
+  state.pointMarkers.set(point.id, createPointMarker(driver, point, color, evidence))
+  if (evidence) state.evidenceHalos.set(point.id, createEvidenceHalo(point))
+}
+
+function addPointMarkers(state: DeliverymanMapState, driver: DeliveryPlaybackDeliveryman, color: string) {
+  if (state.markerFrame != null) return
+  const deadline = performance.now() + 5
+  while (state.nextMarker < state.renderedPointCount) {
+    const point = driver.points[state.nextMarker++]!
+    if (!driver.stays.some(stay => isPointInsideStay(point, stay))) addPoint(state, driver, point, color)
+    if (state.nextMarker < state.renderedPointCount && performance.now() >= deadline) {
+      state.markerFrame = requestAnimationFrame(() => {
+        state.markerFrame = null
+        addPointMarkers(state, driver, color)
+      })
+      break
+    }
+  }
+}
+
 function syncHistoricalOverlays(
-  state: DeliverymanMapState,
-  deliveryman: DeliveryPlaybackDeliveryman,
-  count: number,
-  color: string,
-  now: number,
+  state: DeliverymanMapState, driver: DeliveryPlaybackDeliveryman, count: number, color: string, now: number,
 ) {
-  const occurred = deliveryman.points.slice(0, count)
-  const visiblePoints = occurred.filter(point => !deliveryman.stays.some(stay => isPointInsideStay(point, stay)))
-  const desiredIds = new Set(visiblePoints.map(point => point.id))
-  const evidenceIds = new Set(props.evidencePointIds || [])
-
-  state.pointMarkers.forEach((marker, id) => {
-    if (!desiredIds.has(id)) {
-      marker.setMap(null)
-      state.pointMarkers.delete(id)
-    }
-  })
-  state.evidenceHalos.forEach((marker, id) => {
-    if (!desiredIds.has(id) || !evidenceIds.has(id)) {
-      marker.setMap(null)
-      state.evidenceHalos.delete(id)
-    }
-  })
-  visiblePoints.forEach(point => {
-    const isEvidence = evidenceIds.has(point.id)
-    if (!state.pointMarkers.has(point.id))
-      state.pointMarkers.set(point.id, createPointMarker(deliveryman, point, color, isEvidence))
-    if (isEvidence && !state.evidenceHalos.has(point.id))
-      state.evidenceHalos.set(point.id, createEvidenceHalo(point))
-  })
-
-  syncRouteLines(state, deliveryman, occurred, color)
-  syncStayOverlays(state, deliveryman, now)
-
-  if (count > state.renderedPointCount && count > 0) {
-    const latest = deliveryman.points[count - 1]!
-    if (!deliveryman.stays.some(stay => isPointInsideStay(latest, stay)))
-      showPointPulse(latest, color)
+  while (state.nextMarker > count) removePoint(state, driver.points[--state.nextMarker]!.id)
+  syncRouteLines(state, driver.points, count, color)
+  syncStayOverlays(state, driver, now)
+  if (engine.isPlaying.value && count > state.renderedPointCount && count > 0) {
+    const latest = driver.points[count - 1]!
+    if (!driver.stays.some(stay => isPointInsideStay(latest, stay))) showPointPulse(latest, color)
   }
   state.renderedPointCount = count
+  addPointMarkers(state, driver, color)
 }
 
 function updateStayCounters(state: DeliverymanMapState, now: number) {
-  state.stayMarkers.forEach(({ marker, stay }) => {
-    marker.setLabel({
-      text: formatStayDuration(stayDurationSeconds(stay, now)),
+  const second = Math.floor(now / 1000)
+  if (second === state.lastSecond) return
+  state.lastSecond = second
+  state.stayMarkers.forEach(overlay => {
+    const duration = stayDurationSeconds(overlay.stay, now)
+    if (duration === overlay.duration) return
+    overlay.duration = duration
+    overlay.marker.setLabel({
+      text: formatStayDuration(duration),
       color: '#111827',
       fontSize: '12px',
       fontWeight: '700',
@@ -610,31 +583,37 @@ function updateActiveMarker(
   color: string,
   now: number,
 ) {
-  if (count === 0) {
-    state.activeMarker?.setMap(null)
-    state.activePoint = null
+  const { times, gapAfter } = state.timeline
+  const inGap = gapAfter.has(count - 1)
+  if (!count || (inGap && now > times[count - 1]!)) {
+    if (state.activePoint) {
+      state.activeMarker?.setMap(null)
+      state.activePoint = null
+      state.head?.setMap(null)
+      state.head = null
+    }
     return
   }
   const last = deliveryman.points[count - 1]!
   const next = deliveryman.points[count]
-  const threshold = deliveryman.coverage ? Infinity : getGapThreshold(deliveryman)
-  const inGap = next ? missing(deliveryman, last, next, threshold)
-    : gapStarts.value.has(deliveryman.deliverymanId + '/' + time(last.recordedAt))
-  if (now > time(last.recordedAt) && inGap) {
-    state.activeMarker?.setMap(null)
-    state.activePoint = null
-    return
-  }
-  const position = next && !inGap
-    ? interpolate(last, next, now)
+  const moving = next && !inGap && (last.latitude !== next.latitude || last.longitude !== next.longitude)
+  const position = moving
+    ? interpolate(last, next, now, times[count - 1]!, times[count]!)
     : { lat: last.latitude, lng: last.longitude }
-  state.activePoint = last
-
+  if (moving) {
+    const path = [{ lat: last.latitude, lng: last.longitude }, position]
+    if (state.head) state.head.setPath(path)
+    else state.head = new google.maps.Polyline({ map, path, strokeColor: color, strokeWeight: 4 })
+  } else if (state.head) {
+    state.head.setMap(null)
+    state.head = null
+  }
   if (!state.activeMarker) {
     state.activeMarker = new google.maps.Marker({
       map,
       position,
       zIndex: 30,
+      optimized: false,
       title: deliveryman.deliverymanName,
       label: {
         text: deliveryman.deliverymanName.charAt(0).toUpperCase(),
@@ -656,27 +635,34 @@ function updateActiveMarker(
       infoWindow?.open({ map, anchor: state.activeMarker! })
     })
   } else {
-    state.activeMarker.setMap(map)
-    state.activeMarker.setPosition(position)
+    if (!state.activePoint) state.activeMarker.setMap(map)
+    if (moving || last !== state.activePoint) state.activeMarker.setPosition(position)
   }
+  state.activePoint = last
   activePositions.set(deliveryman.deliverymanId, position)
 }
 
-function followActivePositions() {
+function followActivePositions(force = false) {
   if (!map || !engine.followEnabled.value || !activePositions.size) return
   const now = performance.now()
-  if (now - lastCameraMoveAt < 180) return
+  if (!force && now - lastCameraMoveAt < 400) return
   lastCameraMoveAt = now
+  const visible = map.getBounds()
   if (activePositions.size === 1) {
-    moveCamera(() => map!.panTo([...activePositions.values()][0]!))
+    const position = activePositions.values().next().value!
+    if (!force && visible) {
+      const center = visible.getCenter()
+      const edge = visible.getNorthEast()
+      if (Math.abs(position.lat - center.lat()) < (edge.lat() - center.lat()) * .5 &&
+          Math.abs(position.lng - center.lng()) < (edge.lng() - center.lng()) * .5) return
+    }
+    map.panTo(position)
     return
   }
+  if (!force && visible && [...activePositions.values()].every(position => visible.contains(position))) return
   const bounds = new google.maps.LatLngBounds()
   activePositions.forEach(position => bounds.extend(position))
-  const visibleBounds = map.getBounds()
-  const allVisible = visibleBounds
-    && [...activePositions.values()].every(position => visibleBounds.contains(position))
-  moveCamera(() => allVisible ? map!.panTo(bounds.getCenter()) : map!.fitBounds(bounds, 80))
+  moveCamera(() => map!.fitBounds(bounds, 80))
 }
 
 function render() {
@@ -684,13 +670,14 @@ function render() {
   const now = engine.currentTimestamp.value
   activePositions.clear()
   props.data.deliverymen.forEach((deliveryman, index) => {
-    const state = getMapState(deliveryman.deliverymanId)
     if (hiddenIds.has(deliveryman.deliverymanId)) {
-      clearMapState(state)
+      const hidden = mapStates.get(deliveryman.deliverymanId)
+      if (hidden) clearMapState(hidden)
       mapStates.delete(deliveryman.deliverymanId)
       return
     }
-    const count = occurredPointCount(deliveryman.points, now)
+    const state = getMapState(deliveryman)
+    const count = occurredPointCount(state.timeline.times, now)
     const color = colors[index % colors.length]!
     if (count !== state.renderedPointCount)
       syncHistoricalOverlays(state, deliveryman, count, color, now)
@@ -702,7 +689,7 @@ function render() {
 
 function seekSlider(event: Event) {
   const value = Number((event.target as HTMLInputElement).value) / 1000
-  engine.seekTo(new Date(props.data.from).getTime() + engine.duration.value * value)
+  engine.seekTo(start.value + engine.duration.value * value)
 }
 
 function toggleVisibility(id: number) {
@@ -713,7 +700,7 @@ function toggleVisibility(id: number) {
 
 function enableFollow() {
   engine.followEnabled.value = true
-  if (activePositions.size) render()
+  if (activePositions.size) followActivePositions(true)
   else centerOnRouteStart()
 }
 
@@ -726,8 +713,7 @@ async function initialize() {
   }
   try {
     const mapId = import.meta.env.VITE_GOOGLE_MAPS_MAP_ID
-    setOptions({ key, v: 'weekly', ...(mapId ? { mapIds: [mapId] } : {}) })
-    const { Map: GoogleMap } = await importLibrary('maps') as google.maps.MapsLibrary
+    const { Map: GoogleMap } = await loadDeliveryMap()
     if (!mapContainer.value) return
     map = new GoogleMap(mapContainer.value, {
       center: { lat: 6.2442, lng: -75.5812 },
@@ -755,33 +741,37 @@ async function initialize() {
   }
 }
 
-watch(() => engine.currentTimestamp.value, render)
+watch(engine.currentTimestamp, render)
 watch(() => props.data, (_value, previous) => {
   const current = engine.currentTimestamp.value
-  const wasAtLiveEdge = Math.abs(current - new Date(previous.to).getTime()) < 2_000
+  const wasAtLiveEdge = Math.abs(current - time(previous.to)) < 2_000
   clearObjects()
-  engine.seekTo(wasAtLiveEdge ? new Date(props.data.to).getTime() : current)
+  engine.seekTo(wasAtLiveEdge ? time(props.data.to) : current)
   render()
-}, { deep: true })
+})
 watch(() => props.stayContext?.orders, () => {
   showReviewOrders()
-  mapStates.forEach(state => { state.renderedPointCount = -1 })
-  render()
-}, { deep: true })
-watch(() => props.evidencePointIds, () => {
-  mapStates.forEach(state => { state.renderedPointCount = -1 })
-  render()
-}, { deep: true })
-
-onMounted(() => {
-  void initialize()
-  counterTimer = window.setInterval(() => {
-    mapStates.forEach(state => updateStayCounters(state, engine.currentTimestamp.value))
-  }, 1_000)
+  mapStates.forEach((state, id) => {
+    const driver = props.data.deliverymen.find(d => d.deliverymanId === id)
+    if (driver) syncStayOverlays(state, driver, engine.currentTimestamp.value)
+  })
 })
+watch(evidenceIds, (current, previous) => {
+  props.data.deliverymen.forEach((driver, i) => {
+    const state = mapStates.get(driver.deliverymanId)
+    if (!state) return
+    for (let n = 0; n < state.nextMarker; n++) {
+      const point = driver.points[n]!
+      if (!state.pointMarkers.has(point.id) || current.has(point.id) === previous.has(point.id)) continue
+      removePoint(state, point.id)
+      addPoint(state, driver, point, colors[i % colors.length]!)
+    }
+  })
+})
+
+onMounted(initialize)
 onUnmounted(() => {
   engine.pause()
-  if (counterTimer != null) window.clearInterval(counterTimer)
   reviewMarkers.forEach(marker => marker.setMap(null))
   listeners.forEach(listener => listener.remove())
   clearObjects()

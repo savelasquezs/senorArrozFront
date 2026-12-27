@@ -1,4 +1,5 @@
 import { computed, onUnmounted, ref } from 'vue'
+import { importLibrary, setOptions } from '@googlemaps/js-api-loader'
 import { TZDate } from '@date-fns/tz'
 import type {
   DeliveryPlaybackDeliveryman,
@@ -23,6 +24,25 @@ const INVALID_LOCATION_EVENTS = new Set([
   'tracking_stopped',
   'app_stopped',
 ])
+
+let mapLibrary: Promise<google.maps.MapsLibrary> | undefined
+
+export async function loadDeliveryMap() {
+  if (!mapLibrary) {
+    const key = import.meta.env.VITE_GOOGLE_MAPS_API_KEY
+    const mapId = import.meta.env.VITE_GOOGLE_MAPS_MAP_ID
+    setOptions({ key, v: 'weekly', ...(mapId ? { mapIds: [mapId] } : {}) })
+    mapLibrary = (importLibrary('maps') as Promise<google.maps.MapsLibrary>).catch(error => {
+      mapLibrary = undefined
+      throw error
+    })
+  }
+  return mapLibrary
+}
+
+export function preloadDeliveryMap() {
+  if (import.meta.env.VITE_GOOGLE_MAPS_API_KEY) void loadDeliveryMap().catch(() => {})
+}
 
 export function colombiaDateTimeLocalToIso(value: string): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value)
@@ -168,22 +188,44 @@ export function hasTechnicalGap(
   })
 }
 
+export function indexPlayback(driver: DeliveryPlaybackDeliveryman) {
+  const times = driver.points.map(point => Date.parse(point.recordedAt))
+  const gaps = new Set(driver.coverage?.gaps.map(gap => Date.parse(gap.from)))
+  const threshold = driver.coverage ? Infinity : gapThreshold(driver.points)
+  const outages = driver.events.filter(event => INVALID_LOCATION_EVENTS.has(event.eventType))
+    .map(event => Date.parse(event.recordedAt)).sort((a, b) => a - b)
+  const gapAfter = new Set<number>()
+  let event = 0
+  for (let i = 0; i < times.length; i++) {
+    const from = times[i]!
+    const next = driver.points[i + 1]
+    while (event < outages.length && outages[event]! < from) event++
+    if (gaps.has(from) || (next && (driver.points[i]!.workSessionId !== next.workSessionId ||
+      times[i + 1]! - from > threshold || (event < outages.length && outages[event]! <= times[i + 1]!))))
+      gapAfter.add(i)
+  }
+  return { times, gapAfter }
+}
+
 export function useDeliveryRoutePlayback(start: () => number, end: () => number) {
   const isPlaying = ref(false)
   const currentTimestamp = ref(start())
+  const displayTimestamp = ref(currentTimestamp.value)
   const playbackRate = ref(10)
   const followEnabled = ref(true)
   let frame: number | null = null
   let lastFrame = 0
+  let lastDisplay = 0
 
   const duration = computed(() => Math.max(0, end() - start()))
-  const progress = computed(() => duration.value ? (currentTimestamp.value - start()) / duration.value : 0)
+  const progress = computed(() => duration.value ? (displayTimestamp.value - start()) / duration.value : 0)
   const stopFrame = () => {
     if (frame != null) cancelAnimationFrame(frame)
     frame = null
   }
   const pause = () => {
     isPlaying.value = false
+    displayTimestamp.value = currentTimestamp.value
     stopFrame()
   }
   const tick = (time: number) => {
@@ -191,11 +233,15 @@ export function useDeliveryRoutePlayback(start: () => number, end: () => number)
     if (!lastFrame) lastFrame = time
     currentTimestamp.value = Math.min(end(), currentTimestamp.value + (time - lastFrame) * playbackRate.value)
     lastFrame = time
+    if (time - lastDisplay >= 100) {
+      displayTimestamp.value = currentTimestamp.value
+      lastDisplay = time
+    }
     if (currentTimestamp.value >= end()) pause()
     else frame = requestAnimationFrame(tick)
   }
   const play = () => {
-    if (currentTimestamp.value >= end()) currentTimestamp.value = start()
+    if (currentTimestamp.value >= end()) seekTo(start())
     if (isPlaying.value) return
     isPlaying.value = true
     lastFrame = 0
@@ -203,17 +249,18 @@ export function useDeliveryRoutePlayback(start: () => number, end: () => number)
   }
   const seekTo = (timestamp: number) => {
     currentTimestamp.value = Math.max(start(), Math.min(end(), timestamp))
+    displayTimestamp.value = currentTimestamp.value
   }
   const seekBy = (milliseconds: number) => seekTo(currentTimestamp.value + milliseconds)
   const restart = () => { pause(); seekTo(start()) }
   const goToEnd = () => { pause(); seekTo(end()) }
   const togglePlayback = () => isPlaying.value ? pause() : play()
   const setPlaybackRate = (rate: number) => { playbackRate.value = rate }
-  const reset = () => { pause(); currentTimestamp.value = start(); followEnabled.value = true }
+  const reset = () => { pause(); seekTo(start()); followEnabled.value = true }
   onUnmounted(pause)
 
   return {
-    isPlaying, currentTimestamp, playbackRate, followEnabled, duration, progress,
+    isPlaying, currentTimestamp, displayTimestamp, playbackRate, followEnabled, duration, progress,
     play, pause, togglePlayback, seekTo, seekBy,
     stepForward: () => seekBy(10_000),
     stepBackward: () => seekBy(-10_000),
