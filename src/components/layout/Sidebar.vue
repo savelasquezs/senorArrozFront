@@ -93,6 +93,8 @@ const roleIcon = computed(() => {
   }
 });
 const office = ['Superadmin', 'Admin', 'Cashier'], admins = ['Superadmin', 'Admin'];
+import { useDisciplineAccess } from '@/services/MainAPI/discipline'
+const disciplineAccess = useDisciplineAccess()
 const navigationItems = computed((): NavItem[] => [
   { name: 'Facturación electrónica', to: '/settings/electronic-invoicing', icon: CogIcon, roles: ['Superadmin'] },
   { name: 'Dashboard', to: '/dashboard', icon: HomeIcon, roles: admins },
@@ -105,6 +107,7 @@ const navigationItems = computed((): NavItem[] => [
   { name: 'Domicilios', to: '/delivery', icon: TruckIcon, roles: ['Deliveryman'] },
   { name: 'Gestión Domiciliarios', to: '/deliverymen', icon: TruckIcon, roles: office, children: [
     { name: 'Operación diaria', to: '/deliverymen', roles: office },
+    ...(disciplineAccess.staff ? [{ name: 'Faltas y seguimiento', to: '/faltas', roles: admins }] : []),
     { name: 'Revisión seguimiento', to: '/delivery-incidents', roles: admins },
     { name: 'Alertas seguimiento', to: '/delivery-alerts', roles: admins },
   ] },
@@ -171,6 +174,6 @@ watch(() => authStore.isAuthenticated, loadWhatsAppStatus);
 watch(() => [authStore.isAuthenticated, branchContext.revision], () => void loadIntegrationStatus());
 watch(() => route.path, path => {
   if (path.startsWith('/branches')) expandedGroups.value = { ...expandedGroups.value, Sucursales: true, 'Mi sucursal': true };
-  if (path === '/deliverymen' || path.startsWith('/delivery-incidents') || path.startsWith('/delivery-alerts')) expandedGroups.value = { ...expandedGroups.value, 'Gestión Domiciliarios': true };
+  if (path === '/faltas' || path === '/deliverymen' || path.startsWith('/delivery-incidents') || path.startsWith('/delivery-alerts')) expandedGroups.value = { ...expandedGroups.value, 'Gestión Domiciliarios': true };
 }, { immediate: true });
 </script>

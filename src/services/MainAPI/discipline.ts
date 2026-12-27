@@ -1,0 +1,39 @@
+import { BaseApi } from './baseApi'
+import { defineStore } from 'pinia'
+import { ref, watch } from 'vue'
+import { useAuthStore } from '@/store/auth'
+
+export type Rule = { code: string; text: string; page: number }
+export type Fact = { id:string; day:string|null; story:string; incidentId?:number; articles:string[]; observation?:string }
+export type Attachment = {id:string; factId:string; name:string; mime:string; size:number}
+export type RecordData = {
+  id:string; userId:number; employee:string; branchId:number; branch:string; state:string; version:number; updatedAt:string
+  facts:Fact[]; files:Attachment[]; history:{kind:string;actor:number;at:string;version:number;text?:string}[]
+}
+export type Context = {people:{id:number;name:string}[]; rules:Rule[]; signer:boolean; branchId:number; regulation:string}
+export type Assessment = {mode:string;message?:string;items:{code:string;reason:string;question:string}[]}
+export type Source = {existing?:string; userId:number;branchId:number;day:string;story:string;context:string}
+export const root='/disciplinary-cases'
+export const discipline=new BaseApi()
+export const useDisciplineAccess=defineStore('discipline-access',()=>{
+  const auth=useAuthStore()
+  const staff=ref(false),enabled=ref(false)
+  watch(()=>[auth.user?.id,auth.userRole],(_,__,cleanup)=>{
+    staff.value=enabled.value=false
+    if(!auth.user||!['Admin','Superadmin'].includes(auth.userRole||''))return
+    const abort=new AbortController()
+    cleanup(()=>abort.abort())
+    discipline.get<{enabled:boolean;staff:boolean}>(root+'/access',{signal:abort.signal}).then(result=>{
+      if(!abort.signal.aborted){staff.value=result.staff;enabled.value=result.enabled}
+    }).catch(()=>{})
+  },{immediate:true})
+  return {staff,enabled}
+})
+
+export function saveBlob(blob:Blob,name:string){
+  const link=document.createElement('a')
+  link.href=URL.createObjectURL(blob)
+  link.download=name
+  link.click()
+  setTimeout(()=>URL.revokeObjectURL(link.href),30000)
+}
