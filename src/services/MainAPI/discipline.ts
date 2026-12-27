@@ -8,11 +8,15 @@ export type Fact = { id:string; day:string|null; story:string; incidentId?:numbe
 export type Attachment = {id:string; factId:string; name:string; mime:string; size:number}
 export type RecordData = {
   id:string; userId:number; employee:string; branchId:number; branch:string; state:string; version:number; updatedAt:string
+  summary?:string; dueAt?:string; checkDelivery?:boolean
   deadline?:string; reviewUntil?:string; responses?:Attachment[]
   publications?:{id:string;kind:string;at:string;version:number;text:string;deliveredAt?:string}[]
   facts:Fact[]; files:Attachment[]; history:{kind:string;actor:number;at:string;version:number;text?:string}[]
 }
 export type Context = {people:{id:number;name:string}[]; rules:Rule[]; signer:boolean; branchId:number; regulation:string}
+export type PortalRecord = Pick<RecordData,'employee'|'branch'|'version'|'deadline'|'reviewUntil'|'facts'|'files'|'responses'> & {
+  status:string; employer:string;regulation:string;docs:{id:string;kind:string;at:string;version:number}[]
+}
 export type Assessment = {mode:string;message?:string;items:{code:string;reason:string;question:string}[]}
 export type Source = {existing?:string; userId:number;branchId:number;day:string;story:string;context:string}
 export const root='/disciplinary-cases'

@@ -67,7 +67,7 @@ const router = createRouter({ history: createWebHistory(), routes: [
 let accountRefresh: Promise<boolean> | undefined;
 router.beforeEach(async (to, _from, next) => {
   if (to.name === 'PrivateDeliveryCase') {
-    document.title = 'Mi recorrido · Señor Arroz'
+    document.title = to.hash.startsWith('#d-') ? 'Consulta privada · Señor Arroz' : 'Mi recorrido · Señor Arroz'
     return next()
   }
   const auth = useAuthStore(), branches = useBranchContextStore();

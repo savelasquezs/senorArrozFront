@@ -1,0 +1,98 @@
+<template>
+  <section class="space-y-5 rounded-xl border border-slate-200 bg-white p-5">
+    <header class="flex flex-wrap items-start justify-between gap-2">
+      <div><h1 class="text-xl font-bold">Mi expediente</h1><p>{{data.employee}} · {{data.branch}}</p></div>
+      <button @click="emit('close')">Cerrar consulta</button>
+    </header>
+    <p v-if="data.status==='previous'" class="bg-amber-50 p-3">Esta comunicación tiene una versión posterior. Consulta el enlace más reciente o contacta a la sede.</p>
+    <p v-else-if="data.status==='resolved'">La resolución de la impugnación está disponible en Documentos.</p>
+    <p v-else-if="data.status==='amending'">Se prepara una nueva comunicación. Puedes consultar los documentos ya emitidos y comunicarte con la sede.</p>
+    <p v-else-if="data.status==='closed'">El expediente se cerró.</p>
+    <p v-else class="rounded-lg bg-emerald-50 p-3">
+      {{limit?'Plazo hasta el '+date(limit)+' (Colombia).':'El inicio del plazo está pendiente de confirmar.'}}
+      Puedes presentar tu versión y controvertir las pruebas. Si falta un soporte, comunícalo a la administración de la sede.
+    </p>
+    <p v-if="error" class="text-red-800" role="alert">{{error}}</p>
+    <p v-if="received" class="bg-emerald-50 p-3" role="status">Se registró tu respuesta. Puedes descargar el comprobante en Documentos.</p>
+    <h2 class="font-bold">Documentos</h2>
+    <div v-for="doc in data.docs" :key="doc.id">
+      <button :disabled="busy" @click="download(doc.id,doc.kind+'.pdf')">{{titles[doc.kind]||'Documento'}} · v{{doc.version}} · {{date(doc.at)}}</button>
+    </div>
+    <div v-for="(f,index) in data.facts" :key="f.id" class="space-y-2 border-t pt-4">
+      <h2 class="font-bold">Hecho {{index+1}} · {{f.day}}</h2>
+      <p class="whitespace-pre-wrap break-words">{{f.story}}</p>
+      <p>RIT {{data.regulation}} · Art. {{f.articles.join(', ')}}</p>
+      <p v-if="f.observation">{{f.observation}}</p>
+      <button v-if="f.incidentId" :disabled="busy" @click="download(undefined,'seguimiento.json',f.incidentId)">Descargar registro GPS</button>
+      <button v-for="a in data.files.filter(a=>a.factId===f.id)" :key="a.id" :disabled="busy" @click="download(a.id,a.name)">{{a.name}}</button>
+    </div>
+    <div v-if="data.responses?.length" class="space-y-2">
+      <h2 class="font-bold">Tus soportes</h2>
+      <button v-for="file in data.responses" :key="file.id" :disabled="busy" @click="download(file.id,file.name)">{{file.name}}</button>
+    </div>
+    <form v-if="canRespond" @submit.prevent="submit" class="space-y-3 border-t pt-4">
+      <h2 class="font-bold">{{appeal?'Presentar impugnación':'Responder'}}</h2>
+      <label v-if="!appeal" class="block"><input v-model="verbal" type="checkbox" /> Solicitar diligencia verbal</label>
+      <label class="block">{{verbal?'Indica cómo podemos coordinar la diligencia':appeal?'Explica qué puntos de la decisión controviertes':'Escribe tu versión de lo ocurrido'}}
+        <textarea v-model="text" required maxlength="12000" rows="5" class="mt-2 block w-full rounded-lg border p-3" />
+      </label>
+      <label class="block">Puedes añadir hasta 5 archivos PDF, JPEG o PNG de hasta 5 MiB cada uno.
+        <input ref="picker" class="block max-w-full py-2" type="file" multiple accept=".pdf,.jpg,.jpeg,.png" />
+      </label>
+      <button class="bg-emerald-800 text-white" :disabled="busy||!text.trim()">{{busy?'Procesando…':appeal?'Enviar impugnación':verbal?'Solicitar diligencia':'Presentar descargos'}}</button>
+    </form>
+    <p class="text-sm text-slate-600">Si necesitas una copia, asistencia o una diligencia presencial, puedes solicitarla en la administración de la sede.</p>
+  </section>
+</template>
+<script setup lang="ts">
+import {computed,onBeforeUnmount,ref} from 'vue'
+import {saveBlob,type PortalRecord} from '@/services/MainAPI/discipline'
+import {validateLeaveFile} from '@/types/employeeLeave'
+const props=defineProps<{id:string;session:string;initial:PortalRecord}>()
+const emit=defineEmits<{close:[]}>()
+const data=ref(props.initial),busy=ref(false),error=ref(''),received=ref(false),verbal=ref(false),text=ref(''),picker=ref<HTMLInputElement>()
+const appeal=computed(()=>['review','appealed','decided'].includes(data.value.status))
+const canRespond=computed(()=>['waiting','approved','review','appealed','decided'].includes(data.value.status))
+const limit=computed(()=>appeal.value?data.value.reviewUntil:data.value.deadline)
+const titles:Record<string,string>={approve:'Apertura',response:'Acuse de descargos',verbal:'Acta',requestVerbal:'Solicitud verbal',decide:'Decisión',appeal:'Acuse de impugnación',resolve:'Resolución',receipt:'Constancia',deadline:'Plazo'}
+const date=(s:string)=>new Date(s).toLocaleString('es-CO',{timeZone:'America/Bogota',dateStyle:'short',timeStyle:'short'})
+const abort=new AbortController()
+onBeforeUnmount(()=>abort.abort())
+async function send(path:string,body:FormData|string){
+  const url=(import.meta.env.VITE_API_URL||'http://localhost:8080/api').replace(/\/$/,'')+'/disciplinary-portal/'+path
+  const response=await fetch(url,{method:'POST',body,credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',signal:abort.signal,
+    headers:typeof body==='string'?{'Content-Type':'application/json'}:undefined})
+  if(response.status===401||response.status===404)emit('close')
+  if(response.status===400){
+    const issue=await response.json().catch(()=>null)
+    throw new Error(issue?.message || 'Revisa los datos y el formato de los archivos.')
+  }
+  if(!response.ok)throw new Error(response.status===409?'El expediente cambió. Conserva tu texto y abre de nuevo el enlace para consultar la versión actual.':'No se pudo completar la operación. Revisa tu conexión o solicita ayuda en la sede.')
+  return response
+}
+async function download(fileId:string|undefined,name:string,source?:number){
+  if(busy.value)return
+  busy.value=true;error.value=''
+  try{const response=await send('download',JSON.stringify({id:props.id,session:props.session,fileId,source}));saveBlob(await response.blob(),name)}
+  catch(e){error.value=(e as Error).message}finally{busy.value=false}
+}
+async function submit(){
+  if(busy.value||!text.value.trim())return
+  busy.value=true;error.value='';received.value=false
+  try{
+    const files=Array.from(picker.value?.files??[])
+    if(files.length>5)throw new Error('Adjunta hasta cinco soportes.')
+    const body=new FormData()
+    body.set('id',props.id);body.set('session',props.session);body.set('text',text.value)
+    body.set('version',String(data.value.version));body.set('action',appeal.value?'appeal':verbal.value?'requestVerbal':'response')
+    for(const file of files){validateLeaveFile(file);body.append('files',file)}
+    data.value=await (await send('respond',body)).json()
+    text.value='';verbal.value=false;received.value=true
+    if(picker.value)picker.value.value=''
+  }catch(e){error.value=(e as Error).message}finally{busy.value=false}
+}
+</script>
+<style scoped>
+button{padding:.6rem .9rem;border:1px solid #9fbeb7;border-radius:.5rem;cursor:pointer;font-weight:600;overflow-wrap:anywhere;max-width:100%}
+button:disabled{opacity:.55}
+</style>

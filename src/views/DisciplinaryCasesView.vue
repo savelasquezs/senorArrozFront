@@ -2,7 +2,7 @@
   <main class="cases mx-auto max-w-6xl space-y-4">
     <header class="flex flex-wrap items-center justify-between gap-3">
       <h1 class="text-2xl font-bold tracking-tight">Faltas y seguimiento</h1>
-      <button v-if="record" @click="task(back)" :disabled="busy">Volver a la bandeja</button>
+      <button v-if="record" @click="task(back)" :disabled="busy||processing">Volver a la bandeja</button>
     </header>
     <div v-if="error" role="alert" class="rounded-lg bg-red-50 p-3 text-red-900">{{error}}
       <button v-if="dirty" @click="flush">Reintentar guardado</button>
@@ -15,7 +15,7 @@
           <option v-for="p in context.people" :key="p.id" :value="p.id">{{p.name}}</option>
         </select>
         <select v-model="state" aria-label="Estado" @change="reload"><option value="">Todos los estados</option>
-          <option v-for="(title,key) in labels" :key="key" :value="key">{{title}}</option>
+          <option v-for="(title,key) in groups" :key="key" :value="key">{{title}}</option>
         </select>
         <button class="primary" :disabled="!person || busy" @click="choose(person)">Registrar novedad</button>
       </div>
@@ -23,7 +23,10 @@
       <p v-if="busy" role="status">Cargando…</p>
       <p v-else-if="!rows.length" class="rounded-lg bg-slate-50 p-5">Sin expedientes para esta selección.</p>
       <button v-for="r in rows" :key="r.id" class="flex w-full flex-wrap justify-between gap-2 text-left" :disabled="busy" @click="task(()=>edit(r.id))">
-        <strong>{{r.employee}}</strong><span>{{labels[r.state]}} · {{date(r.updatedAt)}}</span>
+        <span class="min-w-0"><strong>{{r.employee}}</strong><small class="block font-normal text-slate-600">{{date(r.updatedAt)}}</small>
+          <span class="block max-w-prose truncate font-normal">{{r.summary}}</span>
+        </span>
+        <span>{{nextAction(r)}}<small v-if="r.dueAt" class="block font-normal">Plazo · {{date(r.dueAt)}}</small></span>
       </button>
       <div v-if="page>1||more" class="flex gap-3"><button :disabled="page===1||busy" @click="move(-1)">Anterior</button><button :disabled="!more||busy" @click="move(1)">Siguiente</button></div>
     </section>
@@ -33,10 +36,10 @@
         <span class="text-sm" role="status">{{saving?'Guardando…':dirty?'Cambios sin guardar':record.version?'Guardado · v'+record.version:'Sin guardar'}} · RIT {{context.regulation}}</span>
       </div>
       <p v-if="contextHint" class="bg-amber-50 p-3">{{contextHint}}</p>
-      <fieldset v-for="(fact,i) in record.facts" :key="fact.id" :disabled="busy" class="grid min-w-0 gap-6 rounded-xl border border-slate-200 bg-white p-4 md:grid-cols-2 md:p-6">
+      <fieldset v-for="(fact,i) in record.facts" :key="fact.id" :disabled="busy||processing" class="grid min-w-0 gap-6 rounded-xl border border-slate-200 bg-white p-4 md:grid-cols-2 md:p-6">
         <div class="min-w-0 space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2"><h3 class="text-lg font-bold">Hecho {{i+1}}</h3>
-            <label>Fecha <input type="date" :value="fact.day||''" :disabled="!!fact.incidentId||!editable" @input="fact.day=($event.target as HTMLInputElement).value||null;change(fact)" /></label>
+            <label>Fecha <input type="date" :value="fact.day||''" :disabled="!!fact.incidentId||!editable" @input="fact.day=($event.target as HTMLInputElement).value||null;change()" /></label>
           </div>
           <label class="block font-semibold">¿Qué ocurrió?
             <textarea v-model="fact.story" :readonly="!editable" @input="change(fact)" class="mt-2 w-full font-normal" rows="5" maxlength="3000" placeholder="Describe lo que observaste o lo que te reportaron." />
@@ -79,7 +82,7 @@
           </details>
         </div>
       </fieldset>
-      <div class="flex flex-wrap items-center gap-2">
+      <div v-if="!processing" class="flex flex-wrap items-center gap-2">
         <template v-if="editable">
           <button :disabled="busy||record.facts.length>=20" @click="record.facts.push(newFact());change()">Agregar hecho</button>
           <details><summary>Vincular otro incidente</summary>
@@ -91,7 +94,7 @@
         <button v-if="record.version && (editable||record.state==='amending')" :disabled="busy" @click="task(()=>download('pdf','expediente.pdf'))">Descargar PDF</button>
       </div>
       <DisciplinaryProcedure v-if="record.version" :item="record" :signer="context.signer" :disabled="busy||dirty||saving"
-        @update="record=$event" @download="(path,name)=>task(()=>download(path,name))" />
+        @pending="processing=$event" @update="record=$event" @download="(path,name)=>task(()=>download(path,name))" />
       <details><summary>Historial</summary><p v-for="event in record.history" :key="event.version">{{date(event.at)}} · {{events[event.kind]||event.kind}} · Usuario {{event.actor}} {{event.text}}</p></details>
     </template>
   </main>
@@ -105,9 +108,16 @@ import {newFact,useDisciplinaryDraft} from '@/composables/useDisciplinaryDraft'
 import {discipline as api,root,type Context,type Fact,type RecordData} from '@/services/MainAPI/discipline'
 const {record,dirty,busy,saving,error,editable,answers,thinking,contextHint,task,change,flush,start,edit,attachIncident,suggest,upload,remove,download}=useDisciplinaryDraft()
 const route=useRoute(),branch=useBranchContextStore()
-const context=ref<Context>(),rows=ref<RecordData[]>([]),page=ref(1),more=ref(false),person=ref(0),state=ref(''),incident=ref<number>(),search=ref<Record<string,string>>({})
+const processing=ref(false),context=ref<Context>(),rows=ref<RecordData[]>([]),page=ref(1),more=ref(false),person=ref(0),state=ref(''),incident=ref<number>(),search=ref<Record<string,string>>({})
+const groups={drafts:'Borradores',waitingResponse:'Esperando respuesta',todo:'Por resolver',closed:'Cerrados'}
+function nextAction(row:RecordData){
+  if(row.checkDelivery)return 'Verificar entrega'
+  if(row.state==='waiting'&&!row.dueAt)return 'Confirmar plazo'
+  if(row.dueAt && Date.parse(row.dueAt)<=Date.now())return row.state==='waiting'?'Valorar descargos':'Revisar impugnación'
+  return labels[row.state]
+}
 const labels:Record<string,string>={draft:'Borrador privado',amending:'Añadir pruebas',approved:'Por entregar',waiting:'Descargos',decided:'Comunicar decisión',review:'Impugnación abierta',appealed:'Resolver impugnación',resolved:'Comunicar resolución',closed:'Cerrado'}
-const events:Record<string,string>={created:'Creación',edited:'Edición',uploaded:'Anexo',removed:'Soporte retirado',approve:'Apertura aprobada',deliver:'Entrega',amend:'Nuevo traslado',verbal:'Acta',response:'Descargos',responseFile:'Prueba recibida',requestVerbal:'Diligencia solicitada',deadline:'Plazo',decide:'Decisión',appeal:'Impugnación',resolve:'Resolución',archive:'Archivo',close:'Cierre'}
+const events:Record<string,string>={notice:'Aviso privado solicitado',revoke:'Acceso retirado',created:'Creación',edited:'Edición',uploaded:'Anexo',removed:'Soporte retirado',approve:'Apertura aprobada',deliver:'Entrega',amend:'Nuevo traslado',verbal:'Acta',response:'Descargos',responseFile:'Prueba recibida',requestVerbal:'Diligencia solicitada',deadline:'Plazo',decide:'Decisión',appeal:'Impugnación',resolve:'Resolución',archive:'Archivo',close:'Cierre'}
 const date=(value:string)=>new Date(value).toLocaleString('es-CO',{timeZone:'America/Bogota'})
 function rule(code:string){return context.value?.rules.find(r=>r.code===code)}
 function filterRules(f:Fact){
@@ -120,8 +130,8 @@ function choose(id:number){
   start(profile,context.value.branchId)
 }
 async function list(){
-  const result=await api.get<{items:RecordData[];hasMore:boolean}>(root,{params:{branchId:context.value?.branchId,page:page.value,state:state.value,userId:person.value||undefined}})
-  rows.value=result.items;more.value=result.hasMore
+  const result=await api.get<{items:RecordData[];hasNextPage:boolean}>(root,{params:{branchId:context.value?.branchId,page:page.value,state:state.value,userId:person.value||undefined}})
+  rows.value=result.items;more.value=result.hasNextPage
 }
 function reload(){page.value=1;void task(list)}
 function move(n:number){page.value+=n;void task(list)}
