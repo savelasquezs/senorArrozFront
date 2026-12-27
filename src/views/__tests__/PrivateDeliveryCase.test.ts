@@ -33,7 +33,7 @@ describe('Consulta privada', () => {
     expect(view.text()).toContain('Consulta no disponible')
     view.unmount()
   })
-  it.each(['','/evidencia/1'])('autentica el enlace privado %s y abre el hecho solicitado',async suffix=>{
+  it.each(['','/evidencia/1','/correo'])('autentica el enlace privado %s y abre el hecho solicitado',async suffix=>{
     history.replaceState(null,'','/mi-caso#d-'+id+suffix)
     const record={employee:'Persona de prueba',branch:'Demo',version:3,docs:[],files:[],status:'waiting',
       defenseDays:3,deadline:suffix?'2026-12-28T22:00:00Z':null,facts:[{id:'1',incidentId:10,articles:['118.22'],stayContext:{
@@ -52,6 +52,9 @@ describe('Consulta privada', () => {
     await view.get('form').trigger('submit')
     await flushPromises()
     expect(request.mock.calls[0]?.[0]).toContain('/disciplinary-portal/code')
+    const byEmail=suffix==='/correo'
+    expect(JSON.parse(request.mock.calls[0]![1].body)).toEqual({id,code:null,email:byEmail||undefined})
+    expect(view.text()).toContain(byEmail?'correo registrado':'WhatsApp registrado')
     await view.get('input').setValue('123456')
     await view.get('form').trigger('submit')
     await flushPromises()
@@ -60,8 +63,8 @@ describe('Consulta privada', () => {
     expect(view.text()).toContain('Aprobado · 15:00')
     expect(view.text()).toContain('Entrega anterior · #23')
     expect(view.text()).toContain('Carrera 20 # 5-12')
-    expect(view.text()).toContain(suffix?'Ocultar mapa':'Ver permanencia y pedidos en el mapa')
-    expect(JSON.parse(request.mock.calls[1]![1].body).id).toBe(id)
+    expect(view.text()).toContain(suffix.startsWith('/evidencia/')?'Ocultar mapa':'Ver permanencia y pedidos en el mapa')
+    expect(JSON.parse(request.mock.calls[1]![1].body)).toEqual({id,code:'123456',email:byEmail||undefined})
     expect(view.text()).toContain(suffix?'Plazo hasta el':'3 días hábiles')
     expect(view.text()).not.toContain('cinco días')
     expect(view.text()).toContain('decidiremos con las pruebas comunicadas')

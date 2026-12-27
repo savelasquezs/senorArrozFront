@@ -29,6 +29,33 @@ it('corrige el plazo antes de entregar y conserva la apertura anterior sin aprob
   expect(view.find('option[value=correctTerm]').exists()).toBe(false)
   view.unmount()
 })
+it.each([true,false])('confirma la apertura y controla ambos avisos (%s)',async send=>{
+  const draft={...item,state:'draft',publications:[]}
+  vi.spyOn(discipline,'get').mockResolvedValue({enabled:false,notifyBoth:true,notices:[],pair:{ending:'4321',email:'p•••@example.org',key:'ficha'}})
+  const post=vi.spyOn(discipline,'post').mockResolvedValue(item)
+  const view=mount(Procedure,{props:{item:draft,signer:true,disabled:false}})
+  expect(post).not.toHaveBeenCalled()
+  await view.get('select').setValue('approve')
+  await flushPromises()
+  expect(view.text()).toContain('Avisar por WhatsApp y correo')
+  expect(view.text()).toContain('4321')
+  expect(view.text()).toContain('p•••@example.org')
+  const [notify,confirm]=view.findAll('input[type=checkbox]')
+  const approve=()=>view.findAll('button').find(b=>b.text().startsWith('Aprobar apertura'))!
+  expect(approve().attributes('disabled')).toBeDefined()
+  await confirm!.setValue(true)
+  if(!send){
+    await notify!.setValue(false)
+    expect(approve().attributes('disabled')).toBeDefined()
+    await confirm!.setValue(true)
+    expect(view.text()).toContain('sin enviar avisos')
+  }
+  expect(approve().text()).toBe(send?'Aprobar apertura y avisar':'Aprobar apertura')
+  await approve().trigger('click')
+  expect(post).toHaveBeenCalledTimes(1)
+  expect(post.mock.calls[0]?.[1]).toMatchObject({action:'approve',confirmed:true,notifyContact:send?'ficha':undefined})
+  view.unmount()
+})
 it('el aviso requiere contacto y confirmación y no inicia la entrega',async()=>{
   const record={...item,publications:[{id:'doc',version:2,kind:'approve',at:'2026-12-10T15:00:00Z',text:''}]}
   vi.spyOn(discipline,'get').mockResolvedValue({enabled:true,ending:'1234',documentId:'doc',notices:[]})
