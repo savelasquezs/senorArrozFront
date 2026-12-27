@@ -1590,8 +1590,14 @@ function queuedFileEnabled(file: File, sticker = false) {
   return queuedTextEnabled.value && !!line && status?.queuedMediaLineIds?.includes(line)
     && status.recoveryMediaKinds?.includes(mediaKind(file, sticker))
 }
-function discardPending(item: (typeof textQueue.entries.value)[number]) {
-  if (window.confirm('¿Retirar este pendiente de la pestaña? Un envío ya aceptado puede llegar al cliente.')) textQueue.discard(item)
+async function discardPending(item: (typeof textQueue.entries.value)[number]) {
+  const confirmed = await confirmDialog({
+    title: 'Retirar pendiente de esta pestaña',
+    message: 'Un envío ya aceptado puede llegar al cliente aunque lo retires. ¿Quieres continuar?',
+    confirmLabel: 'Retirar',
+    tone: 'danger',
+  })
+  if (confirmed) textQueue.discard(item)
 }
 const pendingTextMessages = computed(() => textQueue.entries.value.filter(item => item.conversationId === selectedConversation.value?.id))
 const waitingForReview = computed(() => pendingTextMessages.value.some(item => item.state === 'unknown' || item.state === 'failed'))
