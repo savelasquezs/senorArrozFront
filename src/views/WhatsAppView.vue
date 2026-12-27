@@ -124,8 +124,8 @@
                 </div>
               </details>
               <div class="inline-flex items-center gap-1.5">
-                <button type="button" class="inbox-control" aria-label="Domiciliarios con pedidos de hoy"
-                  title="Domiciliarios con pedidos de hoy" :aria-pressed="quickContactFilter === 'deliverymen'"
+                <button type="button" class="inbox-control" aria-label="Domiciliarios con pedidos de hoy y celulares compartidos"
+                  title="Domiciliarios con pedidos de hoy y celulares compartidos" :aria-pressed="quickContactFilter === 'deliverymen'"
                   @click="toggleQuickContactFilter('deliverymen')">
                   <TruckIcon class="size-3.5" aria-hidden="true" />
                 </button>
@@ -172,7 +172,7 @@
                     <span v-if="conversation.isPinned" class="shrink-0" role="img" aria-label="Chat fijado" title="Chat fijado">
                       <BookmarkIcon class="size-3.5" aria-hidden="true" />
                     </span>
-                    <span v-if="conversation.operationalContact && !conversation.operationalContact.isSharedPhone && !(conversation.operationalContact.kind === 'supplier' && conversation.labels?.includes('supplier'))"
+                    <span v-if="conversation.operationalContact && !(conversation.operationalContact.kind === 'supplier' && conversation.labels?.includes('supplier'))"
                       class="wa-tag shrink-0 font-semibold">{{ operationalContactLabel(conversation) }}</span>
                   </div>
                   <div v-if="conversation.labels?.length" class="wa-conversation-tags" data-test="inbox-conversation-labels">
@@ -476,6 +476,11 @@
                           </template>
                         </span>
                       </component>
+                      <button v-if="canDownloadMedia && message.mediaUrl && !message.hiddenSource" type="button"
+                        class="mt-1 flex items-center gap-1 text-xs hover:underline disabled:opacity-60"
+                        :disabled="downloading.has(message.id)" @click="downloadMedia(message)">
+                        <ArrowDownTrayIcon class="size-4" /> {{ downloading.has(message.id) ? 'Descargando…' : 'Descargar' }}
+                      </button>
                       <div v-if="!message.hiddenSource && message.direction === 'inbound' && message.type === 'audio'" class="wa-transcription">
                         <details v-if="message.audioTranscription?.status === 'completed' && message.audioTranscription.text">
                           <summary>Transcripción</summary>
@@ -1051,8 +1056,13 @@
 
       <BaseDialog :model-value="!!imagePreview" :title="imagePreview?.label" size="6xl"
         @update:model-value="visible => !visible && closeImagePreview()">
-        <img v-if="imagePreview" :src="imagePreview.url" :alt="imagePreview.label" referrerpolicy="no-referrer"
-          class="mx-auto max-h-[72vh] max-w-full rounded-lg object-contain" />
+        <WhatsAppImageViewer v-if="imagePreview" :key="imagePreview.url" :src="imagePreview.url" :label="imagePreview.label">
+          <button v-if="canDownloadMedia && imagePreview.message && !imagePreview.message.hiddenSource" type="button"
+            class="rounded border p-2 disabled:opacity-40" aria-label="Descargar imagen"
+            :disabled="downloading.has(imagePreview.message.id)" @click="downloadMedia(imagePreview.message)">
+            <ArrowDownTrayIcon class="size-5" />
+          </button>
+        </WhatsAppImageViewer>
       </BaseDialog>
       <BaseDialog :model-value="!!previewedContact" :title="previewedContact?.name" size="sm" :icon="UserCircleIcon"
         @update:model-value="visible => !visible && (contactPreview = null)">
@@ -1125,6 +1135,7 @@ import {
   CheckIcon,
   ClockIcon,
   CpuChipIcon,
+  ArrowDownTrayIcon,
   DocumentIcon,
   EllipsisHorizontalIcon,
   ExclamationCircleIcon,
@@ -1174,6 +1185,8 @@ import { useDebouncedCallback } from '@/composables/useDebouncedCallback'
 import { useOrderManagementUpdates, type OrderManagementChange } from '@/composables/useOrderManagementUpdates'
 import { formatMessageTime as formatTime } from '@/composables/useFormatting'
 import type { WhatsAppAttentionAction, WhatsAppInboxKey } from '@/types/whatsapp'
+import WhatsAppImageViewer from '@/components/whatsapp/WhatsAppImageViewer.vue'
+import { saveBlob } from '@/helpers/saveBlob'
 import { whatsappApi } from '@/services/MainAPI/whatsappApi'
 import { useToast } from '@/composables/useToast'
 import { useDialog } from '@/composables/useDialog'
@@ -1459,7 +1472,9 @@ const quickReplyForm = ref({
 })
 const sendError = ref('')
 const messagesEnd = ref<HTMLElement | null>(null)
-const imagePreview = ref<{ url: string; label: string } | null>(null)
+const canDownloadMedia = computed(() => authStore.isAdmin || authStore.isSuperadmin)
+const downloading = ref(new Set<number>())
+const imagePreview = ref<{ url: string; label: string; message?: WhatsAppMessage } | null>(null)
 const contactPreview = ref<{ messageId: number; index: number } | null>(null)
 const selectingForward = ref(false)
 const forwardSelection = ref(new Map<number, number>())
@@ -3779,9 +3794,28 @@ function onFileDrop(event: DragEvent) {
   if (canAttach.value) addFiles(Array.from(event.dataTransfer.files))
 }
 
+async function downloadMedia(message: WhatsAppMessage) {
+  if (!canDownloadMedia.value || message.hiddenSource || !message.mediaUrl || downloading.value.has(message.id)) return
+  const session = sessionKey.value
+  downloading.value.add(message.id)
+  try {
+    const blob = await whatsappApi.downloadMedia(message.conversationId, message.id)
+    if (session !== sessionKey.value || !canDownloadMedia.value || message.hiddenSource) return
+    const mime = message.mediaMimeType?.split(';')[0]?.toLowerCase()
+    const defaults: Record<string, string> = { image: 'jpg', audio: 'ogg', video: 'mp4', sticker: 'webp', document: 'bin' }
+    const ext = mime === 'audio/mpeg' ? 'mp3' : mime === 'audio/mp4' ? 'm4a'
+      : mime?.match(/\/([a-z0-9]{2,6})$/)?.[1] || defaults[message.type] || 'bin'
+    saveBlob(blob, message.mediaFileName?.trim() || `whatsapp-${message.id}.${ext}`)
+  } catch {
+    if (session === sessionKey.value) showError('Descarga', 'No se pudo descargar el archivo.')
+  } finally {
+    downloading.value.delete(message.id)
+  }
+}
+
 function openImagePreview(message: WhatsAppMessage) {
   if (!message.mediaUrl) return
-  imagePreview.value = { url: message.mediaUrl, label: message.mediaFileName || 'Imagen de WhatsApp' }
+  imagePreview.value = { message, url: message.mediaUrl, label: message.mediaFileName || 'Imagen de WhatsApp' }
 }
 
 function openContactPhoto(conversation: WhatsAppConversation, url: string) {

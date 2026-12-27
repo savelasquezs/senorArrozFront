@@ -431,6 +431,10 @@ class WhatsAppApi extends BaseApi {
     return this.manualPost<WhatsAppMessage>(`/whatsapp/conversations/${conversationId}/messages/quick-reply`, { quickReplyId, replyToMessageId })
   }
 
+  downloadMedia(conversationId: number, messageId: number): Promise<Blob> {
+    return this.get<Blob>(`/whatsapp/conversations/${conversationId}/messages/${messageId}/download`, { responseType: 'blob', timeout: 120000 })
+  }
+
   downloadSticker(conversationId: number, messageId: number): Promise<Blob> {
     return this.get<Blob>(`/whatsapp/conversations/${conversationId}/messages/${messageId}/sticker`, { responseType: 'blob' })
   }

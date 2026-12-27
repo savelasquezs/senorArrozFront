@@ -1,3 +1,4 @@
+export { saveBlob } from '@/helpers/saveBlob'
 import type { DeliveryStayReview } from './deliveryTrackingIncidentsApi'
 import { BaseApi } from './baseApi'
 import { defineStore } from 'pinia'
@@ -37,11 +38,3 @@ export const useDisciplineAccess=defineStore('discipline-access',()=>{
   },{immediate:true})
   return {staff,enabled}
 })
-
-export function saveBlob(blob:Blob,name:string){
-  const link=document.createElement('a')
-  link.href=URL.createObjectURL(blob)
-  link.download=name
-  link.click()
-  setTimeout(()=>URL.revokeObjectURL(link.href),30000)
-}

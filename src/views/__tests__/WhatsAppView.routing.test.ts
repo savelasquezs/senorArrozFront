@@ -20,7 +20,7 @@ const m = vi.hoisted(() => ({
     getInboxLabels: vi.fn(), getInboxSummary: vi.fn(), setInboxLabel: vi.fn(), setConversationPin: vi.fn(),
     getQuickReplies: vi.fn(), createQuickReply: vi.fn(), updateQuickReply: vi.fn(), getMessagesPage: vi.fn(), getOrderDraft: vi.fn(), updateOperationalBranch: vi.fn(), linkConversationCustomer: vi.fn(),
     sendMessage: vi.fn(), sendMediaMessage: vi.fn(), sendQuickReply: vi.fn(), previewQuickReply: vi.fn(), changeAttention: vi.fn(), getAttention: vi.fn(),
-    reactToMessage: vi.fn(), hideMessage: vi.fn(), downloadSticker: vi.fn(), forwardMessage: vi.fn(),
+    reactToMessage: vi.fn(), hideMessage: vi.fn(), downloadMedia: vi.fn(), downloadSticker: vi.fn(), forwardMessage: vi.fn(),
     getCommercialProductGroups: vi.fn(), getProductSuggestions: vi.fn(),
     getReservationConfirmations: vi.fn(), sendReservationConfirmation: vi.fn() },
   customer: { getCustomerById: vi.fn(), getCustomerAddresses: vi.fn() },
@@ -100,6 +100,7 @@ function mountView(realTabs = false, attachTo?: HTMLElement) {
     BaseButton: { props: ['loading', 'disabled'], template: '<button :disabled="loading || disabled"><slot /></button>' },
     KeepAlive: { template: '<slot />' },
     WhatsAppInboxTabs: !realTabs,
+    WhatsAppImageViewer: false,
     WhatsAppMessageActions: false,
     WhatsAppConversationStarter: false,
     WhatsAppAssistancePanel: { methods: { open: m.openAssistance }, template: '<div />' },
@@ -200,7 +201,7 @@ describe('M38-F04 view + real Pinia store integration', () => {
       : filters.suppliersOnly ? [supplierChat] : [customerChat]))
     const { wrapper } = mountView(true)
     await flushPromises()
-    const drivers = wrapper.get('button[aria-label="Domiciliarios con pedidos de hoy"]')
+    const drivers = wrapper.get('button[aria-label="Domiciliarios con pedidos de hoy y celulares compartidos"]')
     const suppliers = wrapper.get('button[aria-label="Proveedores"]')
     const resetFilters = () => wrapper.find('button[aria-label="Restablecer filtros"]')
     expect(resetFilters().exists()).toBe(false)
@@ -600,6 +601,37 @@ describe('M38-F04 view + real Pinia store integration', () => {
     expect(wrapper.getComponent(WhatsAppVoiceMessage).props('src')).toBe(voice.mediaUrl)
     expect(wrapper.get('[data-message-id="51"]').text()).toContain('Mensaje oculto en el POS')
     expect(wrapper.get('[data-message-id="52"]').text()).toContain('Audio sin vista previa')
+  })
+
+  it('zooms images and limits media downloads to administrators', async () => {
+    const chat = m.rows[0]!
+    const image = { id: 54, conversationId: chat.id, direction: 'inbound', type: 'image',
+      timestamp: '2026-11-20T17:00:00Z', mediaUrl: 'https://example.invalid/photo.jpg' } as WhatsAppMessage
+    m.api.getMessagesPage.mockResolvedValue(reply({ items: [image], nextCursor: null, hasMore: false }))
+    const { vm, wrapper } = mountView()
+    await flushPromises()
+    await vm.selectConversation(chat)
+    await wrapper.get('button[title="Ver imagen"]').trigger('click')
+    await wrapper.get('[aria-label="Acercar"]').trigger('click')
+    expect(wrapper.get('[aria-label="Restablecer zoom"]').text()).toBe('150%')
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL() { return 'blob:test' }
+      static revokeObjectURL() {}
+    })
+    m.api.downloadMedia.mockResolvedValue(new Blob(['photo']))
+    await wrapper.get('[aria-label="Descargar imagen"]').trigger('click')
+    await flushPromises()
+    expect(click).toHaveBeenCalledOnce()
+    click.mockRestore()
+    vi.unstubAllGlobals()
+    expect(m.api.downloadMedia).toHaveBeenCalledWith(chat.id, image.id)
+    useAuthStore().user!.role = 'Cashier'
+    await flushPromises()
+    await vm.selectConversation(chat)
+    await wrapper.get('button[title="Ver imagen"]').trigger('click')
+    expect(wrapper.find('[aria-label="Descargar imagen"]').exists()).toBe(false)
+    expect(wrapper.get('[data-message-id="54"]').text()).not.toContain('Descargar')
   })
 
   it('saves a received sticker, reloads it, and sends it as a sticker without clearing the draft', async () => {
