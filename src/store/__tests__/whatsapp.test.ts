@@ -163,6 +163,17 @@ describe('WhatsApp store AI diagnostics', () => {
     expect(store.messages[20][0].aiProcessing).toEqual(failed)
   })
 
+  it('shares status attempts and releases the in-flight request after a timeout', async () => {
+    const store = useWhatsAppStore()
+    whatsappApiMock.getStatus.mockReset().mockRejectedValueOnce(new Error('timeout'))
+      .mockResolvedValueOnce({ data: { enabled: true, branchIds: [1] } })
+    await Promise.allSettled([store.ensureStatus(), store.ensureStatus(), store.refreshStatus()])
+    expect(whatsappApiMock.getStatus).toHaveBeenCalledTimes(1)
+    await store.ensureStatus()
+    expect(whatsappApiMock.getStatus).toHaveBeenCalledTimes(2)
+    expect(store.enabled).toBe(true)
+  })
+
   it('does not turn a previously enabled channel into not configured when status lookup fails', async () => {
     const store = useWhatsAppStore()
     store.status = { enabled: true, branchIds: [1] }

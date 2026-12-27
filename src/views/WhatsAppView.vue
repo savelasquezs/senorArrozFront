@@ -593,14 +593,24 @@
                 <div v-for="outgoing in pendingTextMessages" :key="outgoing.requestId" class="wa-message-row flex justify-end">
                   <div class="wa-message-stack wa-outbound">
                     <div class="wa-bubble wa-bubble-tail">
+                      <span v-if="outgoing.media" class="block break-all">{{ outgoing.media.name }}</span>
                       <span class="whitespace-pre-wrap break-words">{{ outgoing.text }}</span>
+                      <span v-if="waitingForReview && outgoing.state === 'queued'" class="block text-xs">En espera del mensaje anterior</span>
                       <span v-if="outgoing.state !== 'failed' && outgoing.state !== 'unknown'" class="wa-message-meta"
                         role="img" aria-label="En cola" title="En cola"><ClockIcon class="size-3" aria-hidden="true" /></span>
                       <div v-else class="flex flex-wrap items-center gap-1 text-xs" role="status">
-                        <span :title="outgoing.error">{{ outgoing.state === 'failed' ? (outgoing.error || 'No se pudo enviar') : 'Envío por verificar' }}</span>
-                        <button type="button" class="underline" :disabled="!canSend" @click="textQueue.retry(outgoing)">
-                          {{ outgoing.state === 'failed' ? 'Reintentar' : 'Verificar envío' }}
+                        <span class="w-full font-semibold">Requiere revisión</span>
+                        <span v-if="outgoing.error" class="w-full">{{ outgoing.error }}</span>
+                        <label v-if="outgoing.fileMissing" class="cursor-pointer underline">
+                          Seleccionar original
+                          <input type="file" class="sr-only" :disabled="!canSend"
+                            @change="textQueue.reselect(outgoing, ($event.target as HTMLInputElement).files?.[0])" />
+                        </label>
+                        <button v-else type="button" class="underline" :disabled="!canSend || !isOnline"
+                          @click="textQueue.retry(outgoing)">
+                          {{ outgoing.missing ? 'Autorizar envío' : 'Verificar envío' }}
                         </button>
+                        <button type="button" class="underline" @click="discardPending(outgoing)">Retirar de esta pestaña</button>
                       </div>
                     </div>
                   </div>
@@ -1149,6 +1159,7 @@ import WhatsAppInboxLabelList from '@/components/whatsapp/WhatsAppInboxLabelList
 import WhatsAppConversationTemplates from '@/components/whatsapp/WhatsAppConversationTemplates.vue'
 import WhatsAppClosedDayReplies from '@/components/whatsapp/WhatsAppClosedDayReplies.vue'
 import WhatsAppComposerPicker from '@/components/whatsapp/WhatsAppComposerPicker.vue'
+import { mediaKind } from '@/helpers/whatsappPendingMedia'
 import { useWhatsAppTextQueue } from '@/composables/useWhatsAppTextQueue'
 import WhatsAppForwardDialog from '@/components/whatsapp/WhatsAppForwardDialog.vue'
 import { useWhatsAppStore } from '@/store/whatsapp'
@@ -1555,16 +1566,34 @@ async function transcribeAudio(message: WhatsAppMessage) {
 }
 
 const textQueue = useWhatsAppTextQueue(
-  computed(() => authStore.user ? sessionKey.value : ''),
+  computed(() => authStore.user && whatsappStore.status?.recoveryScope
+    ? sessionKey.value + ':' + whatsappStore.status.recoveryScope : ''),
   id => whatsappStore.messages[id] ?? [],
   message => whatsappStore.upsertMessage(message.conversationId, message),
   recordSuggestionReplyOutcome,
+  id => {
+    const chat = selectedConversation.value
+    const scope = whatsappStore.status?.recoveryScope
+    if (!scope || chat?.id !== id || !chat.branchLineId || chat.attentionRevision == null) return
+    return { scope, lineId: chat.branchLineId, revision: chat.attentionRevision }
+  },
+  computed(() => isOnline.value && isPageVisible.value && whatsappStore.enabled && !loadingStatus.value && !statusLoadError.value),
 )
 const queuedTextEnabled = computed(() => {
   const lineId = selectedConversation.value?.branchLineId
-  return !!lineId && whatsappStore.status?.queuedTextLineIds?.includes(lineId) === true
+  return !!lineId && !!whatsappStore.status?.recoveryScope && whatsappStore.status.queuedTextLineIds?.includes(lineId) === true
 })
+function queuedFileEnabled(file: File, sticker = false) {
+  const status = whatsappStore.status
+  const line = selectedConversation.value?.branchLineId
+  return queuedTextEnabled.value && !!line && status?.queuedMediaLineIds?.includes(line)
+    && status.recoveryMediaKinds?.includes(mediaKind(file, sticker))
+}
+function discardPending(item: (typeof textQueue.entries.value)[number]) {
+  if (window.confirm('¿Retirar este pendiente de la pestaña? Un envío ya aceptado puede llegar al cliente.')) textQueue.discard(item)
+}
 const pendingTextMessages = computed(() => textQueue.entries.value.filter(item => item.conversationId === selectedConversation.value?.id))
+const waitingForReview = computed(() => pendingTextMessages.value.some(item => item.state === 'unknown' || item.state === 'failed'))
 const addressQuestionQueued = computed(() => pendingTextMessages.value.some(message => message.text === addressComplementQuestion))
 const previewedContact = computed(() => {
   const selection = contactPreview.value
@@ -2114,14 +2143,33 @@ function stopAiDiagnosticsPolling() {
   aiDiagnosticsPollingId = undefined
 }
 
-async function retryWhatsAppStatus() {
+let recoverStatus = false
+let statusGeneration = 0
+const statusRetry = createRefreshRetry(() => {
+  if (recoverStatus && isPageVisible.value && isOnline.value) void retryWhatsAppStatus(true)
+})
+
+watch(() => workContext.selectedBranchId, () => {
+  if (viewActive && authStore.user) void retryWhatsAppStatus(false, true)
+})
+
+watch([isOnline, isPageVisible], ([online, visible]) => {
+  if (!online || !visible) statusRetry.cancel()
+  else if (recoverStatus) void retryWhatsAppStatus()
+})
+
+async function retryWhatsAppStatus(automatic: boolean | Event = false, force = false) {
   if (!viewActive) return
+  if (automatic !== true) statusRetry.reset()
+  const generation = ++statusGeneration
   const session = sessionKey.value
-  loadingStatus.value = true
+  loadingStatus.value = !whatsappStore.status
   statusLoadError.value = ''
   try {
-    await whatsappStore.ensureStatus()
-    if (!viewActive || session !== sessionKey.value) return
+    await whatsappStore.ensureStatus(force ? 0 : undefined)
+    if (!viewActive || generation !== statusGeneration || session !== sessionKey.value) return
+    recoverStatus = false
+    statusRetry.reset()
     if (whatsappStore.enabled) {
       void loadSavedQuickReplies().catch(() => {})
       void loadInboxLabels().catch(() => {})
@@ -2132,10 +2180,13 @@ async function retryWhatsAppStatus() {
       stopAiDiagnosticsPolling()
     }
   } catch (error: any) {
-    if (viewActive && session === sessionKey.value)
-      statusLoadError.value = error.message || 'No se pudo consultar el estado de WhatsApp.'
+    if (!viewActive || generation !== statusGeneration || session !== sessionKey.value) return
+    recoverStatus = !error.status || error.status === 408 || error.status === 429 || error.status >= 500
+    statusLoadError.value = error.status === 401 || error.status === 403 ? 'Revisa tu sesión y los permisos de WhatsApp.'
+      : error.message || 'No se pudo consultar el estado de WhatsApp.'
+    if (recoverStatus && statusRetry.attempts < 4 && isOnline.value && isPageVisible.value) statusRetry.schedule()
   } finally {
-    if (viewActive && session === sessionKey.value) loadingStatus.value = false
+    if (viewActive && generation === statusGeneration && session === sessionKey.value) loadingStatus.value = false
   }
 }
 
@@ -3507,7 +3558,11 @@ async function sendSavedSticker(sticker: WhatsAppSavedSticker) {
   sending.value = true
   sendError.value = ''
   try {
-    await whatsappStore.sendMediaMessage(conversation.id, new File([sticker.blob], 'sticker.webp', { type: 'image/webp' }), undefined, replyId, true)
+    const file = new File([sticker.blob], 'sticker.webp', { type: 'image/webp' })
+    if (queuedFileEnabled(file, true))
+      textQueue.enqueue({ conversationId: conversation.id, text: '', replyToMessageId: replyId }, file, true)
+    else if (pendingTextMessages.value.length) { sendError.value = 'Espera a que termine el envío anterior.'; return }
+    else await whatsappStore.sendMediaMessage(conversation.id, file, undefined, replyId, true)
     if (!current()) return
     if (replyTarget.value === target) replyTarget.value = null
     await scrollToBottom()
@@ -3594,6 +3649,25 @@ async function sendMessage() {
     sent: prepared.filter(([, reply]) => textToSend.includes(reply)).map(([id]) => id),
     edited: prepared.filter(([, reply]) => !textToSend.includes(reply)).map(([id]) => id),
   } : undefined
+
+  if (hasAttachments.value && attachments.value.every(item => queuedFileEnabled(item.file))) {
+    const batch = takeDraft().attachments
+    for (const [index, item] of batch.entries()) {
+      textQueue.enqueue({ conversationId, text: index === 0 ? textToSend : '',
+        replyToMessageId: index === 0 ? replyId : undefined, suggestionReplies: index === 0 ? suggestionReplies : undefined }, item.file)
+    }
+    preparedSuggestionReplies.delete(conversationId)
+    preparedQuickReplies.delete(conversationId)
+    replyTarget.value = null
+    sendError.value = ''
+    messageInput.value?.focus()
+    void scrollToBottom()
+    return
+  }
+  if (hasAttachments.value && pendingTextMessages.value.length) {
+    sendError.value = 'Espera a que termine el envío anterior.'
+    return
+  }
 
   if (queuedTextEnabled.value && !hasAttachments.value) {
     textQueue.enqueue({ conversationId, text: textToSend, replyToMessageId: replyId, suggestionReplies, quickReplyOrigin })
@@ -3949,6 +4023,8 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  statusGeneration++
+  statusRetry.reset()
   stopListeningForOrders?.()
   orderConversationRequest?.abort()
   document.removeEventListener('pointerdown', dismissWorkspaceMenus, true)
@@ -4012,6 +4088,9 @@ watch([loadingStatus, () => route.query.orderId, pendingTabOrderId], ([loading, 
 })
 
 watch(sessionKey, () => {
+  statusGeneration++
+  statusRetry.reset()
+  recoverStatus = false
   clearQuickReplyPreview()
   showClosedDayReplies.value = false
   showReservationConfirmation.value = false
@@ -4094,6 +4173,7 @@ watch(showAiDiagnosticsDialog, (open) => {
 watch(connectionState, (current, previous) => {
   if (current === 'connected') {
     stopRealtimeFallback()
+    textQueue.resume()
     if (previous !== 'connected' && whatsappStore.enabled) void reconcileWhatsApp()
   }
   else startRealtimeFallback()

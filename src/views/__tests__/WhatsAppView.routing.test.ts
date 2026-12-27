@@ -169,6 +169,26 @@ describe('M38-F04 view + real Pinia store integration', () => {
     disposePinia(pinia); vi.clearAllTimers(); vi.useRealTimers()
   })
 
+  it('recovers initial WhatsApp status after a timeout without reloading the view', async () => {
+    m.api.getStatus.mockRejectedValueOnce(new Error('Tiempo agotado'))
+    const { wrapper } = mountView()
+    await flushPromises()
+    expect(wrapper.text()).toContain('No pudimos consultar el estado')
+    await vi.advanceTimersByTimeAsync(1000)
+    await flushPromises()
+    expect(m.api.getStatus).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).not.toContain('No pudimos consultar el estado')
+    expect(m.api.getConversations).toHaveBeenCalled()
+  })
+
+  it.each([[401, 1], [403, 1], [503, 5]])('bounds initial status retries for HTTP %i', async (status, calls) => {
+    m.api.getStatus.mockRejectedValue(Object.assign(new Error('estado'), { status }))
+    mountView()
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(70000)
+    expect(m.api.getStatus).toHaveBeenCalledTimes(calls)
+  })
+
   it('switches quick contacts across all inboxes and restores the selected tab', async () => {
     m.route.query = { inbox: 'mine' }
     const customerChat = { ...conversation(), assignedUserName: 'Asesor Demo' }

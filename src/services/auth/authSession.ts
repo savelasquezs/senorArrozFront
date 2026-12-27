@@ -1,3 +1,4 @@
+import { purgeMedia } from '@/helpers/whatsappPendingMedia'
 import axios from 'axios'
 import type { LoginResponse, User } from '@/types/auth'
 import { redirectToLogin } from './authNavigation'
@@ -89,6 +90,10 @@ export function updateStoredUser(user: User): void {
 }
 
 export function clearSession(): void {
+    purgeMedia(true)
+    try {
+        for (const key of Object.keys(sessionStorage)) if (key.startsWith('whatsapp:text-queue:')) sessionStorage.removeItem(key)
+    } catch {}
     if (refreshTimer) {
         clearTimeout(refreshTimer)
         refreshTimer = null

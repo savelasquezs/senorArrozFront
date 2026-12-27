@@ -1,3 +1,4 @@
+import type { WhatsAppRecovery } from '@/types/whatsapp'
 import { generatePosCreationKey } from '@/utils/posCreationKey'
 import type { WhatsAppConversationPage, WhatsAppCommercialDraft, WhatsAppCommercialOrder, WhatsAppDraftAddressSuggestion, WhatsAppDraftWrite } from '@/types/whatsapp'
 import { BaseApi } from './baseApi'
@@ -69,6 +70,39 @@ export function whatsappWebhookUrl(): string {
   return `${api.replace(/\/$/, '')}/whatsapp/webhook`
 }
 
+function mediaForm(file: File, caption?: string, replyToMessageId?: number, asSticker = false) {
+  const fd = new FormData()
+  fd.append('file', file)
+  if (caption?.trim()) fd.append('caption', caption.trim())
+  if (replyToMessageId) fd.append('replyToMessageId', String(replyToMessageId))
+  if (asSticker) fd.append('asSticker', 'true')
+  return fd
+}
+
+function deliveryHeaders(requestId: string, recovery?: WhatsAppRecovery) {
+  return {
+    'X-WhatsApp-Request-Id': requestId,
+    'X-WhatsApp-Trace': requestId,
+    ...(recovery && { 'X-WhatsApp-Recovery': JSON.stringify(recovery) }),
+  }
+}
+
+async function measured<T>(phase: string, trace: string, action: () => Promise<T>): Promise<T> {
+  const start = Date.now()
+  let result = 'ok'
+  try { return await action() }
+  catch (cause: any) {
+    result = cause.status === 401 || cause.status === 403 ? 'session'
+      : cause.status ? 'api-' + cause.status : cause.timedOut ? 'browser-timeout'
+      : typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'unknown'
+    throw cause
+  } finally {
+    const event = { time: new Date(start).toISOString(), trace, phase, result, durationMs: Date.now() - start }
+    if (result !== 'ok') console.warn('WhatsApp', event)
+    else console.debug('WhatsApp', event)
+  }
+}
+
 class WhatsAppApi extends BaseApi {
   getAssistance() {
     return this.get<WhatsAppAssistanceSnapshot>('/whatsapp/branch-assistance')
@@ -93,6 +127,7 @@ class WhatsAppApi extends BaseApi {
     return Object.assign(result, {
       status: error?.response?.status,
       serverCode: error?.response?.data?.code,
+      timedOut: error?.code === 'ECONNABORTED' || error?.code === 'ETIMEDOUT',
     })
   }
   getDeliveryWorkPhones(branchId: number, signal?: AbortSignal) {
@@ -189,19 +224,27 @@ class WhatsAppApi extends BaseApi {
     )
   }
   startQueuedText(conversationId: number, requestId: string, text: string, replyToMessageId?: number, quickReplyId?: number,
-    origin?: WhatsAppPreparedQuickReplyOrigin) {
+    origin?: WhatsAppPreparedQuickReplyOrigin, recovery?: WhatsAppRecovery) {
     const action = quickReplyId ? '/quick-reply' : ''
     const body = quickReplyId ? { quickReplyId, replyToMessageId } : { text, replyToMessageId, ...origin }
-    return this.post<ApiResponse<{ operationId: number; pending: true }>>(
+    return measured('submit', requestId, () => this.post<ApiResponse<{ operationId: number; pending: true }>>(
       `/whatsapp/conversations/${conversationId}/messages${action}?queue=true`, body,
-      { headers: { 'X-WhatsApp-Request-Id': requestId } },
-    )
+      { headers: deliveryHeaders(requestId, recovery) },
+    ))
   }
-  getQueuedText(requestId: string, operationId?: number) {
+  startQueuedMedia(requestId: string, recovery: WhatsAppRecovery, file: File, caption: string, replyToMessageId?: number) {
+    const body = mediaForm(file, caption, replyToMessageId, recovery.kind === 'sticker')
+    return measured('upload', requestId, () => this.post<ApiResponse<{ operationId: number; pending: true }>>(
+      `/whatsapp/conversations/${recovery.conversationId}/messages/media?queue=true`, body,
+      { headers: deliveryHeaders(requestId, recovery), timeout: 90_000 },
+    ))
+  }
+  getQueuedText(requestId: string, operationId?: number, recovery?: WhatsAppRecovery) {
     const target = operationId ?? `request/${requestId}`
-    return this.get<ApiResponse<WhatsAppMessage | { operationId: number; pending: true }>>(
-      `/whatsapp/operations/${target}`, { branchScope: 'none' },
-    )
+    return measured('verify', requestId, () => this.get<ApiResponse<WhatsAppMessage | { operationId: number; pending: true }
+      | { missing: true; requestId: string }>>(
+      `/whatsapp/operations/${target}`, { branchScope: recovery ? 'selected' : 'none', headers: deliveryHeaders(requestId, recovery) },
+    ))
   }
   getTenantSettings(signal?: AbortSignal): Promise<ApiResponse<TenantWhatsAppSettings>> {
     return this.get<ApiResponse<TenantWhatsAppSettings>>('/tenant/whatsapp', { branchScope: 'none', signal })
@@ -223,7 +266,8 @@ class WhatsAppApi extends BaseApi {
     return this.post<ApiResponse<TenantAiSetting>>('/tenant/whatsapp/ai/test-connection', {}, { branchScope: 'none' })
   }
   getStatus(): Promise<ApiResponse<WhatsAppStatus>> {
-    return this.get<ApiResponse<WhatsAppStatus>>('/whatsapp/status')
+    const trace = generatePosCreationKey()
+    return measured('status', trace, () => this.get<ApiResponse<WhatsAppStatus>>('/whatsapp/status', { headers: { 'X-WhatsApp-Trace': trace } }))
   }
 
   getUnreadSummary(): Promise<ApiResponse<WhatsAppUnreadSummary>> {
@@ -397,11 +441,7 @@ class WhatsAppApi extends BaseApi {
   }
 
   sendMediaMessage(conversationId: number, file: File, caption?: string, replyToMessageId?: number, asSticker = false): Promise<ApiResponse<WhatsAppMessage>> {
-    const fd = new FormData()
-    fd.append('file', file)
-    if (caption?.trim()) fd.append('caption', caption.trim())
-    if (replyToMessageId) fd.append('replyToMessageId', String(replyToMessageId))
-    if (asSticker) fd.append('asSticker', 'true')
+    const fd = mediaForm(file, caption, replyToMessageId, asSticker)
     return this.manualPost<WhatsAppMessage>(`/whatsapp/conversations/${conversationId}/messages/media`, fd)
   }
 
