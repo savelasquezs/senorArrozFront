@@ -4,6 +4,31 @@ import Procedure from '@/components/users/DisciplinaryProcedure.vue'
 import {discipline,type RecordData} from '@/services/MainAPI/discipline'
 const item={id:'demo',state:'approved',facts:[],version:2} as unknown as RecordData
 afterEach(()=>vi.restoreAllMocks())
+it('corrige el plazo antes de entregar y conserva la apertura anterior sin aprobar ni notificar',async()=>{
+  const doc={id:'doc',version:8,kind:'approve',at:'2026-12-27T21:32:00Z',text:''}
+  const record={...item,version:8,publications:[doc],defenseDays:5}
+  vi.spyOn(discipline,'get').mockResolvedValue({enabled:false,documentId:'doc',notices:[],correctionDays:3})
+  const draft={...record,version:9,state:'draft',defenseDays:3,replacedOpenings:[doc],publications:[]}
+  const post=vi.spyOn(discipline,'post').mockResolvedValue(draft)
+  const view=mount(Procedure,{props:{item:record,signer:true,disabled:false}})
+  await flushPromises()
+  expect(view.text()).toContain('5 días hábiles')
+  await view.get('select').setValue('correctTerm')
+  expect(view.text()).toContain('3 días hábiles')
+  const save=view.findAll('button').find(b=>b.text()==='Guardar corrección en borrador')!
+  await view.get('input[type=checkbox]').setValue(true)
+  expect(save.attributes('disabled')).toBeDefined()
+  await view.get('textarea').setValue('Plazo de acuerdo con el RIT.')
+  await save.trigger('click')
+  await flushPromises()
+  expect(post).toHaveBeenCalledTimes(1)
+  expect(post.mock.calls[0]?.[1]).toMatchObject({version:8,action:'correctTerm',confirmed:true})
+  await view.setProps({item:draft})
+  expect(view.text()).toContain('Apertura · v8 · Sin entregar')
+  expect(view.text()).toContain('Descargos · 3 días hábiles')
+  expect(view.find('option[value=correctTerm]').exists()).toBe(false)
+  view.unmount()
+})
 it('el aviso requiere contacto y confirmación y no inicia la entrega',async()=>{
   const record={...item,publications:[{id:'doc',version:2,kind:'approve',at:'2026-12-10T15:00:00Z',text:''}]}
   vi.spyOn(discipline,'get').mockResolvedValue({enabled:true,ending:'1234',documentId:'doc',notices:[]})
@@ -19,6 +44,7 @@ it('el aviso requiere contacto y confirmación y no inicia la entrega',async()=>
   expect(post.mock.calls[0]?.[1]).toEqual({version:2,confirmed:true,documentId:'doc',ending:'1234'})
   expect(post.mock.calls[0]?.[0]).toMatch(/notices$/)
   expect(view.find('option[value=deliverDigital]').exists()).toBe(false)
+  expect(view.find('option[value=correctTerm]').exists()).toBe(false)
   view.unmount()
 })
 it('separa aprobación y entrega, conserva el inicio pendiente y envía hora colombiana',async()=>{

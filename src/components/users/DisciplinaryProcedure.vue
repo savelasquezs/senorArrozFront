@@ -7,6 +7,13 @@
     <p v-if="item.state==='waiting'||['review','appealed'].includes(item.state)" class="rounded-md bg-amber-50 p-2">
       {{item.state==='waiting'?'Descargos':'Impugnación'}} · {{limit?date(limit):'Inicio pendiente de confirmar'}}
     </p>
+    <p v-if="item.defenseDays && (['draft','approved','amending'].includes(item.state) || item.state==='waiting' && !limit)" class="text-sm">
+      <b>Descargos · {{item.defenseDays}} días hábiles</b> desde el día hábil siguiente a la entrega completa.
+    </p>
+    <div v-for="doc in item.replacedOpenings" :key="doc.id" class="flex flex-wrap items-center gap-2">
+      <button @click="emit('download','documents/'+doc.id,'apertura-anterior.pdf')">Apertura · v{{doc.version}} · Sin entregar</button>
+      <small>Solo historial · {{date(doc.at)}}</small>
+    </div>
     <div v-for="doc in item.publications" :key="doc.id" class="flex flex-wrap items-center gap-2">
       <button @click="emit('download','documents/'+doc.id,doc.kind+'.pdf')">{{names[doc.kind]}} · v{{doc.version}}</button>
       <small>{{date(doc.at)}} {{doc.deliveredAt?' · Entregado '+date(doc.deliveredAt):''}}</small>
@@ -17,7 +24,7 @@
       <div class="flex flex-wrap items-center justify-between gap-2"><b>Consulta privada</b><button @click="refresh">Actualizar estado</button></div>
       <div v-for="n in channel.notices" :key="n.id" class="border-t pt-2">
         <p>{{n.documentId===channel.documentId?'Documento actual':'Documento anterior'}} · {{n.revokedAt?'Acceso retirado':statuses[n.status]}} · {{date(n.createdAt)}}</p>
-        <p v-if="n.status==='pdf' && !n.revokedAt && !channel.ending" class="text-sm">Para usar el QR, el domiciliario debe confirmar su WhatsApp en la campana de la app de domicilios.</p>
+        <p v-if="n.status==='pdf' && !n.revokedAt && !channel.ending" class="text-sm">Para usar el QR, el domiciliario debe verificar su número en la campana de la app. Si no puede hacerlo, entrega el documento y todas las pruebas en la sede.</p>
         <small v-if="n.accessedAt">Primera consulta con código · {{date(n.accessedAt)}}</small>
         <template v-if="!n.revokedAt">
           <p class="text-sm">Acceso hasta {{date(n.expiresAt)}}</p>
@@ -44,10 +51,13 @@
       <label class="block">Siguiente acción
         <select v-model="action" class="ml-1"><option value="">Elige una acción</option>
           <option v-if="active?.accessedAt && actions[item.state]?.includes('deliver')" value="deliverDigital">Confirmar entrega digital</option>
+          <option v-if="channel?.correctionDays && item.state==='approved'" value="correctTerm">Corregir plazo antes de entregar</option>
           <option v-for="a in actions[item.state]" :key="a" :value="a">{{actionsText[a]}}</option>
         </select>
       </label>
       <template v-if="action">
+        <p v-if="action==='correctTerm'" class="rounded-md bg-amber-50 p-3">El expediente volverá a borrador con {{channel?.correctionDays}} días hábiles. Se conservará la apertura anterior y se desactivará su enlace y QR. No se enviará ningún aviso.</p>
+        <p v-if="action==='amend'" class="text-sm">Usa esta opción para añadir una prueba nueva y volver a entregar la apertura con todos sus soportes.</p>
         <p v-if="action==='approve'">El PDF y los anexos quedarán fijos. La aprobación no envía avisos.</p>
         <label v-if="isDelivery" class="block">Fecha y hora de entrega efectiva
           <input type="datetime-local" v-model="at" />
@@ -81,7 +91,7 @@
         <label v-if="['response','appeal','verbal'].includes(action)" class="block">Adjuntar prueba por separado
           <input type="file" accept=".jpg,.jpeg,.png,.pdf" @change="attach" />
         </label>
-        <label class="block"><input v-model="confirmed" type="checkbox" /> {{isDelivery?'Confirmo la recepción efectiva del documento y sus anexos, y revisé el plazo.':'Revisé los soportes, el contenido y las condiciones de esta actuación.'}}</label>
+        <label class="block"><input v-model="confirmed" type="checkbox" /> {{action==='correctTerm'?'Confirmo que la apertura no se entregó por ningún medio.':isDelivery?'Confirmo la recepción efectiva del documento y sus anexos, y revisé el plazo.':'Revisé los soportes, el contenido y las condiciones de esta actuación.'}}</label>
         <button class="primary" :disabled="!canAdvance" @click="advance">{{pending?'Registrando…':actionsText[action]}}</button>
       </template>
     </fieldset>
@@ -95,13 +105,13 @@ import {validateLeaveFile} from '@/types/employeeLeave'
 const props=defineProps<{item:RecordData;signer:boolean;disabled:boolean}>()
 const emit=defineEmits<{pending:[busy:boolean];update:[item:RecordData];download:[path:string,name:string]}>()
 const actions:Record<string,string[]>={draft:['approve','archive'],amending:['approve'],approved:['deliver','amend'],waiting:['response','requestVerbal','verbal','deadline','amend','decide'],decided:['deliver'],review:['appeal','close'],appealed:['appeal','resolve'],resolved:['deliver']}
-const actionsText:Record<string,string>={approve:'Aprobar apertura',archive:'Archivar borrador',amend:'Preparar nuevo traslado',deliver:'Registrar entrega personal',deliverDigital:'Confirmar entrega digital',deadline:'Fijar o ampliar plazo',requestVerbal:'Solicitar diligencia verbal',verbal:'Registrar acta verbal',response:'Registrar descargos',decide:'Emitir decisión',appeal:'Registrar impugnación',resolve:'Resolver impugnación',close:'Cerrar expediente'}
+const actionsText:Record<string,string>={approve:'Aprobar apertura',archive:'Archivar borrador',correctTerm:'Guardar corrección en borrador',amend:'Añadir pruebas y preparar nuevo traslado',deliver:'Registrar entrega personal',deliverDigital:'Confirmar entrega digital',deadline:'Fijar o ampliar plazo',requestVerbal:'Solicitar diligencia verbal',verbal:'Registrar acta verbal',response:'Registrar descargos',decide:'Emitir decisión',appeal:'Registrar impugnación',resolve:'Resolver impugnación',close:'Cerrar expediente'}
 const names:Record<string,string>={approve:'Apertura',response:'Acuse de descargos',verbal:'Acta',requestVerbal:'Solicitud de diligencia',decide:'Decisión',appeal:'Impugnación',resolve:'Resolución',receipt:'Constancia',deadline:'Plazo'}
-const prompt:Record<string,string>={approve:'Aclaración para el trabajador (opcional)',deliver:'Quién recibió y cómo quedó constancia',deliverDigital:'Cómo se verificó la recepción del documento y de todos sus anexos',response:'Versión del trabajador',verbal:'Transcripción completa de los descargos',decide:'Decisión motivada, medida o archivo',appeal:'Motivos y pruebas de la impugnación'}
+const prompt:Record<string,string>={correctTerm:'Motivo de la corrección',approve:'Aclaración para el trabajador (opcional)',deliver:'Quién recibió y cómo quedó constancia',deliverDigital:'Cómo se verificó la recepción del documento y de todos sus anexos',response:'Versión del trabajador',verbal:'Transcripción completa de los descargos',decide:'Decisión motivada, medida o archivo',appeal:'Motivos y pruebas de la impugnación'}
 const outcome=ref(''),editor=ref<HTMLTextAreaElement>()
 const action=ref(''),at=ref(''),until=ref(''),text=ref(''),review=ref(''),findings=ref<string[]>([]),confirmed=ref(false),pending=ref(false),error=ref('')
 type Notice={id:string;documentId:string;status:string;createdAt:string;accessedAt?:string;expiresAt:string;revokedAt?:string}
-type Channel={enabled:boolean;documentId:string;ending?:string;notices:Notice[]}
+type Channel={enabled:boolean;correctionDays?:number;documentId:string;ending?:string;notices:Notice[]}
 const statuses:Record<string,string>={pdf:'Acceso desde el PDF',pending:'En cola',sending:'Enviando',accepted:'Aceptado por WhatsApp',delivered:'Entregado por WhatsApp',failed:'Fallido',uncertain:'Por verificar'}
 const channel=ref<Channel>(),checked=ref(false),reasons=ref<Record<string,string>>({})
 const active=computed(()=>channel.value?.notices.find(n=>n.documentId===channel.value?.documentId&&!n.revokedAt))
@@ -118,7 +128,7 @@ const closingOutcome=computed(()=>{
   return props.item.publications?.find(p=>p.kind===kind)?.outcome
 })
 const needsOutcome=computed(()=>['decide','resolve'].includes(action.value)||(closing.value&&!closingOutcome.value))
-const canAdvance=computed(()=>confirmed.value && (!needsOutcome.value || !!outcome.value))
+const canAdvance=computed(()=>confirmed.value && (action.value!=='correctTerm'||!!channel.value?.correctionDays&&!!text.value.trim()) && (!needsOutcome.value || !!outcome.value))
 async function addExchange(){
   const prefix=(text.value?'\n':'')+'Pregunta: '
   const position=text.value.length+prefix.length

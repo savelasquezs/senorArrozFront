@@ -12,8 +12,11 @@
     </p>
     <p v-else class="rounded-lg bg-emerald-50 p-3">
       {{limit?'Plazo hasta el '+date(limit)+' (Colombia).':'El inicio del plazo está pendiente de confirmar.'}}
+      <template v-if="!appeal && !limit && data.defenseDays">
+        Tienes {{data.defenseDays}} días hábiles para responder, contados desde el día hábil siguiente a la entrega completa.
+      </template>
       <template v-if="hasStay && !appeal">
-        Explica el motivo de la permanencia. Tienes al menos cinco días hábiles desde la entrega completa.
+        Explica el motivo de la permanencia.
         Si vence el plazo sin respuesta, decidiremos con las pruebas comunicadas. Solo podrá haber sanción si se demuestra una falta.
       </template>
       Puedes presentar tu versión y controvertir las pruebas. Si falta un soporte, comunícalo a la administración de la sede.
