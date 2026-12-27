@@ -1,12 +1,16 @@
 <template>
   <section class="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
     <h3 class="text-lg font-bold">Actuaciones</h3>
+    <p v-if="item.closure" class="rounded-lg bg-emerald-50 p-3 text-emerald-950">
+      <b class="block">Resultado definitivo</b>{{item.closure}}
+    </p>
     <p v-if="item.state==='waiting'||['review','appealed'].includes(item.state)" class="rounded-md bg-amber-50 p-2">
       {{item.state==='waiting'?'Descargos':'Impugnación'}} · {{limit?date(limit):'Inicio pendiente de confirmar'}}
     </p>
     <div v-for="doc in item.publications" :key="doc.id" class="flex flex-wrap items-center gap-2">
       <button @click="emit('download','documents/'+doc.id,doc.kind+'.pdf')">{{names[doc.kind]}} · v{{doc.version}}</button>
       <small>{{date(doc.at)}} {{doc.deliveredAt?' · Entregado '+date(doc.deliveredAt):''}}</small>
+      <button v-if="doc.delivery || doc.closedAt" @click="emit('download','documents/'+doc.id+'?original=true',doc.kind+'-original.pdf')">Ver original</button>
     </div>
     <button v-for="file in item.responses" :key="file.id" @click="emit('download','files/'+file.id,file.name)">{{file.name}}</button>
     <fieldset v-if="channel && (channel.enabled || channel.notices.length)" :disabled="pending||disabled" class="space-y-2 rounded-lg bg-slate-50 p-3">
@@ -60,21 +64,31 @@
             <textarea v-model="review" class="block w-full" rows="2" maxlength="1200" />
           </label>
         </template>
-        <label class="block">{{prompt[action]||'Fundamento y resultado'}}
-          <textarea v-model="text" class="block w-full" rows="3" maxlength="12000" />
+        <label v-if="needsOutcome" class="block">Resultado de esta decisión
+          <select v-model="outcome" class="mt-1 block" required>
+            <option value="">Selecciona el resultado y el antecedente</option>
+            <option v-for="(label,value) in results" :key="value" :value="value">{{label}}</option>
+          </select>
         </label>
+        <p v-else-if="closingOutcome" class="rounded-md bg-slate-50 p-2">
+          <b>Resultado al cerrar</b> · {{results[closingOutcome]}}
+        </p>
+        <label class="block">{{prompt[action]||'Fundamento y resultado'}}
+          <textarea ref="editor" v-model="text" class="block w-full" :rows="action==='verbal'?8:3" maxlength="12000" />
+        </label>
+        <button v-if="action==='verbal'" type="button" :disabled="text.length>11972" @click="addExchange">Añadir pregunta y respuesta</button>
         <label v-if="['response','appeal','verbal'].includes(action)" class="block">Adjuntar prueba por separado
           <input type="file" accept=".jpg,.jpeg,.png,.pdf" @change="attach" />
         </label>
         <label class="block"><input v-model="confirmed" type="checkbox" /> {{isDelivery?'Confirmo la recepción efectiva del documento y sus anexos, y revisé el plazo.':'Revisé los soportes, el contenido y las condiciones de esta actuación.'}}</label>
-        <button class="primary" :disabled="!confirmed" @click="advance">{{pending?'Registrando…':actionsText[action]}}</button>
+        <button class="primary" :disabled="!canAdvance" @click="advance">{{pending?'Registrando…':actionsText[action]}}</button>
       </template>
     </fieldset>
     <div role="alert" v-if="error" class="text-red-800">{{error}}</div>
   </section>
 </template>
 <script setup lang="ts">
-import {computed,ref,watch} from 'vue'
+import {computed,nextTick,ref,watch} from 'vue'
 import {discipline,root,type RecordData} from '@/services/MainAPI/discipline'
 import {validateLeaveFile} from '@/types/employeeLeave'
 const props=defineProps<{item:RecordData;signer:boolean;disabled:boolean}>()
@@ -83,6 +97,7 @@ const actions:Record<string,string[]>={draft:['approve','archive'],amending:['ap
 const actionsText:Record<string,string>={approve:'Aprobar apertura',archive:'Archivar borrador',amend:'Preparar nuevo traslado',deliver:'Registrar entrega personal',deliverDigital:'Confirmar entrega digital',deadline:'Fijar o ampliar plazo',requestVerbal:'Solicitar diligencia verbal',verbal:'Registrar acta verbal',response:'Registrar descargos',decide:'Emitir decisión',appeal:'Registrar impugnación',resolve:'Resolver impugnación',close:'Cerrar expediente'}
 const names:Record<string,string>={approve:'Apertura',response:'Acuse de descargos',verbal:'Acta',requestVerbal:'Solicitud de diligencia',decide:'Decisión',appeal:'Impugnación',resolve:'Resolución',receipt:'Constancia',deadline:'Plazo'}
 const prompt:Record<string,string>={approve:'Aclaración para el trabajador (opcional)',deliver:'Quién recibió y cómo quedó constancia',deliverDigital:'Cómo se verificó la recepción del documento y de todos sus anexos',response:'Versión del trabajador',verbal:'Transcripción completa de los descargos',decide:'Decisión motivada, medida o archivo',appeal:'Motivos y pruebas de la impugnación'}
+const outcome=ref(''),editor=ref<HTMLTextAreaElement>()
 const action=ref(''),at=ref(''),until=ref(''),text=ref(''),review=ref(''),findings=ref<string[]>([]),confirmed=ref(false),pending=ref(false),error=ref('')
 type Notice={id:string;documentId:string;status:string;createdAt:string;accessedAt?:string;expiresAt:string;revokedAt?:string}
 type Channel={enabled:boolean;documentId:string;ending?:string;notices:Notice[]}
@@ -90,6 +105,28 @@ const statuses:Record<string,string>={pending:'En cola',sending:'Enviando',accep
 const channel=ref<Channel>(),checked=ref(false),reasons=ref<Record<string,string>>({})
 const active=computed(()=>channel.value?.notices.find(n=>n.documentId===channel.value?.documentId&&!n.revokedAt))
 const isDelivery=computed(()=>action.value==='deliver'||action.value==='deliverDigital')
+const results:Record<string,string>={
+  archive:'Archivo sin sanción ni antecedente',
+  sanction:'Sanción con antecedente disciplinario',
+  sanctionNoRecord:'Sanción sin antecedente disciplinario',
+}
+const closing=computed(()=>action.value==='close'||(isDelivery.value && props.item.state==='resolved'))
+const closingOutcome=computed(()=>{
+  if(!closing.value)return
+  const kind=action.value==='close'?'decide':'resolve'
+  return props.item.publications?.find(p=>p.kind===kind)?.outcome
+})
+const needsOutcome=computed(()=>['decide','resolve'].includes(action.value)||(closing.value&&!closingOutcome.value))
+const canAdvance=computed(()=>confirmed.value && (!needsOutcome.value || !!outcome.value))
+async function addExchange(){
+  const prefix=(text.value?'\n':'')+'Pregunta: '
+  const position=text.value.length+prefix.length
+  text.value+=prefix+'\nRespuesta: '
+  confirmed.value=false
+  await nextTick()
+  editor.value?.focus()
+  editor.value?.setSelectionRange(position,position)
+}
 let revision=0
 async function refresh(){
   const seq=++revision
@@ -104,7 +141,8 @@ watch(()=>[props.item.id,props.item.version,props.signer],refresh,{immediate:tru
 const limit=computed(()=>props.item.state==='waiting'?props.item.deadline:props.item.reviewUntil)
 const date=(s:string)=>new Date(s).toLocaleString('es-CO',{timeZone:'America/Bogota'})
 const utc=(s:string)=>s?new Date(s+'-05:00').toISOString():null
-watch(action,()=>{at.value=until.value=text.value=review.value=error.value='';confirmed.value=false;findings.value=props.item.facts.map(()=>'')})
+watch(outcome,()=>{confirmed.value=false})
+watch(action,()=>{outcome.value=at.value=until.value=text.value=review.value=error.value='';confirmed.value=false;findings.value=props.item.facts.map(()=>'')})
 watch(()=>props.item.id,()=>{action.value=''})
 async function request(path:string,input:unknown,upload=false){
   if(pending.value||props.disabled)return
@@ -119,7 +157,8 @@ async function request(path:string,input:unknown,upload=false){
   finally{pending.value=false;emit('pending',false)}
 }
 function advance(){
-  void request('/actions',{version:props.item.version,action:action.value,text:text.value,at:utc(at.value),until:utc(until.value),review:review.value,findings:findings.value,confirmed:confirmed.value})
+  if(!canAdvance.value)return
+  void request('/actions',{outcome:needsOutcome.value?outcome.value:undefined,version:props.item.version,action:action.value,text:text.value,at:utc(at.value),until:utc(until.value),review:review.value,findings:findings.value,confirmed:confirmed.value})
 }
 function attach(e:Event){
   const input=e.target as HTMLInputElement,file=input.files?.[0];input.value=''

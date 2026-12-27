@@ -7,7 +7,9 @@
     <p v-if="data.status==='previous'" class="bg-amber-50 p-3">Esta comunicación tiene una versión posterior. Consulta el enlace más reciente o contacta a la sede.</p>
     <p v-else-if="data.status==='resolved'">La resolución de la impugnación está disponible en Documentos.</p>
     <p v-else-if="data.status==='amending'">Se prepara una nueva comunicación. Puedes consultar los documentos ya emitidos y comunicarte con la sede.</p>
-    <p v-else-if="data.status==='closed'">El expediente se cerró.</p>
+    <p v-else-if="data.status==='closed'" class="rounded-lg bg-emerald-50 p-3">
+      <b class="block">Expediente cerrado</b>{{data.closure}}
+    </p>
     <p v-else class="rounded-lg bg-emerald-50 p-3">
       {{limit?'Plazo hasta el '+date(limit)+' (Colombia).':'El inicio del plazo está pendiente de confirmar.'}}
       Puedes presentar tu versión y controvertir las pruebas. Si falta un soporte, comunícalo a la administración de la sede.
@@ -16,7 +18,7 @@
     <p v-if="received" class="bg-emerald-50 p-3" role="status">Se registró tu respuesta. Puedes descargar el comprobante en Documentos.</p>
     <h2 class="font-bold">Documentos</h2>
     <div v-for="doc in data.docs" :key="doc.id">
-      <button :disabled="busy" @click="download(doc.id,doc.kind+'.pdf')">{{titles[doc.kind]||'Documento'}} · v{{doc.version}} · {{date(doc.at)}}</button>
+      <button :disabled="busy" @click="download(doc.id,doc.kind+'.pdf')">{{titles[doc.kind]||'Documento'}} · v{{doc.version}} · {{date(doc.at)}}{{doc.deliveredAt?' · Con constancia de entrega':''}}</button>
     </div>
     <div v-for="(f,index) in data.facts" :key="f.id" class="space-y-2 border-t pt-4">
       <h2 class="font-bold">Hecho {{index+1}} · {{f.day}}</h2>

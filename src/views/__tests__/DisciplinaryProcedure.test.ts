@@ -34,6 +34,51 @@ it('separa aprobación y entrega, conserva el inicio pendiente y envía hora col
   expect(post.mock.calls[0]?.[1]).toMatchObject({version:2,at:'2026-12-09T19:10:00.000Z',until:null,action:'deliver'})
   expect(view.emitted('update')).toHaveLength(1)
 })
+it('crea un par de pregunta y respuesta para el acta y conserva la transcripción',async()=>{
+  const view=mount(Procedure,{props:{item:{...item,state:'waiting'},signer:true,disabled:false}})
+  await view.get('select').setValue('verbal')
+  await view.get('textarea').setValue('Participantes de la diligencia')
+  await view.findAll('button').find(b=>b.text()==='Añadir pregunta y respuesta')!.trigger('click')
+  expect(view.get('textarea').element.value).toBe('Participantes de la diligencia\nPregunta: \nRespuesta: ')
+  view.unmount()
+})
+it('exige que el firmante decida el resultado y el antecedente al resolver',async()=>{
+  const post=vi.spyOn(discipline,'post').mockResolvedValue({...item,state:'resolved',version:3})
+  const view=mount(Procedure,{props:{item:{...item,state:'appealed'},signer:true,disabled:false}})
+  await view.get('select').setValue('resolve')
+  await view.get('textarea').setValue('Se revoca la medida.')
+  await view.get('input[type=checkbox]').setValue(true)
+  expect(view.get('button').attributes('disabled')).toBeDefined()
+  await view.findAll('select')[1]!.setValue('archive')
+  await view.get('input[type=checkbox]').setValue(true)
+  await view.get('button').trigger('click')
+  await flushPromises()
+  expect(post.mock.calls[0]?.[1]).toMatchObject({action:'resolve',outcome:'archive'})
+  view.unmount()
+})
+it('muestra el resultado elegido al entregar la resolución sin volver a pedirlo',async()=>{
+  const record={...item,state:'resolved',publications:[{
+    id:'doc',kind:'resolve',at:'2026-12-21T14:10:00Z',version:11,text:'Archivo',outcome:'archive',
+  }]}
+  vi.spyOn(discipline,'get').mockResolvedValue({enabled:false,notices:[]})
+  const view=mount(Procedure,{props:{item:record,signer:true,disabled:false}})
+  await view.get('select').setValue('deliver')
+  expect(view.findAll('select')).toHaveLength(1)
+  expect(view.text()).toContain('Archivo sin sanción ni antecedente')
+  view.unmount()
+})
+it('muestra la copia integrada y permite recuperar el original',async()=>{
+  const record={...item,state:'closed',closure:'Archivo sin sanción ni antecedente',publications:[{
+    id:'doc',kind:'resolve',at:'2026-12-21T14:10:00Z',version:11,text:'Archivo',delivery:{channel:'Personal'},deliveredAt:'2026-12-21T14:45:00Z',
+  }]}
+  const view=mount(Procedure,{props:{item:record,signer:false,disabled:false}})
+  expect(view.text()).toContain(record.closure)
+  const buttons=view.findAll('button')
+  await buttons[0]!.trigger('click')
+  await buttons[1]!.trigger('click')
+  expect(view.emitted('download')?.map(e=>e[0])).toEqual(['documents/doc','documents/doc?original=true'])
+  view.unmount()
+})
 it('oculta las decisiones al preparador y el cierre al existir una impugnación',async()=>{
   const view=mount(Procedure,{props:{item,signer:false,disabled:false}})
   expect(view.find('select').exists()).toBe(false)
