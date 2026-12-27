@@ -308,11 +308,11 @@
                                     </td>
                                     <td v-if="canManageBankPayments"
                                         class="px-6 py-4 whitespace-nowrap text-sm font-medium space-x-2">
-                                        <button v-if="!payment.isVerified" @click="verifyPayment(payment.id)"
+                                        <button v-if="!payment.isVerified" @click="verifyPayment(payment.id)" :disabled="verificationPending"
                                             class="text-green-600 hover:text-green-900">
                                             Verificar
                                         </button>
-                                        <button v-else @click="unverifyPayment(payment.id)"
+                                        <button v-else @click="unverifyPayment(payment.id)" :disabled="verificationPending"
                                             class="text-yellow-600 hover:text-yellow-900">
                                             Desverificar
                                         </button>
@@ -408,6 +408,7 @@ const bankPayments = ref<BankPayment[]>([])
 const paymentPage = ref(1)
 const paymentTotal = ref(0)
 const paymentsLoading = ref(false)
+const verificationPending = ref(false)
 const paymentsError = ref('')
 const paymentsRead = createLatestRead()
 onUnmounted(() => paymentsRead.invalidate())
@@ -545,26 +546,34 @@ const refreshBankDetail = async () => {
 }
 
 const verifyPayment = async (paymentId: number) => {
+    if (verificationPending.value) return
+    verificationPending.value = true
     try {
         paymentsRead.invalidate()
-            await bankPaymentsStore.verify(paymentId)
+        await bankPaymentsStore.verify(paymentId)
         success('Pago verificado', 3000, 'El pago bancario se ha verificado correctamente')
         await fetchBankPayments()
         await refreshBankDetail()
     } catch (error: any) {
         showError('Error', error.message || 'No se pudo verificar el pago')
+    } finally {
+        verificationPending.value = false
     }
 }
 
 const unverifyPayment = async (paymentId: number) => {
+    if (verificationPending.value) return
+    verificationPending.value = true
     try {
         paymentsRead.invalidate()
-            await bankPaymentsStore.unverify(paymentId)
+        await bankPaymentsStore.unverify(paymentId)
         success('Pago desverificado', 3000, 'El pago bancario se ha desverificado correctamente')
         await fetchBankPayments()
         await refreshBankDetail()
     } catch (error: any) {
         showError('Error', error.message || 'No se pudo desverificar el pago')
+    } finally {
+        verificationPending.value = false
     }
 }
 
