@@ -55,6 +55,7 @@ vi.mock('@googlemaps/js-api-loader', () => ({
   importLibrary: vi.fn(async () => ({ Map: MapMock })),
 }))
 
+import DeliveryIncidentEvidenceMap from '@/components/delivery/DeliveryIncidentEvidenceMap.vue'
 import DeliveryRoutePlayback from '@/components/delivery/DeliveryRoutePlayback.vue'
 
 const data: DeliveryPlaybackResponse = {
@@ -108,6 +109,30 @@ describe('DeliveryRoutePlayback overlays', () => {
         event: { addListenerOnce: vi.fn((_target, _event, callback) => callback()) },
       },
     })
+  })
+
+  it('muestra pedidos de la permanencia en ambos mapas incluso antes de reproducir', async () => {
+    const orders = [
+      { orderId: 31, role: 'before' as const, label: 'Entrega anterior · #31 · 11:55', latitude: 6.2, longitude: -75.5 },
+      { orderId: 32, role: 'after' as const, label: 'Entrega posterior · #32 · 12:20', latitude: 6.3, longitude: -75.5 },
+      { orderId: 33, role: 'untimed' as const, label: 'Sin hora de entrega · #33', latitude: null, longitude: null },
+    ]
+    const stayContext = { orders, startedAt: data.from, endedAt: data.to, centerLatitude: 6.25, centerLongitude: -75.51,
+      radiusMeters: 20, lunch: '', leave: '', assessment: '' }
+    const playback = mount(DeliveryRoutePlayback, { props: { data, stayContext } })
+    const evidence = mount(DeliveryIncidentEvidenceMap, { props: { locations: [], reviewOrders: orders,
+      centerLatitude: 6.25, centerLongitude: -75.51, radiusMeters: 20, showStayRadius: true } })
+    await flushPromises()
+    const previous = markerInstances.filter(m => m.title.includes('#31'))
+    expect(previous).toHaveLength(2)
+    expect(previous[0]!.options.label.text).toBe('A')
+    expect(markerInstances.filter(m => m.title.includes('#32'))).toHaveLength(2)
+    expect(markerInstances.some(m => m.title.includes('#33'))).toBe(false)
+    await playback.setProps({ stayContext: { ...stayContext, orders: [orders[0]!, { ...orders[1]!, latitude: 6.2 }] } })
+    expect(markerInstances.some(m => m.title.includes('#31') && m.title.includes('#32') && m.options.label.text === 'A/P')).toBe(true)
+    playback.unmount()
+    evidence.unmount()
+    expect(previous.every(m => m.setMap.mock.calls.some(([value]) => value === null))).toBe(true)
   })
 
   it('conserva los puntos existentes y mueve el marcador activo al avanzar', async () => {

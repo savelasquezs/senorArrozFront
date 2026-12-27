@@ -29,7 +29,8 @@
           <p class="mt-1 text-sm">{{ date(record.startedAt) }} – {{ hour(record.endedAt) }}</p>
           <p v-if="record.isStay" class="mt-2 text-2xl font-bold text-amber-300">{{ formatStayDuration(duration) }}</p>
         </div>
-        <DeliveryRoutePlayback v-if="record.points.length" private-view :data="playback" :incident-start="Date.parse(record.startedAt)" :incident-end="Date.parse(record.endedAt)" />
+        <DeliveryStaySummary v-if="record.stayContext" :context="record.stayContext" :with-map="!record.points.length" />
+        <DeliveryRoutePlayback v-if="record.points.length" :stay-context="record.stayContext" private-view :data="playback" :incident-start="Date.parse(record.startedAt)" :incident-end="Date.parse(record.endedAt)" />
         <p v-else class="rounded-xl bg-amber-50 p-4 text-amber-900">Sin ubicaciones disponibles para este intervalo.</p>
         <p class="text-sm text-slate-600">Solo lectura · Disponible hasta {{ date(record.expiresAt) }} (Colombia)</p>
       </section>
@@ -38,10 +39,12 @@
 </template>
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onUnmounted, ref, shallowRef } from 'vue'
-import type { DeliveryPlaybackResponse, DeliveryPlaybackPoint, TrackingCoverage } from '@/services/MainAPI/deliveryTrackingIncidentsApi'
+import DeliveryStaySummary from '@/components/delivery/DeliveryStaySummary.vue'
+import type { DeliveryStayReview, DeliveryPlaybackResponse, DeliveryPlaybackPoint, TrackingCoverage } from '@/services/MainAPI/deliveryTrackingIncidentsApi'
 import { formatStayDuration } from '@/composables/useDeliveryRoutePlayback'
 const DeliveryRoutePlayback = defineAsyncComponent(() => import('@/components/delivery/DeliveryRoutePlayback.vue'))
 interface Evidence {
+  stayContext?: DeliveryStayReview | null
   from:string; to:string; startedAt:string; endedAt:string; serverTime:string; expiresAt:string
   isStay:boolean; radiusMeters:number; averageAccuracyMeters:number; centerLatitude:number|null; centerLongitude:number|null; coverage:TrackingCoverage
   points:Pick<DeliveryPlaybackPoint,'recordedAt'|'latitude'|'longitude'|'accuracyMeters'|'trackingMode'>[]

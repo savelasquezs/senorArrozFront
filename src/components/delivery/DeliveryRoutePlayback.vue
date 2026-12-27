@@ -80,6 +80,7 @@ import { importLibrary, setOptions } from '@googlemaps/js-api-loader'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseLoading from '@/components/ui/BaseLoading.vue'
 import type {
+  DeliveryStayReview,
   DeliveryPlaybackDeliveryman,
   DeliveryPlaybackOrder,
   DeliveryPlaybackPoint,
@@ -87,6 +88,7 @@ import type {
   DeliveryPlaybackStay,
 } from '@/services/MainAPI/deliveryTrackingIncidentsApi'
 import {
+  drawStayOrders,
   escapeMapHtml,
   formatStayDuration,
   gapThreshold,
@@ -97,6 +99,7 @@ import {
 
 const props = defineProps<{
   privateView?: boolean
+  stayContext?: DeliveryStayReview | null
   data: DeliveryPlaybackResponse
   incidentStart?: number | null
   incidentEnd?: number | null
@@ -131,7 +134,7 @@ const engine = useDeliveryRoutePlayback(
   () => new Date(props.data.to).getTime(),
 )
 const allEvents = computed(() => props.data.deliverymen.flatMap(item => item.events))
-const allStayOrders = computed(() => props.data.deliverymen.flatMap(item => item.stays.flatMap(stay => stay.orders)))
+const allStayOrders = computed(() => props.stayContext?.orders.length ? [] : props.data.deliverymen.flatMap(item => item.stays.flatMap(stay => stay.orders)))
 const hasCurrentRouteOrders = computed(() => allStayOrders.value.some(order => order.roles.includes('current_route')))
 const hasPreviousRouteOrders = computed(() => allStayOrders.value.some(order => order.roles.includes('previous_route')))
 const hasRelatedOrders = computed(() => allStayOrders.value.some(order => order.roles.includes('related')))
@@ -143,6 +146,7 @@ let counterTimer: number | null = null
 
 let map: google.maps.Map | null = null
 let infoWindow: google.maps.InfoWindow | null = null
+let reviewMarkers: google.maps.Marker[] = []
 let listeners: google.maps.MapsEventListener[] = []
 let cameraMovingProgrammatically = false
 let cameraMoveToken = 0
@@ -236,6 +240,20 @@ function moveCamera(action: () => void) {
   google.maps.event.addListenerOnce(map, 'idle', () => {
     if (token === cameraMoveToken) cameraMovingProgrammatically = false
   })
+}
+
+function showReviewOrders(fit = false) {
+  reviewMarkers.forEach(marker => marker.setMap(null))
+  reviewMarkers = []
+  const stay = props.stayContext
+  if (!map || !infoWindow || !stay || !stay.orders.length || !props.data.deliverymen[0] || hiddenIds.has(props.data.deliverymen[0].deliverymanId)) return
+  const bounds = new google.maps.LatLngBounds()
+  reviewMarkers = drawStayOrders(map, infoWindow, stay.orders, bounds)
+  if (!fit || !reviewMarkers.length) return
+  if (stay.centerLatitude != null && stay.centerLongitude != null)
+    bounds.extend({ lat: stay.centerLatitude, lng: stay.centerLongitude })
+  engine.followEnabled.value = false
+  moveCamera(() => map!.fitBounds(bounds, 60))
 }
 
 function centerOnRouteStart() {
@@ -411,7 +429,10 @@ function orderDescription(order: DeliveryPlaybackOrder) {
 function stayPopup(deliveryman: DeliveryPlaybackDeliveryman, stay: DeliveryPlaybackStay) {
   const duration = formatStayDuration(stayDurationSeconds(stay, engine.currentTimestamp.value))
   const end = stay.endedAt ? formatDateTime(stay.endedAt) : 'Sin dato'
-  const relatedOrders = stay.orders.map(orderDescription).join('')
+  const review = props.stayContext
+  const relatedOrders = review && Math.abs(time(review.startedAt) - time(stay.startedAt)) < 1000
+    ? review.orders.map(o => '<br>' + escapeMapHtml(o.label)).join('')
+    : stay.orders.map(orderDescription).join('')
   return `<div style="max-width:320px;font-size:12px;line-height:1.45"><b>Estadía · ${escapeMapHtml(deliveryman.deliverymanName)}</b><br>Inicio: ${formatDateTime(stay.startedAt)}<br>Evidencia hasta: ${end}<br>Duración respaldada: <b>${duration}</b><br>Puntos agrupados: ${stay.pointCount}<br>Ubicación aproximada: ${stay.centerLatitude.toFixed(6)}, ${stay.centerLongitude.toFixed(6)}<br>Radio observado: ${Math.round(stay.radiusMeters)} m<br>Distancia a sucursal: ${stay.distanceToBranchMeters == null ? 'sin dato' : `${Math.round(stay.distanceToBranchMeters)} m`}<br>Distancia al pedido: ${stay.distanceToOrderMeters == null ? 'sin dato' : `${Math.round(stay.distanceToOrderMeters)} m`}${relatedOrders || '<br>Sin pedidos relacionados'}</div>`
 }
 
@@ -484,7 +505,7 @@ function syncStayOverlays(
   })
 
   const orders = new Map<number, DeliveryPlaybackOrder>()
-  visibleStays.flatMap(stay => stay.orders).forEach(order => {
+  if (!props.stayContext?.orders.length) visibleStays.flatMap(stay => stay.orders).forEach(order => {
     const current = orders.get(order.orderId)
     orders.set(order.orderId, current
       ? { ...current, roles: [...new Set([...current.roles, ...order.roles])] }
@@ -686,6 +707,7 @@ function seekSlider(event: Event) {
 
 function toggleVisibility(id: number) {
   hiddenIds.has(id) ? hiddenIds.delete(id) : hiddenIds.add(id)
+  showReviewOrders()
   render()
 }
 
@@ -723,7 +745,8 @@ async function initialize() {
     ]
     if (props.privateView || props.data.deliverymen.some(item => item.stays.some(stay => stay.isActive)))
       engine.goToEnd()
-    centerOnRouteStart()
+    showReviewOrders(true)
+    if (!reviewMarkers.length) centerOnRouteStart()
     render()
   } catch {
     error.value = 'No fue posible cargar Google Maps.'
@@ -740,6 +763,11 @@ watch(() => props.data, (_value, previous) => {
   engine.seekTo(wasAtLiveEdge ? new Date(props.data.to).getTime() : current)
   render()
 }, { deep: true })
+watch(() => props.stayContext?.orders, () => {
+  showReviewOrders()
+  mapStates.forEach(state => { state.renderedPointCount = -1 })
+  render()
+}, { deep: true })
 watch(() => props.evidencePointIds, () => {
   mapStates.forEach(state => { state.renderedPointCount = -1 })
   render()
@@ -754,6 +782,7 @@ onMounted(() => {
 onUnmounted(() => {
   engine.pause()
   if (counterTimer != null) window.clearInterval(counterTimer)
+  reviewMarkers.forEach(marker => marker.setMap(null))
   listeners.forEach(listener => listener.remove())
   clearObjects()
   infoWindow?.close()

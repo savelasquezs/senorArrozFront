@@ -12,6 +12,10 @@
     </p>
     <p v-else class="rounded-lg bg-emerald-50 p-3">
       {{limit?'Plazo hasta el '+date(limit)+' (Colombia).':'El inicio del plazo está pendiente de confirmar.'}}
+      <template v-if="hasStay && !appeal">
+        Explica el motivo de la permanencia. Tienes al menos cinco días hábiles desde la entrega completa.
+        Si vence el plazo sin respuesta, decidiremos con las pruebas comunicadas. Solo podrá haber sanción si se demuestra una falta.
+      </template>
       Puedes presentar tu versión y controvertir las pruebas. Si falta un soporte, comunícalo a la administración de la sede.
     </p>
     <p v-if="error" class="text-red-800" role="alert">{{error}}</p>
@@ -23,6 +27,7 @@
     <div v-for="(f,index) in data.facts" :key="f.id" class="space-y-2 border-t pt-4">
       <h2 class="font-bold">Hecho {{index+1}} · {{f.day}}</h2>
       <p class="whitespace-pre-wrap break-words">{{f.story}}</p>
+      <DeliveryStaySummary v-if="f.stayContext" :context="f.stayContext" with-map />
       <p>RIT {{data.regulation}} · Art. {{f.articles.join(', ')}}</p>
       <p v-if="f.observation">{{f.observation}}</p>
       <button v-if="f.incidentId" :disabled="busy" @click="download(undefined,'seguimiento.json',f.incidentId)">Descargar registro GPS</button>
@@ -47,12 +52,14 @@
   </section>
 </template>
 <script setup lang="ts">
+import DeliveryStaySummary from '@/components/delivery/DeliveryStaySummary.vue'
 import {computed,onBeforeUnmount,ref} from 'vue'
 import {saveBlob,type PortalRecord} from '@/services/MainAPI/discipline'
 import {validateLeaveFile} from '@/types/employeeLeave'
 const props=defineProps<{id:string;session:string;initial:PortalRecord}>()
 const emit=defineEmits<{close:[]}>()
 const data=ref(props.initial),busy=ref(false),error=ref(''),received=ref(false),verbal=ref(false),text=ref(''),picker=ref<HTMLInputElement>()
+const hasStay=computed(()=>data.value.facts.some(f=>f.stayContext))
 const appeal=computed(()=>['review','appealed','decided'].includes(data.value.status))
 const canRespond=computed(()=>['waiting','approved','review','appealed','decided'].includes(data.value.status))
 const limit=computed(()=>appeal.value?data.value.reviewUntil:data.value.deadline)

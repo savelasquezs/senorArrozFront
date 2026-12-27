@@ -1,10 +1,11 @@
+import type { DeliveryStayReview } from './deliveryTrackingIncidentsApi'
 import { BaseApi } from './baseApi'
 import { defineStore } from 'pinia'
 import { ref, watch } from 'vue'
 import { useAuthStore } from '@/store/auth'
 
 export type Rule = { code: string; text: string; page: number }
-export type Fact = { id:string; day:string|null; story:string; incidentId?:number; articles:string[]; observation?:string }
+export type Fact = { id:string; day:string|null; story:string; incidentId?:number; articles:string[]; observation?:string; stayContext?:DeliveryStayReview|null }
 export type Attachment = {id:string; factId:string; name:string; mime:string; size:number}
 export type RecordData = {
   id:string; userId:number; employee:string; branchId:number; branch:string; state:string; version:number; updatedAt:string
@@ -18,7 +19,7 @@ export type PortalRecord = Pick<RecordData,'employee'|'branch'|'version'|'closur
   status:string; employer:string;regulation:string;docs:{id:string;kind:string;at:string;version:number;deliveredAt?:string}[]
 }
 export type Assessment = {mode:string;message?:string;items:{code:string;reason:string;question:string}[]}
-export type Source = {existing?:string; userId:number;branchId:number;day:string;story:string;context:string}
+export type Source = {existing?:string; userId:number;branchId:number;day:string;story:string;context:string;stayContext?:DeliveryStayReview}
 export const root='/disciplinary-cases'
 export const discipline=new BaseApi()
 export const useDisciplineAccess=defineStore('discipline-access',()=>{

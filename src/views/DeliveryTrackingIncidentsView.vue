@@ -157,6 +157,7 @@
           <Fact v-if="detail.incidentType === 'stay'" label="Distancia al destino" :value="formatNullableMeters(detail.distanceToOrderMeters)" />
         </div>
 
+        <DeliveryStaySummary v-if="detail.stayContext" :context="detail.stayContext" />
         <p v-if="detail.evidenceRetracted" class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">La evidencia recuperada ya no respalda esta permanencia. Se conserva el historial y cualquier revisión administrativa anterior.</p>
         <div v-if="detail.incidentType === 'tracking_interruption' && lastKnownLocation" class="rounded-lg border border-gray-200 p-3 text-sm">
           <span class="font-medium">Última ubicación conocida, no actual: </span>
@@ -169,7 +170,7 @@
         </div>
 
         <div v-if="detail.orderId" class="rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm">
-          <p class="font-semibold text-blue-900">Pedido #{{ detail.orderId }}</p>
+          <p class="font-semibold text-blue-900">Pedido de referencia #{{ detail.orderId }}</p>
           <p class="mt-1 text-blue-800">{{ detail.orderAddress || 'Dirección no disponible' }}</p>
           <p class="mt-1 text-xs text-blue-700">Estado registrado: {{ orderStatusLabel(detail.orderStatus) }}</p>
         </div>
@@ -177,7 +178,7 @@
         <section>
           <h3 class="mb-3 text-base font-semibold text-gray-900">{{ detail.incidentType === 'location_disabled' ? 'Ubicaciones antes y después del apagado' : 'Recorrido y puntos conservados' }}</h3>
           <div class="mb-3 flex gap-2">
-            <BaseButton size="sm" :variant="mapMode === 'playback' ? 'primary' : 'outline'" @click="mapMode = 'playback'">Reproducción</BaseButton>
+            <BaseButton size="sm" :variant="mapMode === 'playback' ? 'primary' : 'outline'" @click="showPlayback">Reproducción</BaseButton>
             <BaseButton size="sm" :variant="mapMode === 'evidence' ? 'primary' : 'outline'" @click="mapMode = 'evidence'">Evidencia estática</BaseButton>
           </div>
           <div v-if="mapMode === 'playback'" class="space-y-3">
@@ -190,12 +191,12 @@
             <BaseLoading v-if="playbackLoading" text="Cargando recorrido..." class="py-16" />
             <p v-else-if="playbackError" class="rounded-lg bg-red-50 p-4 text-sm text-red-700">{{ playbackError }}</p>
             <p v-else-if="contextPlayback && contextPlayback.deliverymen.every(item => item.points.length === 0)" class="rounded-lg bg-gray-50 p-5 text-sm text-gray-600">No hay puntos GPS en este rango.</p>
-            <DeliveryRoutePlayback v-else-if="contextPlayback" :data="contextPlayback" :incident-start="new Date(detail.startedAt).getTime()" :incident-end="contextIncidentEnd" :evidence-point-ids="detail.locations.map(point => point.sourceLocationId)" />
+            <DeliveryRoutePlayback v-else-if="contextPlayback" :data="contextPlayback" :stay-context="detail.stayContext" :incident-start="new Date(detail.startedAt).getTime()" :incident-end="contextIncidentEnd" :evidence-point-ids="detail.locations.map(point => point.sourceLocationId)" />
           </div>
           <DeliveryIncidentEvidenceMap v-else
             :locations="detail.locations" :center-latitude="detail.centerLatitude"
             :center-longitude="detail.centerLongitude" :radius-meters="detail.radiusMeters"
-            :stay="contextIncidentStay" :started-at="detail.startedAt" :ended-at="detail.endedAt"
+            :stay="contextIncidentStay" :review-orders="detail.stayContext?.orders" :started-at="detail.startedAt" :ended-at="detail.stayContext?.endedAt ?? detail.endedAt"
             :is-active="detail.isActive" :duration-seconds="detail.durationSeconds" :point-count="detail.pointCount"
             :branch-name="detail.branchName" :distance-to-branch-meters="detail.distanceToBranchMeters"
             :distance-to-order-meters="detail.distanceToOrderMeters" :order-id="detail.orderId"
@@ -318,6 +319,7 @@ import BaseLoading from '@/components/ui/BaseLoading.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BasePagination from '@/components/ui/BasePaginatiopn.vue'
 import BaseYmdDateRangePicker from '@/components/ui/BaseYmdDateRangePicker.vue'
+import DeliveryStaySummary from '@/components/delivery/DeliveryStaySummary.vue'
 import DeliveryIncidentEvidenceMap from '@/components/delivery/DeliveryIncidentEvidenceMap.vue'
 import DeliveryRoutePlayback from '@/components/delivery/DeliveryRoutePlayback.vue'
 import { ArrowPathIcon, ClipboardDocumentCheckIcon, FunnelIcon, MagnifyingGlassIcon, MapIcon, PlayIcon } from '@heroicons/vue/24/outline'
@@ -546,13 +548,14 @@ async function openDetail(id: number) {
     if (!request.isCurrent()) return
     detail.value = response.data
     hydrateReviewForm(response.data)
-    mapMode.value = 'playback'
+    mapMode.value = response.data.stayContext && !response.data.isActive ? 'evidence' : 'playback'
     contextPlayback.value = null
+    contextLiveFollow.value = false
     const range = calculateIncidentPlaybackRange(response.data)
     contextFrom.value = isoToColombiaDateTimeLocal(range.from)
     contextTo.value = isoToColombiaDateTimeLocal(range.to)
     contextRecoveryMissing.value = range.recoveryMissing
-    await loadContextPlayback()
+    if (mapMode.value === 'playback') await loadContextPlayback()
   } catch (error: any) {
     if (!request.isCurrent()) return
     detailOpen.value = false
@@ -560,6 +563,11 @@ async function openDetail(id: number) {
   } finally {
     if (request.isCurrent()) detailLoading.value = false
   }
+}
+
+function showPlayback() {
+  mapMode.value = 'playback'
+  if (!contextPlayback.value && !playbackLoading.value) void loadContextPlayback()
 }
 
 async function loadContextPlayback(silent = false, toOverride?: string) {

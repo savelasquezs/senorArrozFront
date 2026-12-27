@@ -6,10 +6,10 @@
     <div v-else ref="mapContainer" class="h-[420px] w-full rounded-xl border border-gray-200" />
     <div class="mt-2 flex flex-wrap gap-3 text-xs text-gray-600">
       <span v-if="showStayRadius" class="flex items-center gap-1"><i class="h-2.5 w-2.5 rounded-full bg-amber-400" /> Estadía agrupada</span>
-      <span class="flex items-center gap-1"><i class="h-2.5 w-2.5 rounded-full bg-gray-400" /> Margen</span>
-      <span v-if="hasCurrentRouteOrder()" class="flex items-center gap-1"><i class="h-2.5 w-2.5 rounded-full bg-violet-600" /> Pedido de ruta en curso</span>
-      <span v-if="hasPreviousRouteOrder()" class="flex items-center gap-1"><i class="h-2.5 w-2.5 rounded-full bg-blue-600" /> Pedido de ruta anterior</span>
-      <span v-if="hasRelatedOrder()" class="flex items-center gap-1"><i class="h-2.5 w-2.5 rounded-full bg-emerald-600" /> Ubicación relacionada</span>
+      <span v-if="locations.length" class="flex items-center gap-1"><i class="h-2.5 w-2.5 rounded-full bg-gray-400" /> Margen</span>
+      <span v-if="!reviewOrders?.length && hasCurrentRouteOrder()" class="flex items-center gap-1"><i class="h-2.5 w-2.5 rounded-full bg-violet-600" /> Pedido de ruta en curso</span>
+      <span v-if="!reviewOrders?.length && hasPreviousRouteOrder()" class="flex items-center gap-1"><i class="h-2.5 w-2.5 rounded-full bg-blue-600" /> Pedido de ruta anterior</span>
+      <span v-if="!reviewOrders?.length && hasRelatedOrder()" class="flex items-center gap-1"><i class="h-2.5 w-2.5 rounded-full bg-emerald-600" /> Ubicación relacionada</span>
     </div>
   </div>
 </template>
@@ -18,10 +18,11 @@
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { importLibrary, setOptions } from '@googlemaps/js-api-loader'
 import { supportedStayDuration } from '@/utils/trackingEvidence'
-import { escapeMapHtml, formatStayDuration } from '@/composables/useDeliveryRoutePlayback'
-import type { DeliveryIncidentLocationEvidence, DeliveryPlaybackStay } from '@/services/MainAPI/deliveryTrackingIncidentsApi'
+import { drawStayOrders, escapeMapHtml, formatStayDuration } from '@/composables/useDeliveryRoutePlayback'
+import type { DeliveryStayOrder, DeliveryIncidentLocationEvidence, DeliveryPlaybackStay } from '@/services/MainAPI/deliveryTrackingIncidentsApi'
 
 const props = defineProps<{
+  reviewOrders?: DeliveryStayOrder[]
   locations: DeliveryIncidentLocationEvidence[]
   centerLatitude: number | null
   centerLongitude: number | null
@@ -67,7 +68,11 @@ function currentDurationSeconds() {
 function stayDetails() {
   const stay = props.stay
   const startedAt = stay?.startedAt || props.startedAt
-  const endedAt = stay?.endedAt || props.endedAt
+  const endedAt = props.endedAt || stay?.endedAt
+  if (props.reviewOrders && startedAt && endedAt) {
+    const orders = props.reviewOrders.map(o => '<br>' + escapeMapHtml(o.label)).join('')
+    return `<div style="max-width:300px"><b>Permanencia</b><br>${formatDateTime(startedAt)} – ${formatDateTime(endedAt)}<br>Radio observado: ${Math.round(props.radiusMeters)} m${orders}</div>`
+  }
   const orders = stay?.orders || []
   const orderRows = orders.map(order => {
     const roles = order.roles.map(role => ({ current_route: 'Pedido de la ruta en curso', previous_route: 'Pedido de la ruta anterior', related: 'Ubicación relacionada' })[role]).join(' · ')
@@ -174,7 +179,10 @@ function renderEvidence() {
     }
   }
 
-  const contextOrders = props.stay?.orders?.length
+  if (props.reviewOrders?.length && infoWindow) {
+    markers.push(...drawStayOrders(map, infoWindow, props.reviewOrders, bounds))
+  }
+  const contextOrders = props.reviewOrders?.length ? [] : props.stay?.orders?.length
     ? props.stay.orders
     : hasOrder() && props.orderId
       ? [{ orderId: props.orderId, deliveredAt: null, address: props.orderAddress || null, latitude: props.orderLatitude!, longitude: props.orderLongitude!, roles: ['related'] as const }]
@@ -210,10 +218,10 @@ function renderEvidence() {
     markers.push(orderMarker)
   })
 
-  if (props.locations.length === 0 && !hasOrder() && center) {
+  if (props.locations.length === 0 && !markers.length && center) {
     map.setCenter(center)
     map.setZoom(16)
-  } else if (props.locations.length > 0 || hasOrder() || center) {
+  } else if (props.locations.length > 0 || markers.length || center) {
     map.fitBounds(bounds, 48)
   }
 }
@@ -256,7 +264,7 @@ async function initialize() {
   }
 }
 
-watch(() => [props.locations, props.centerLatitude, props.centerLongitude, props.radiusMeters, props.orderLatitude, props.orderLongitude, props.stay],
+watch(() => [props.locations, props.centerLatitude, props.centerLongitude, props.radiusMeters, props.orderLatitude, props.orderLongitude, props.stay, props.reviewOrders],
   () => renderEvidence(), { deep: true })
 
 onMounted(() => {

@@ -3,6 +3,7 @@ import { TZDate } from '@date-fns/tz'
 import type {
   DeliveryPlaybackDeliveryman,
   DeliveryPlaybackEvent,
+  DeliveryStayOrder,
   DeliveryPlaybackPoint,
   DeliveryPlaybackStay,
   DeliveryTrackingIncidentDetail,
@@ -86,6 +87,44 @@ export function formatStayDuration(totalSeconds: number) {
   return hours > 0
     ? `${String(hours).padStart(2, '0')}:${minuteText}:${secondText}`
     : `${minuteText}:${secondText}`
+}
+
+export const stayOrderStyles = {
+  before: { color: '#1d4ed8', label: 'A' },
+  during: { color: '#047857', label: 'D' },
+  after: { color: '#7e22ce', label: 'P' },
+  reference: { color: '#0e7490', label: 'R' },
+  untimed: { color: '#475569', label: '?' },
+}
+
+export function drawStayOrders(map: google.maps.Map, info: google.maps.InfoWindow, orders: DeliveryStayOrder[], bounds: google.maps.LatLngBounds) {
+  const groups = new Map<string, DeliveryStayOrder[]>()
+  for (const order of orders) {
+    if (order.latitude == null || order.longitude == null) continue
+    const key = order.latitude + '/' + order.longitude
+    const group = groups.get(key) ?? []
+    group.push(order)
+    groups.set(key, group)
+  }
+  return [...groups.values()].map(group => {
+    const first = group[0]!
+    const position = { lat: first.latitude!, lng: first.longitude! }
+    const style = stayOrderStyles[first.role]
+    const letters = [...new Set(group.map(o => stayOrderStyles[o.role].label))].join('/')
+    bounds.extend(position)
+    const marker = new google.maps.Marker({
+      map, position, zIndex: 26,
+      title: group.map(o => o.label).join('\n'),
+      label: { text: letters, color: '#ffffff', fontWeight: '700', fontSize: '12px' },
+      icon: { path: google.maps.SymbolPath.CIRCLE, fillColor: style.color, fillOpacity: 1,
+        strokeWeight: 2, strokeColor: '#ffffff', scale: Math.max(13, letters.length * 4 + 4) },
+    })
+    marker.addListener('click', () => {
+      info.setContent(group.map(o => '<b>' + escapeMapHtml(o.label) + '</b>').join('<br>'))
+      info.open({ map, anchor: marker })
+    })
+    return marker
+  })
 }
 
 export function escapeMapHtml(value: unknown) {
