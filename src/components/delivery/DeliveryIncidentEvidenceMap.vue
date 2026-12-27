@@ -1,27 +1,31 @@
 <template>
   <div>
-    <div v-if="error" class="flex h-72 items-center justify-center rounded-xl border border-amber-200 bg-amber-50 px-6 text-center text-sm text-amber-800">
-      {{ error }}
+    <div v-if="error" class="space-y-1 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+      <p>{{ error }}</p>
+      <p v-if="start && end">Registro GPS · {{ formatDateTime(start) }} – {{ formatDateTime(end) }} (Colombia)</p>
+      <p v-if="showStayRadius && centerLatitude != null && centerLongitude != null">
+        Centro aproximado · {{ centerLatitude.toFixed(6) }}, {{ centerLongitude.toFixed(6) }} · Radio de {{ Math.round(radiusMeters) }} m
+      </p>
     </div>
     <div v-else ref="mapContainer" class="h-[420px] w-full rounded-xl border border-gray-200" />
-    <div class="mt-2 flex flex-wrap gap-3 text-xs text-gray-600">
+    <div v-if="!error" class="mt-2 flex flex-wrap gap-3 text-xs text-gray-600">
       <span v-if="showStayRadius" class="flex items-center gap-1"><i class="h-2.5 w-2.5 rounded-full bg-amber-400" /> Estadía agrupada</span>
-      <span class="flex items-center gap-1"><i class="h-2.5 w-2.5 rounded-full bg-gray-400" /> Margen</span>
-      <span v-if="hasCurrentRouteOrder()" class="flex items-center gap-1"><i class="h-2.5 w-2.5 rounded-full bg-violet-600" /> Pedido de ruta en curso</span>
-      <span v-if="hasPreviousRouteOrder()" class="flex items-center gap-1"><i class="h-2.5 w-2.5 rounded-full bg-blue-600" /> Pedido de ruta anterior</span>
-      <span v-if="hasRelatedOrder()" class="flex items-center gap-1"><i class="h-2.5 w-2.5 rounded-full bg-emerald-600" /> Ubicación relacionada</span>
+      <span v-if="locations.length" class="flex items-center gap-1"><i class="h-2.5 w-2.5 rounded-full bg-gray-400" /> Margen</span>
+      <span v-if="!reviewOrders?.length && hasCurrentRouteOrder()" class="flex items-center gap-1"><i class="h-2.5 w-2.5 rounded-full bg-violet-600" /> Pedido de ruta en curso</span>
+      <span v-if="!reviewOrders?.length && hasPreviousRouteOrder()" class="flex items-center gap-1"><i class="h-2.5 w-2.5 rounded-full bg-blue-600" /> Pedido de ruta anterior</span>
+      <span v-if="!reviewOrders?.length && hasRelatedOrder()" class="flex items-center gap-1"><i class="h-2.5 w-2.5 rounded-full bg-emerald-600" /> Ubicación relacionada</span>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from 'vue'
-import { importLibrary, setOptions } from '@googlemaps/js-api-loader'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { supportedStayDuration } from '@/utils/trackingEvidence'
-import { escapeMapHtml, formatStayDuration } from '@/composables/useDeliveryRoutePlayback'
-import type { DeliveryIncidentLocationEvidence, DeliveryPlaybackStay } from '@/services/MainAPI/deliveryTrackingIncidentsApi'
+import { loadDeliveryMap, drawStayOrders, stayOrderHtml, escapeMapHtml, formatStayDuration } from '@/composables/useDeliveryRoutePlayback'
+import type { DeliveryStayOrder, DeliveryIncidentLocationEvidence, DeliveryPlaybackStay } from '@/services/MainAPI/deliveryTrackingIncidentsApi'
 
 const props = defineProps<{
+  reviewOrders?: DeliveryStayOrder[]
   locations: DeliveryIncidentLocationEvidence[]
   centerLatitude: number | null
   centerLongitude: number | null
@@ -42,6 +46,8 @@ const props = defineProps<{
   orderLongitude?: number | null
 }>()
 
+const start = computed(() => props.stay?.startedAt || props.startedAt)
+const end = computed(() => props.endedAt || props.stay?.endedAt)
 const mapContainer = ref<HTMLDivElement | null>(null)
 const error = ref('')
 let map: google.maps.Map | null = null
@@ -50,7 +56,6 @@ let routeLine: google.maps.Polyline | null = null
 let stayCircle: google.maps.Circle | null = null
 let stayMarker: google.maps.Marker | null = null
 let infoWindow: google.maps.InfoWindow | null = null
-let counterTimer: number | null = null
 
 const hasOrder = () => (props.orderLatitude != null && props.orderLongitude != null)
   || Boolean(props.stay?.orders.some(order => order.latitude != null && order.longitude != null))
@@ -66,23 +71,18 @@ function currentDurationSeconds() {
 
 function stayDetails() {
   const stay = props.stay
-  const startedAt = stay?.startedAt || props.startedAt
-  const endedAt = stay?.endedAt || props.endedAt
+  const startedAt = start.value
+  const endedAt = end.value
+  if (props.reviewOrders && startedAt && endedAt) {
+    const orders = props.reviewOrders.map(o => '<br>' + stayOrderHtml(o)).join('')
+    return `<div style="max-width:300px"><b>Permanencia</b><br>${formatDateTime(startedAt)} – ${formatDateTime(endedAt)}<br>Radio observado: ${Math.round(props.radiusMeters)} m${orders}</div>`
+  }
   const orders = stay?.orders || []
   const orderRows = orders.map(order => {
     const roles = order.roles.map(role => ({ current_route: 'Pedido de la ruta en curso', previous_route: 'Pedido de la ruta anterior', related: 'Ubicación relacionada' })[role]).join(' · ')
     return `<div style="margin-top:6px"><b>${escapeMapHtml(roles)} #${order.orderId}</b><br>${escapeMapHtml(order.address || 'Dirección no disponible')}${order.deliveredAt ? `<br>Entregado: ${formatDateTime(order.deliveredAt)}` : ''}</div>`
   }).join('')
   return `<div style="max-width:320px;font-size:12px;line-height:1.45"><b>Estadía agrupada</b><br>Inicio: ${startedAt ? formatDateTime(startedAt) : 'sin dato'}<br>Evidencia hasta: ${endedAt ? formatDateTime(endedAt) : 'sin dato'}<br>Duración respaldada: <b>${formatStayDuration(currentDurationSeconds())}</b><br>Puntos agrupados: ${stay?.pointCount ?? props.pointCount ?? props.locations.filter(point => point.isCorePoint).length}<br>Ubicación aproximada: ${props.centerLatitude?.toFixed(6) ?? '—'}, ${props.centerLongitude?.toFixed(6) ?? '—'}<br>Radio observado: ${Math.round(props.radiusMeters)} m<br>Sucursal: ${escapeMapHtml(props.branchName || 'sin dato')} · ${props.distanceToBranchMeters == null ? 'sin distancia' : `${Math.round(props.distanceToBranchMeters)} m`}<br>Distancia al pedido: ${props.distanceToOrderMeters == null ? 'sin dato' : `${Math.round(props.distanceToOrderMeters)} m`}${orderRows || (props.orderId ? `<div style="margin-top:6px"><b>Pedido relacionado #${props.orderId}</b><br>${escapeMapHtml(props.orderAddress || 'Dirección no disponible')}</div>` : '<br>Sin pedidos relacionados')}</div>`
-}
-
-function updateStayCounter() {
-  stayMarker?.setLabel({
-    text: formatStayDuration(currentDurationSeconds()),
-    color: '#111827',
-    fontSize: '12px',
-    fontWeight: '700',
-  })
 }
 
 function clearEvidence() {
@@ -174,7 +174,10 @@ function renderEvidence() {
     }
   }
 
-  const contextOrders = props.stay?.orders?.length
+  if (props.reviewOrders?.length && infoWindow) {
+    markers.push(...drawStayOrders(map, infoWindow, props.reviewOrders, bounds))
+  }
+  const contextOrders = props.reviewOrders?.length ? [] : props.stay?.orders?.length
     ? props.stay.orders
     : hasOrder() && props.orderId
       ? [{ orderId: props.orderId, deliveredAt: null, address: props.orderAddress || null, latitude: props.orderLatitude!, longitude: props.orderLongitude!, roles: ['related'] as const }]
@@ -210,10 +213,10 @@ function renderEvidence() {
     markers.push(orderMarker)
   })
 
-  if (props.locations.length === 0 && !hasOrder() && center) {
+  if (props.locations.length === 0 && !markers.length && center) {
     map.setCenter(center)
     map.setZoom(16)
-  } else if (props.locations.length > 0 || hasOrder() || center) {
+  } else if (props.locations.length > 0 || markers.length || center) {
     map.fitBounds(bounds, 48)
   }
 }
@@ -233,13 +236,12 @@ function resolveCenter() {
 async function initialize() {
   const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY
   if (!apiKey) {
-    error.value = 'Google Maps no está configurado. La evidencia numérica continúa disponible.'
+    error.value = 'El mapa no está disponible.'
     return
   }
   try {
     const mapId = import.meta.env.VITE_GOOGLE_MAPS_MAP_ID
-    setOptions({ key: apiKey, v: 'weekly', ...(mapId ? { mapIds: [mapId] } : {}) })
-    const { Map: GoogleMap } = await importLibrary('maps') as google.maps.MapsLibrary
+    const { Map: GoogleMap } = await loadDeliveryMap()
     if (!mapContainer.value) return
     map = new GoogleMap(mapContainer.value, {
       center: resolveCenter() || { lat: 4.711, lng: -74.0721 },
@@ -252,19 +254,15 @@ async function initialize() {
     infoWindow = new google.maps.InfoWindow()
     renderEvidence()
   } catch {
-    error.value = 'No fue posible cargar el mapa. La evidencia numérica continúa disponible.'
+    error.value = 'No fue posible cargar el mapa.'
   }
 }
 
-watch(() => [props.locations, props.centerLatitude, props.centerLongitude, props.radiusMeters, props.orderLatitude, props.orderLongitude, props.stay],
-  () => renderEvidence(), { deep: true })
+watch(() => [props.locations, props.centerLatitude, props.centerLongitude, props.radiusMeters,
+  props.orderLatitude, props.orderLongitude, props.stay, props.reviewOrders, props.durationSeconds], renderEvidence)
 
-onMounted(() => {
-  void initialize()
-  counterTimer = window.setInterval(updateStayCounter, 1_000)
-})
+onMounted(initialize)
 onUnmounted(() => {
-  if (counterTimer != null) window.clearInterval(counterTimer)
   clearEvidence()
   infoWindow?.close()
   infoWindow = null

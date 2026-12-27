@@ -5,7 +5,7 @@
         <img :src="'/favicon.png'" alt="" class="h-11 w-11 rounded-xl" />
         <div><b class="text-lg">Señor Arroz</b><p class="text-xs text-slate-600">{{privateCase?'Consulta privada':'Domicilios · Consulta privada'}}</p></div>
       </header>
-      <DisciplinaryPortal v-if="portal" :id="id" :session="portal.session" :initial="portal.record" @close="close" />
+      <DisciplinaryPortal v-if="portal" :id="id" :session="portal.session" :initial="portal.record" :evidence-number="evidenceNumber" @close="close" />
       <section v-else-if="!record" class="mx-auto mt-[9vh] max-w-sm rounded-2xl border border-stone-200 bg-white p-6 shadow-sm">
         <h1 class="text-xl font-bold">{{ closed ? 'Consulta no disponible' : privateCase ? 'Consulta tu expediente' : 'Consulta tu recorrido' }}</h1>
         <p class="my-3 text-sm leading-relaxed text-slate-600">{{ closed ? 'El enlace venció o fue retirado. Consulta con tu administrador.' : 'Para proteger tu información, solicita un código en tu WhatsApp registrado.' }}</p>
@@ -29,7 +29,8 @@
           <p class="mt-1 text-sm">{{ date(record.startedAt) }} – {{ hour(record.endedAt) }}</p>
           <p v-if="record.isStay" class="mt-2 text-2xl font-bold text-amber-300">{{ formatStayDuration(duration) }}</p>
         </div>
-        <DeliveryRoutePlayback v-if="record.points.length" private-view :data="playback" :incident-start="Date.parse(record.startedAt)" :incident-end="Date.parse(record.endedAt)" />
+        <DeliveryStaySummary v-if="record.stayContext" :context="record.stayContext" :with-map="!record.points.length" />
+        <DeliveryRoutePlayback v-if="record.points.length" :stay-context="record.stayContext" private-view :data="playback" :incident-start="Date.parse(record.startedAt)" :incident-end="Date.parse(record.endedAt)" />
         <p v-else class="rounded-xl bg-amber-50 p-4 text-amber-900">Sin ubicaciones disponibles para este intervalo.</p>
         <p class="text-sm text-slate-600">Solo lectura · Disponible hasta {{ date(record.expiresAt) }} (Colombia)</p>
       </section>
@@ -38,10 +39,12 @@
 </template>
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onUnmounted, ref, shallowRef } from 'vue'
-import type { DeliveryPlaybackResponse, DeliveryPlaybackPoint, TrackingCoverage } from '@/services/MainAPI/deliveryTrackingIncidentsApi'
+import DeliveryStaySummary from '@/components/delivery/DeliveryStaySummary.vue'
+import type { DeliveryStayReview, DeliveryPlaybackResponse, DeliveryPlaybackPoint, TrackingCoverage } from '@/services/MainAPI/deliveryTrackingIncidentsApi'
 import { formatStayDuration } from '@/composables/useDeliveryRoutePlayback'
 const DeliveryRoutePlayback = defineAsyncComponent(() => import('@/components/delivery/DeliveryRoutePlayback.vue'))
 interface Evidence {
+  stayContext?: DeliveryStayReview | null
   from:string; to:string; startedAt:string; endedAt:string; serverTime:string; expiresAt:string
   isStay:boolean; radiusMeters:number; averageAccuracyMeters:number; centerLatitude:number|null; centerLongitude:number|null; coverage:TrackingCoverage
   points:Pick<DeliveryPlaybackPoint,'recordedAt'|'latitude'|'longitude'|'accuracyMeters'|'trackingMode'>[]
@@ -51,7 +54,10 @@ import DisciplinaryPortal from '@/components/users/DisciplinaryPortal.vue'
 import type { PortalRecord } from '@/services/MainAPI/discipline'
 const privateCase=location.hash.startsWith('#d-')
 const portal=shallowRef<{session:string;record:PortalRecord}>()
-const id = location.hash.slice(privateCase?3:1).replace(/^([a-f0-9]{8})([a-f0-9]{4})([a-f0-9]{4})([a-f0-9]{4})([a-f0-9]{12})$/i, '$1-$2-$3-$4-$5')
+const link = location.hash.slice(privateCase?3:1)
+const evidence = privateCase ? link.match(/\/evidencia\/([1-9]|1\d|20)$/) : null
+const evidenceNumber = evidence ? Number(evidence[1]) : undefined
+const id = (evidence ? link.slice(0, evidence.index) : link).replace(/^([a-f0-9]{8})([a-f0-9]{4})([a-f0-9]{4})([a-f0-9]{4})([a-f0-9]{12})$/i, '$1-$2-$3-$4-$5')
 history.replaceState(null,'',location.pathname)
 const closed = ref(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id))
 const code = ref(''), sent = ref(false), busy = ref(false), error = ref(''), wait = ref(0)
@@ -82,8 +88,19 @@ const tick = window.setInterval(() => {
 },1000)
 function close() { portal.value=undefined;record.value = undefined; closed.value = true; code.value = '' }
 const abort = new AbortController()
+function reopenEvidence() {
+  if (!location.hash.startsWith('#d-')) return
+  close()
+  location.reload()
+}
 window.addEventListener('pagehide',close)
-onUnmounted(() => { abort.abort(); clearInterval(tick); window.removeEventListener('pagehide',close) })
+window.addEventListener('hashchange',reopenEvidence)
+onUnmounted(() => {
+  abort.abort()
+  clearInterval(tick)
+  window.removeEventListener('pagehide',close)
+  window.removeEventListener('hashchange',reopenEvidence)
+})
 async function submit(verify:boolean) {
   if (busy.value || closed.value) return
   busy.value = true
@@ -97,6 +114,11 @@ async function submit(verify:boolean) {
     code.value = ''
     if (response.status === 404) return close()
     if (!response.ok) {
+      if (privateCase && response.status === 409 && (await response.json().catch(() => null))?.reason === 'confirm_phone') {
+        error.value = 'Abre la campana de la app de domicilios y elige «Confirmar mi WhatsApp». Después vuelve aquí y solicita el código.'
+        sent.value = false
+        return
+      }
       error.value = response.status === 429 ? 'Espera antes de volver a intentarlo.' : response.status === 400 ?
         'Código incorrecto o vencido.' : 'No se pudo completar la solicitud. Inténtalo de nuevo.'
     } else if (verify) {

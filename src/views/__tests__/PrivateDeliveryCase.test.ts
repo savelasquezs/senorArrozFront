@@ -33,9 +33,13 @@ describe('Consulta privada', () => {
     expect(view.text()).toContain('Consulta no disponible')
     view.unmount()
   })
-  it('autentica el enlace privado, permite responder y elimina la sesión al cerrar',async()=>{
-    history.replaceState(null,'','/mi-caso#d-'+id)
-    const record={employee:'Persona de prueba',branch:'Demo',version:3,docs:[],facts:[],files:[],status:'approved'}
+  it.each(['','/evidencia/1'])('autentica el enlace privado %s y abre el hecho solicitado',async suffix=>{
+    history.replaceState(null,'','/mi-caso#d-'+id+suffix)
+    const record={employee:'Persona de prueba',branch:'Demo',version:3,docs:[],files:[],status:'waiting',
+      deadline:'2026-12-28T22:00:00Z',facts:[{id:'1',incidentId:10,articles:['118.22'],stayContext:{
+        lunch:'12:00 a 12:30',leave:'Aprobado · 15:00 a 15:30',assessment:'Coincidencia parcial',
+        centerLatitude:6.2,centerLongitude:-75.5,orders:[{orderId:23,role:'before',label:'Entrega anterior · #23 · 12:50',address:'Carrera 20 # 5-12'}]
+      }}]}
     const request=vi.fn().mockResolvedValueOnce({ok:true,status:204})
       .mockResolvedValueOnce({ok:true,status:200,json:async()=>({
         serverTime:'2026-12-20T13:00:00Z',expiresAt:'2026-12-20T13:20:00Z',session:'solo-memoria',record,
@@ -52,6 +56,15 @@ describe('Consulta privada', () => {
     await view.get('form').trigger('submit')
     await flushPromises()
     expect(view.text()).toContain('Persona de prueba')
+    expect(view.text()).toContain('12:00 a 12:30')
+    expect(view.text()).toContain('Aprobado · 15:00')
+    expect(view.text()).toContain('Entrega anterior · #23')
+    expect(view.text()).toContain('Carrera 20 # 5-12')
+    expect(view.text()).toContain(suffix?'Ocultar mapa':'Ver permanencia y pedidos en el mapa')
+    expect(JSON.parse(request.mock.calls[1]![1].body).id).toBe(id)
+    expect(view.text()).toContain('Plazo hasta el')
+    expect(view.text()).toContain('decidiremos con las pruebas comunicadas')
+    expect(request).toHaveBeenCalledTimes(2)
     await view.get('textarea').setValue('Tengo una explicación')
     await view.get('form').trigger('submit')
     await flushPromises()
@@ -67,6 +80,18 @@ describe('Consulta privada', () => {
     expect(view.text()).not.toContain('Persona de prueba')
     view.unmount()
   })
+  it('indica cómo confirmar el teléfono para usar el QR sin mostrar el expediente', async () => {
+    history.replaceState(null, '', '/mi-caso#d-' + id + '/evidencia/1')
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 409, json: async () => ({ reason: 'confirm_phone' }) }))
+    const view = mount(PrivateDeliveryCase)
+    await view.get('form').trigger('submit')
+    await flushPromises()
+    expect(view.get('[role=alert]').text()).toContain('Confirmar mi WhatsApp')
+    expect(view.find('input').exists()).toBe(false)
+    expect(view.text()).not.toContain('Mi expediente')
+    view.unmount()
+  })
+
   it('rechaza enlaces incompletos sin enviar datos', () => {
     history.replaceState(null,'','/mi-caso#otro')
     const view=mount(PrivateDeliveryCase)

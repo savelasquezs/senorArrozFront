@@ -157,6 +157,7 @@
           <Fact v-if="detail.incidentType === 'stay'" label="Distancia al destino" :value="formatNullableMeters(detail.distanceToOrderMeters)" />
         </div>
 
+        <DeliveryStaySummary v-if="detail.stayContext" :context="detail.stayContext" />
         <p v-if="detail.evidenceRetracted" class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">La evidencia recuperada ya no respalda esta permanencia. Se conserva el historial y cualquier revisión administrativa anterior.</p>
         <div v-if="detail.incidentType === 'tracking_interruption' && lastKnownLocation" class="rounded-lg border border-gray-200 p-3 text-sm">
           <span class="font-medium">Última ubicación conocida, no actual: </span>
@@ -169,7 +170,7 @@
         </div>
 
         <div v-if="detail.orderId" class="rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm">
-          <p class="font-semibold text-blue-900">Pedido #{{ detail.orderId }}</p>
+          <p class="font-semibold text-blue-900">Pedido de referencia #{{ detail.orderId }}</p>
           <p class="mt-1 text-blue-800">{{ detail.orderAddress || 'Dirección no disponible' }}</p>
           <p class="mt-1 text-xs text-blue-700">Estado registrado: {{ orderStatusLabel(detail.orderStatus) }}</p>
         </div>
@@ -177,7 +178,7 @@
         <section>
           <h3 class="mb-3 text-base font-semibold text-gray-900">{{ detail.incidentType === 'location_disabled' ? 'Ubicaciones antes y después del apagado' : 'Recorrido y puntos conservados' }}</h3>
           <div class="mb-3 flex gap-2">
-            <BaseButton size="sm" :variant="mapMode === 'playback' ? 'primary' : 'outline'" @click="mapMode = 'playback'">Reproducción</BaseButton>
+            <BaseButton size="sm" :variant="mapMode === 'playback' ? 'primary' : 'outline'" @click="showPlayback">Reproducción</BaseButton>
             <BaseButton size="sm" :variant="mapMode === 'evidence' ? 'primary' : 'outline'" @click="mapMode = 'evidence'">Evidencia estática</BaseButton>
           </div>
           <div v-if="mapMode === 'playback'" class="space-y-3">
@@ -190,12 +191,12 @@
             <BaseLoading v-if="playbackLoading" text="Cargando recorrido..." class="py-16" />
             <p v-else-if="playbackError" class="rounded-lg bg-red-50 p-4 text-sm text-red-700">{{ playbackError }}</p>
             <p v-else-if="contextPlayback && contextPlayback.deliverymen.every(item => item.points.length === 0)" class="rounded-lg bg-gray-50 p-5 text-sm text-gray-600">No hay puntos GPS en este rango.</p>
-            <DeliveryRoutePlayback v-else-if="contextPlayback" :data="contextPlayback" :incident-start="new Date(detail.startedAt).getTime()" :incident-end="contextIncidentEnd" :evidence-point-ids="detail.locations.map(point => point.sourceLocationId)" />
+            <DeliveryRoutePlayback v-else-if="contextPlayback" :data="contextPlayback" :stay-context="detail.stayContext" :incident-start="new Date(detail.startedAt).getTime()" :incident-end="contextIncidentEnd" :evidence-point-ids="evidencePointIds" />
           </div>
           <DeliveryIncidentEvidenceMap v-else
             :locations="detail.locations" :center-latitude="detail.centerLatitude"
             :center-longitude="detail.centerLongitude" :radius-meters="detail.radiusMeters"
-            :stay="contextIncidentStay" :started-at="detail.startedAt" :ended-at="detail.endedAt"
+            :stay="contextIncidentStay" :review-orders="detail.stayContext?.orders" :started-at="detail.startedAt" :ended-at="detail.stayContext?.endedAt ?? detail.endedAt"
             :is-active="detail.isActive" :duration-seconds="detail.durationSeconds" :point-count="detail.pointCount"
             :branch-name="detail.branchName" :distance-to-branch-meters="detail.distanceToBranchMeters"
             :distance-to-order-meters="detail.distanceToOrderMeters" :order-id="detail.orderId"
@@ -206,11 +207,11 @@
 
         <section>
           <h3 class="mb-3 text-base font-semibold text-gray-900">Detalle de ubicaciones</h3>
-          <div class="max-h-72 overflow-auto rounded-xl border border-gray-200">
+          <div class="max-h-72 overflow-auto rounded-xl border border-gray-200" @scroll.passive="showMoreLocations">
             <table class="min-w-full divide-y divide-gray-200 text-xs">
               <thead class="sticky top-0 bg-gray-50 text-left text-gray-500"><tr><th class="px-3 py-2">Hora real</th><th class="px-3 py-2">Punto</th><th class="px-3 py-2">Precisión</th><th class="px-3 py-2">GPS</th><th class="px-3 py-2">Internet</th><th class="px-3 py-2">Batería</th><th class="px-3 py-2">Modo</th></tr></thead>
               <tbody class="divide-y divide-gray-100">
-                <tr v-for="(point, index) in detail.locations" :key="point.sourceLocationId">
+                <tr v-for="(point, index) in locationRows" :key="point.sourceLocationId">
                   <td class="whitespace-nowrap px-3 py-2">{{ formatDateTime(point.recordedAt) }}</td>
                   <td class="px-3 py-2">
                     <BaseBadge :variant="point.isCorePoint ? 'info' : 'secondary'" size="sm">{{ evidencePointLabel(detail, index) }}</BaseBadge>
@@ -308,7 +309,7 @@
 
 <script setup lang="ts">
 import { createLatestRead } from '@/helpers/latestRead'
-import { computed, defineComponent, h, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, defineComponent, h, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
 import { trackingEventLabel } from '@/utils/trackingEvidence'
 import BaseBadge from '@/components/ui/BaseBadge.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -318,6 +319,7 @@ import BaseLoading from '@/components/ui/BaseLoading.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BasePagination from '@/components/ui/BasePaginatiopn.vue'
 import BaseYmdDateRangePicker from '@/components/ui/BaseYmdDateRangePicker.vue'
+import DeliveryStaySummary from '@/components/delivery/DeliveryStaySummary.vue'
 import DeliveryIncidentEvidenceMap from '@/components/delivery/DeliveryIncidentEvidenceMap.vue'
 import DeliveryRoutePlayback from '@/components/delivery/DeliveryRoutePlayback.vue'
 import { ArrowPathIcon, ClipboardDocumentCheckIcon, FunnelIcon, MagnifyingGlassIcon, MapIcon, PlayIcon } from '@heroicons/vue/24/outline'
@@ -325,7 +327,7 @@ import { useAuthStore } from '@/store/auth'
 import { branchApi } from '@/services/MainAPI/branchApi'
 import { useToast } from '@/composables/useToast'
 import { userApi } from '@/services/MainAPI/userApi'
-import { calculateIncidentPlaybackRange, colombiaDateTimeLocalToIso, formatStayDuration, isoToColombiaDateTimeLocal } from '@/composables/useDeliveryRoutePlayback'
+import { preloadDeliveryMap, calculateIncidentPlaybackRange, colombiaDateTimeLocalToIso, formatStayDuration, isoToColombiaDateTimeLocal } from '@/composables/useDeliveryRoutePlayback'
 import { defaultBusinessCalendar } from '@/utils/datetime'
 import {
   deliveryTrackingIncidentsApi,
@@ -368,7 +370,15 @@ const toDate = ref(defaultBusinessCalendar.todayYmd())
 const fromDate = ref(defaultBusinessCalendar.formatYmd(defaultBusinessCalendar.addZonedDays(Date.now(), -6)))
 const detailOpen = ref(false)
 const detailLoading = ref(false)
-const detail = ref<DeliveryTrackingIncidentDetail | null>(null)
+const detail = shallowRef<DeliveryTrackingIncidentDetail | null>(null)
+const evidencePointIds = computed(() => detail.value?.locations.map(point => point.sourceLocationId))
+const visibleRows = ref(60)
+const locationRows = computed(() => detail.value?.locations.slice(0, visibleRows.value))
+function showMoreLocations(event: Event) {
+  const table = event.currentTarget as HTMLElement
+  if (table.scrollHeight - table.scrollTop - table.clientHeight < 150 && visibleRows.value < (detail.value?.locations.length ?? 0))
+    visibleRows.value += 60
+}
 const dispatchLabel = ref('')
 const states: Record<string,string> = { pending: 'En cola', sending: 'Enviando', accepted: 'Aceptado por WhatsApp', delivered: 'Entregado', failed: 'Envío fallido', unverified: 'Falta verificar el número o el remitente', uncertain: 'Entrega sin confirmar', revoked: 'Revocado' }
 watch(() => detail.value, async (current, _, cleanup) => {
@@ -386,7 +396,7 @@ const saving = ref(false)
 const mapMode = ref<'playback' | 'evidence'>('playback')
 const contextFrom = ref('')
 const contextTo = ref('')
-const contextPlayback = ref<DeliveryPlaybackResponse | null>(null)
+const contextPlayback = shallowRef<DeliveryPlaybackResponse | null>(null)
 const playbackLoading = ref(false)
 const playbackError = ref('')
 const contextRecoveryMissing = ref(false)
@@ -411,7 +421,7 @@ const explorerDeliverymen = ref<Array<{ id: number; name: string }>>([])
 const deliverymenLoading = ref(false)
 const explorerLoading = ref(false)
 const explorerError = ref('')
-const explorerPlayback = ref<DeliveryPlaybackResponse | null>(null)
+const explorerPlayback = shallowRef<DeliveryPlaybackResponse | null>(null)
 const reviewForm = reactive({
   reviewStatus: 'pending' as DeliveryIncidentReviewStatus,
   finalClassification: null as DeliveryStayClassification | null,
@@ -536,6 +546,8 @@ function changePage(value: number) {
 }
 
 async function openDetail(id: number) {
+  preloadDeliveryMap()
+  visibleRows.value = 60
   const request = detailRead.begin()
   contextRead.invalidate()
   detailOpen.value = true
@@ -546,13 +558,14 @@ async function openDetail(id: number) {
     if (!request.isCurrent()) return
     detail.value = response.data
     hydrateReviewForm(response.data)
-    mapMode.value = 'playback'
+    mapMode.value = response.data.stayContext && !response.data.isActive ? 'evidence' : 'playback'
     contextPlayback.value = null
+    contextLiveFollow.value = false
     const range = calculateIncidentPlaybackRange(response.data)
     contextFrom.value = isoToColombiaDateTimeLocal(range.from)
     contextTo.value = isoToColombiaDateTimeLocal(range.to)
     contextRecoveryMissing.value = range.recoveryMissing
-    await loadContextPlayback()
+    if (mapMode.value === 'playback') void loadContextPlayback()
   } catch (error: any) {
     if (!request.isCurrent()) return
     detailOpen.value = false
@@ -560,6 +573,11 @@ async function openDetail(id: number) {
   } finally {
     if (request.isCurrent()) detailLoading.value = false
   }
+}
+
+function showPlayback() {
+  mapMode.value = 'playback'
+  if (!contextPlayback.value && !playbackLoading.value) void loadContextPlayback()
 }
 
 async function loadContextPlayback(silent = false, toOverride?: string) {
@@ -597,6 +615,7 @@ async function loadContextPlayback(silent = false, toOverride?: string) {
 }
 
 function openExplorer() {
+  preloadDeliveryMap()
   explorerOpen.value = true
   clearExplorer()
   if (!authStore.isSuperadmin) {
@@ -768,8 +787,9 @@ async function saveReview() {
   }
 }
 
+const dateFormatter = new Intl.DateTimeFormat('es-CO', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Bogota' })
 function formatDateTime(value: string) {
-  return new Intl.DateTimeFormat('es-CO', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Bogota' }).format(new Date(value))
+  return dateFormatter.format(new Date(value))
 }
 function formatDuration(seconds: number) { return formatStayDuration(seconds) }
 function formatMeters(value: number) { return value >= 1000 ? `${(value / 1000).toFixed(1)} km` : `${Math.round(value)} m` }

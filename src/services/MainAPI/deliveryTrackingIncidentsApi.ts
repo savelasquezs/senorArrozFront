@@ -93,7 +93,29 @@ export interface DeliveryIncidentDeviceEventEvidence {
   syncedAt: string
 }
 
+export interface DeliveryStayOrder {
+  orderId: number
+  role: 'before' | 'during' | 'after' | 'reference' | 'untimed'
+  label: string
+  address?: string | null
+  latitude: number | null
+  longitude: number | null
+}
+
+export interface DeliveryStayReview {
+  startedAt: string
+  endedAt: string
+  centerLatitude: number | null
+  centerLongitude: number | null
+  radiusMeters: number
+  orders: DeliveryStayOrder[]
+  lunch: string
+  leave: string
+  assessment: string
+}
+
 export interface DeliveryTrackingIncidentDetail {
+  stayContext?: DeliveryStayReview | null
   id: number
   incidentType: DeliveryTrackingIncidentType
   branchId: number

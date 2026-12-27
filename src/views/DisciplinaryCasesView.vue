@@ -61,6 +61,7 @@
             <button class="primary" :disabled="!fact.story.trim()||!!thinking" @click="suggest(fact)">{{thinking===fact.id?'Revisando…':'Revisar con IA'}}</button>
             <button v-if="record.facts.length>1 && !fact.incidentId && !record.files.some(f=>f.factId===fact.id)" @click="record.facts.splice(i,1);change()">Quitar hecho</button>
           </div>
+          <DeliveryStaySummary v-if="fact.stayContext" :context="fact.stayContext" with-map />
           <div v-if="fact.incidentId" class="text-sm">{{fact.observation}}
             <button v-if="record.version" @click="task(()=>download('sources/'+fact.incidentId,'seguimiento.json'))">Ver datos GPS #{{fact.incidentId}}</button>
           </div>
@@ -113,6 +114,7 @@
   </main>
 </template>
 <script setup lang="ts">
+import DeliveryStaySummary from '@/components/delivery/DeliveryStaySummary.vue'
 import DisciplinaryProcedure from '@/components/users/DisciplinaryProcedure.vue'
 import {ref,watch} from 'vue'
 import {useRoute} from 'vue-router'

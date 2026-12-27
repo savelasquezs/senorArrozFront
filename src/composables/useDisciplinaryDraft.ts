@@ -29,7 +29,11 @@ export function useDisciplinaryDraft(){
         if(item!==record.value)return false
         item.version=saved.version;item.history=saved.history
         if(rev===seq){
-          for(const fact of item.facts)fact.observation=saved.facts.find(f=>f.id===fact.id)?.observation
+          for(const fact of item.facts){
+            const stored=saved.facts.find(f=>f.id===fact.id)
+            fact.observation=stored?.observation
+            fact.stayContext=stored?.stayContext
+          }
           item.branch=saved.branch
           dirty.value=false
         }
@@ -67,7 +71,7 @@ export function useDisciplinaryDraft(){
     choose?.(info)
     if(!record.value||info.userId!==record.value.userId||info.branchId!==record.value.branchId)throw new Error('Verifica la persona y la sede del incidente.')
     if(record.value.facts.some(f=>f.incidentId===id))return
-    const fact={...newFact(),day:info.day,story:info.story,incidentId:id}
+    const fact={...newFact(),day:info.day,story:info.story,incidentId:id,stayContext:info.stayContext}
     const first=record.value.facts[0]
     if(first&&!first.story&&!first.day&&!first.articles.length&&!record.value.version)record.value.facts=[fact]
     else record.value.facts.push(fact)
