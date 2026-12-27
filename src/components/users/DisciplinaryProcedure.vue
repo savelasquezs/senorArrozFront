@@ -17,6 +17,7 @@
       <div class="flex flex-wrap items-center justify-between gap-2"><b>Consulta privada</b><button @click="refresh">Actualizar estado</button></div>
       <div v-for="n in channel.notices" :key="n.id" class="border-t pt-2">
         <p>{{n.documentId===channel.documentId?'Documento actual':'Documento anterior'}} · {{n.revokedAt?'Acceso retirado':statuses[n.status]}} · {{date(n.createdAt)}}</p>
+        <p v-if="n.status==='pdf' && !n.revokedAt && !channel.ending" class="text-sm">Para usar el QR, el domiciliario debe confirmar su WhatsApp en la campana de la app de domicilios.</p>
         <small v-if="n.accessedAt">Primera consulta con código · {{date(n.accessedAt)}}</small>
         <template v-if="!n.revokedAt">
           <p class="text-sm">Acceso hasta {{date(n.expiresAt)}}</p>
@@ -101,7 +102,7 @@ const outcome=ref(''),editor=ref<HTMLTextAreaElement>()
 const action=ref(''),at=ref(''),until=ref(''),text=ref(''),review=ref(''),findings=ref<string[]>([]),confirmed=ref(false),pending=ref(false),error=ref('')
 type Notice={id:string;documentId:string;status:string;createdAt:string;accessedAt?:string;expiresAt:string;revokedAt?:string}
 type Channel={enabled:boolean;documentId:string;ending?:string;notices:Notice[]}
-const statuses:Record<string,string>={pending:'En cola',sending:'Enviando',accepted:'Aceptado por WhatsApp',delivered:'Entregado por WhatsApp',failed:'Fallido',uncertain:'Por verificar'}
+const statuses:Record<string,string>={pdf:'Acceso desde el PDF',pending:'En cola',sending:'Enviando',accepted:'Aceptado por WhatsApp',delivered:'Entregado por WhatsApp',failed:'Fallido',uncertain:'Por verificar'}
 const channel=ref<Channel>(),checked=ref(false),reasons=ref<Record<string,string>>({})
 const active=computed(()=>channel.value?.notices.find(n=>n.documentId===channel.value?.documentId&&!n.revokedAt))
 const isDelivery=computed(()=>action.value==='deliver'||action.value==='deliverDigital')

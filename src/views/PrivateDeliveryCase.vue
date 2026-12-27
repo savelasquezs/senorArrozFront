@@ -114,6 +114,11 @@ async function submit(verify:boolean) {
     code.value = ''
     if (response.status === 404) return close()
     if (!response.ok) {
+      if (privateCase && response.status === 409 && (await response.json().catch(() => null))?.reason === 'confirm_phone') {
+        error.value = 'Abre la campana de la app de domicilios y elige «Confirmar mi WhatsApp». Después vuelve aquí y solicita el código.'
+        sent.value = false
+        return
+      }
       error.value = response.status === 429 ? 'Espera antes de volver a intentarlo.' : response.status === 400 ?
         'Código incorrecto o vencido.' : 'No se pudo completar la solicitud. Inténtalo de nuevo.'
     } else if (verify) {

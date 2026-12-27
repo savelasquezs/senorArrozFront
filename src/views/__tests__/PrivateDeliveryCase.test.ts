@@ -80,6 +80,18 @@ describe('Consulta privada', () => {
     expect(view.text()).not.toContain('Persona de prueba')
     view.unmount()
   })
+  it('indica cómo confirmar el teléfono para usar el QR sin mostrar el expediente', async () => {
+    history.replaceState(null, '', '/mi-caso#d-' + id + '/evidencia/1')
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 409, json: async () => ({ reason: 'confirm_phone' }) }))
+    const view = mount(PrivateDeliveryCase)
+    await view.get('form').trigger('submit')
+    await flushPromises()
+    expect(view.get('[role=alert]').text()).toContain('Confirmar mi WhatsApp')
+    expect(view.find('input').exists()).toBe(false)
+    expect(view.text()).not.toContain('Mi expediente')
+    view.unmount()
+  })
+
   it('rechaza enlaces incompletos sin enviar datos', () => {
     history.replaceState(null,'','/mi-caso#otro')
     const view=mount(PrivateDeliveryCase)
