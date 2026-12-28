@@ -87,7 +87,7 @@
                             </div>
                             <div class="flex items-center space-x-2">
                                 <BaseButton v-if="canManageAppPayments && selectedPayments.length > 0"
-                                    @click="settleSelectedPayments" variant="primary" size="sm">
+                                    @click="settleSelectedPayments" :disabled="paymentMutationPending" variant="primary" size="sm">
                                     <CheckCircleIcon class="w-4 h-4 mr-2" />
                                     Liquidar Seleccionados ({{ selectedPayments.length }})
                                 </BaseButton>
@@ -118,7 +118,7 @@
                             <thead class="bg-gray-50">
                                 <tr>
                                     <th v-if="canManageAppPayments" class="px-6 py-3 text-left">
-                                        <input type="checkbox" :checked="allPaymentsSelected"
+                                        <input type="checkbox" :checked="allPaymentsSelected" :disabled="paymentMutationPending"
                                             @change="toggleAllPayments"
                                             class="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500" />
                                     </th>
@@ -152,7 +152,7 @@
                                 <tr v-for="payment in appPayments" :key="payment.id" class="hover:bg-gray-50">
                                     <td v-if="canManageAppPayments" class="px-6 py-4 whitespace-nowrap">
                                         <input type="checkbox" :checked="selectedPayments.includes(payment.id)"
-                                            :disabled="payment.isReversed"
+                                            :disabled="payment.isReversed || paymentMutationPending"
                                             @change="togglePaymentSelection(payment.id)"
                                             class="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500" />
                                     </td>
@@ -177,15 +177,15 @@
                                     </td>
                                     <td v-if="canManageAppPayments"
                                         class="px-6 py-4 whitespace-nowrap text-sm font-medium space-x-2">
-                                        <button v-if="!payment.isSetted && !payment.isReversed" @click="settlePayment(payment.id)"
+                                        <button v-if="!payment.isSetted && !payment.isReversed" @click="settlePayment(payment.id)" :disabled="paymentMutationPending"
                                             class="text-green-600 hover:text-green-900">
                                             Liquidar
                                         </button>
-                                        <button v-else-if="payment.isSetted" @click="unsettlePayment(payment.id)"
+                                        <button v-else-if="payment.isSetted" @click="unsettlePayment(payment.id)" :disabled="paymentMutationPending"
                                             class="text-yellow-600 hover:text-yellow-900">
                                             Desliquidar
                                         </button>
-                                        <button v-if="!payment.isReversed" @click="deleteAppPayment(payment.id)"
+                                        <button v-if="!payment.isReversed" @click="deleteAppPayment(payment.id)" :disabled="paymentMutationPending"
                                             class="text-red-600 hover:text-red-900">
                                             Eliminar
                                         </button>
@@ -267,6 +267,7 @@ const appPayments = ref<AppPayment[]>([])
 const paymentPage = ref(1)
 const paymentTotal = ref(0)
 const paymentsLoading = ref(false)
+const paymentMutationPending = ref(false)
 const paymentsError = ref('')
 const paymentsRead = createLatestRead()
 onUnmounted(() => paymentsRead.invalidate())
@@ -371,6 +372,8 @@ const toggleAllPayments = () => {
 }
 
 const settlePayment = async (paymentId: number) => {
+    if (paymentMutationPending.value) return
+    paymentMutationPending.value = true
     try {
         const payment = appPayments.value.find(item => item.id === paymentId)
         if (payment && (payment.expectedNetAmount != null || isWompiPayment(payment))) {
@@ -387,83 +390,102 @@ const settlePayment = async (paymentId: number) => {
         selectedPayments.value = selectedPayments.value.filter(id => id !== paymentId)
     } catch (error: any) {
         showError('Error', error.message || 'No se pudo liquidar el pago')
+    } finally {
+        paymentMutationPending.value = false
     }
 }
 
 const settleSelectedPayments = async () => {
-    if (selectedPayments.value.length === 0) return
-
-    const selected = appPayments.value.filter(p => selectedPayments.value.includes(p.id))
-    const totalAmount = selected.reduce((sum, p) => sum + (p.expectedNetAmount ?? p.amount), 0)
-
+    if (paymentMutationPending.value) return
+    paymentMutationPending.value = true
     try {
+        const paymentIds = [...selectedPayments.value]
+        if (paymentIds.length === 0) return
+
+        const selected = appPayments.value.filter(p => paymentIds.includes(p.id))
+        const totalAmount = selected.reduce((sum, p) => sum + (p.expectedNetAmount ?? p.amount), 0)
+
         if (selected.some(payment => payment.expectedNetAmount != null || isWompiPayment(payment))) {
             const actualAmount = await requestActualSettlementAmount(totalAmount, formatCurrency, {
-                description: `Vas a liquidar ${selectedPayments.value.length} pagos.`,
+                description: `Vas a liquidar ${paymentIds.length} pagos.`,
                 ...(selected.every(isWompiPayment) ? { grossAmount: selected.reduce((sum, p) => sum + p.amount, 0), bankName: selected[0]?.bankName } : {}),
             })
             if (actualAmount == null) return
             paymentsRead.invalidate()
-            await appPaymentsStore.settleMultiple({ paymentIds: selectedPayments.value, actualAmount })
+            await appPaymentsStore.settleMultiple({ paymentIds, actualAmount })
         } else {
             const confirmed = await confirmDialog({
                 title: 'Liquidar pagos seleccionados',
-                message: `¿Estás seguro de liquidar ${selectedPayments.value.length} pagos por un total de ${formatCurrency(totalAmount)}?`,
+                message: `¿Estás seguro de liquidar ${paymentIds.length} pagos por un total de ${formatCurrency(totalAmount)}?`,
                 confirmLabel: 'Liquidar',
             })
             if (!confirmed) return
 
-            if (selectedPayments.value.length === 1) {
+            if (paymentIds.length === 1) {
                 paymentsRead.invalidate()
-            await appPaymentsStore.settle(selectedPayments.value[0])
+                await appPaymentsStore.settle(paymentIds[0])
             } else {
                 paymentsRead.invalidate()
-            await appPaymentsStore.settleMultiple({ paymentIds: selectedPayments.value })
+                await appPaymentsStore.settleMultiple({ paymentIds })
             }
         }
 
-        success('Pagos liquidados', 3000, `${selectedPayments.value.length} pagos se han liquidado correctamente`)
+        success('Pagos liquidados', 3000, `${paymentIds.length} pagos se han liquidado correctamente`)
         await fetchAppPayments()
         selectedPayments.value = []
     } catch (error: any) {
         showError('Error', error.message || 'No se pudieron liquidar los pagos')
+    } finally {
+        paymentMutationPending.value = false
     }
 }
 
 const unsettlePayment = async (paymentId: number) => {
-    if (await confirmDialog({
-        title: 'Desliquidar pago',
-        message: '¿Estás seguro de desliquidar este pago?',
-        confirmLabel: 'Desliquidar',
-        tone: 'warning',
-    })) {
-        try {
-            paymentsRead.invalidate()
-            await appPaymentsStore.unsettle(paymentId)
-            success('Pago desliquidado', 3000, 'El pago se ha desliquidado correctamente')
-            await fetchAppPayments()
-        } catch (error: any) {
-            showError('Error', error.message || 'No se pudo desliquidar el pago')
+    if (paymentMutationPending.value) return
+    paymentMutationPending.value = true
+    try {
+        if (await confirmDialog({
+            title: 'Desliquidar pago',
+            message: '¿Estás seguro de desliquidar este pago?',
+            confirmLabel: 'Desliquidar',
+            tone: 'warning',
+        })) {
+            try {
+                paymentsRead.invalidate()
+                await appPaymentsStore.unsettle(paymentId)
+                success('Pago desliquidado', 3000, 'El pago se ha desliquidado correctamente')
+                await fetchAppPayments()
+            } catch (error: any) {
+                showError('Error', error.message || 'No se pudo desliquidar el pago')
+            }
         }
+    } finally {
+        paymentMutationPending.value = false
     }
 }
 
 const deleteAppPayment = async (paymentId: number) => {
-    if (await confirmDialog({
-        title: 'Eliminar pago',
-        message: '¿Estás seguro de que quieres eliminar este pago?',
-        confirmLabel: 'Eliminar',
-        tone: 'danger',
-    })) {
-        try {
-            paymentsRead.invalidate()
-            await appPaymentsStore.remove(paymentId)
-            success('Pago eliminado', 3000, 'El pago se ha eliminado correctamente')
-            await fetchAppPayments()
-            selectedPayments.value = selectedPayments.value.filter(id => id !== paymentId)
-        } catch (error: any) {
-            showError('Error', error.message || 'No se pudo eliminar el pago')
+    if (paymentMutationPending.value) return
+    paymentMutationPending.value = true
+    try {
+        if (await confirmDialog({
+            title: 'Eliminar pago',
+            message: '¿Estás seguro de que quieres eliminar este pago?',
+            confirmLabel: 'Eliminar',
+            tone: 'danger',
+        })) {
+            try {
+                paymentsRead.invalidate()
+                await appPaymentsStore.remove(paymentId)
+                success('Pago eliminado', 3000, 'El pago se ha eliminado correctamente')
+                await fetchAppPayments()
+                selectedPayments.value = selectedPayments.value.filter(id => id !== paymentId)
+            } catch (error: any) {
+                showError('Error', error.message || 'No se pudo eliminar el pago')
+            }
         }
+    } finally {
+        paymentMutationPending.value = false
     }
 }
 
