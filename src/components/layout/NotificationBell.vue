@@ -100,7 +100,7 @@ const alerts = reactive(useDisciplinaryAlerts(computed(() =>
 const open = ref(false), modalId = ref<number | null>(null)
 const declined = ref<number[]>([]), read = ref<string[]>([])
 const requestInModal = computed(() => assistance.incoming.find(entry => entry.id === modalId.value))
-const counts = ref({ payments: 0, tracking: 0, transfers: 0, rappi: 0 })
+const counts = ref({ payments: 0, transfers: 0, rappi: 0 })
 const currentTime = ref(Date.now())
 const pesos = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 })
 let countRevision = 0
@@ -114,7 +114,6 @@ const notices = computed(() => {
   if (admin.value && branchId.value) {
     items.push(
       { title: 'Pagos por revisar', count: counts.value.payments, to: `/branches/${branchId.value}?section=payment-integrations` },
-      { title: 'Alertas de seguimiento', count: counts.value.tracking, to: '/delivery-alerts' },
       { title: 'Traslados por recibir', count: counts.value.transfers, to: '/inventory?section=transfers' },
     )
     for (const entry of assistance.requests) {
@@ -157,7 +156,7 @@ watch([scope, office], () => {
   declined.value = readStorage<number>(`pos:help-dismissed:${scope.value}`)
   read.value = readStorage<string>(`pos:help-read:${scope.value}`)
   modalId.value = null
-  counts.value = { payments: 0, tracking: 0, transfers: 0, rappi: 0 }
+  counts.value = { payments: 0, transfers: 0, rappi: 0 }
   assistance.setScope(office.value && branchId.value ? scope.value : '')
   void assistance.refresh()
   void refreshCounts()
@@ -178,7 +177,10 @@ async function refreshCounts() {
   ])
   if (revision !== countRevision) return
   if (rappi.status === 'fulfilled') counts.value.rappi = rappi.value.data?.pending ?? 0
-  if (supervisor.status === 'fulfilled' && supervisor.value) Object.assign(counts.value, supervisor.value)
+  if (supervisor.status === 'fulfilled' && supervisor.value) {
+    counts.value.payments = supervisor.value.payments
+    counts.value.transfers = supervisor.value.transfers
+  }
 }
 
 function openRequest(id: number) {
@@ -226,7 +228,7 @@ function toggleBell() {
 
 watch(() => waHub?.connectionState.value, state => { if (state === 'connected') refreshAssistance() })
 let timer: ReturnType<typeof setInterval> | undefined
-const operationalEvents = ['PaymentReviewRequired', 'DeliveryTrackingAlertChanged', 'InventoryTransferPending']
+const operationalEvents = ['PaymentReviewRequired', 'InventoryTransferPending']
 onMounted(() => {
   waHub?.on('WhatsAppBranchAssistanceChanged', refreshAssistance)
   operationalEvents.forEach(event => ordersHub.on(event, refreshCounts))
