@@ -2,6 +2,7 @@ import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import {flushPromises,mount,RouterLinkStub} from '@vue/test-utils'
 import {createPinia,setActivePinia} from 'pinia'
 import {discipline as api,root} from '@/services/MainAPI/discipline'
+import {validateEvidence} from '@/composables/useDisciplinaryDraft'
 import Cases from '@/views/DisciplinaryCasesView.vue'
 
 const route=vi.hoisted(()=>({query:{caseId:undefined as string|undefined,employee:'2' as string|undefined,incident:undefined as string|undefined},fullPath:'/faltas'}))
@@ -15,6 +16,37 @@ beforeEach(()=>{
   vi.spyOn(api,'get').mockResolvedValue({branchId:1,people:[{id:2,name:'Persona de prueba'}],rules:[{code:'117.1',text:'Puntualidad',page:27}]})
 })
 afterEach(()=>vi.restoreAllMocks())
+
+it('valida por formato el límite de videos y documentos del hecho',()=>{
+  const file=(name:string,type:string,size:number)=>({name,type,size:size*1024*1024}) as File
+  expect(()=>validateEvidence(file('celular.MP4','video/mp4',54))).not.toThrow()
+  expect(()=>validateEvidence(file('camara.mov','video/quicktime',100))).not.toThrow()
+  expect(()=>validateEvidence(file('video.mp4','video/mp4',101))).toThrow()
+  expect(()=>validateEvidence(file('video.mp4','image/png',5))).toThrow()
+  expect(()=>validateEvidence(file('prueba.pdf','application/pdf',6))).toThrow()
+})
+
+it('muestra la continuidad del mismo numeral sin cambiar el borrador hasta elegir',async()=>{
+  const id='01234567-0000-1234-5678-012345678901'
+  route.query.caseId=id
+  const prior={day:'2026-12-01',deliveredAt:'2026-12-02T17:00:00Z',articles:['124.3'],warning:true}
+  const draft={id,state:'draft',employee:'Prueba',userId:2,branchId:1,version:8,files:[],history:[],
+    facts:[{id:'uno',day:'2026-12-09',story:'Uso de celular',articles:['124.3']}]}
+  vi.mocked(api.get).mockResolvedValueOnce({people:[],rules:[{code:'124.3',writtenFirst:true,text:'Uso personal'}]})
+    .mockResolvedValueOnce(draft).mockResolvedValueOnce([prior,{...prior,articles:['124.16']},{...prior,articles:['124.20']},{...prior,day:'2024-12-09'},{...prior,deliveredAt:'2026-12-10T15:00:00Z'}])
+  const put=vi.spyOn(api,'put').mockResolvedValue({...draft,version:9})
+  const view=mount(Cases)
+  await flushPromises()
+  expect(view.text().match(/Hecho del/g)).toHaveLength(2)
+  expect(view.text()).not.toContain('borrador de apertura')
+  expect(put).not.toHaveBeenCalled()
+  await view.findAll('button').find(b=>b.text()==='Llamado de atención escrito')!.trigger('click')
+  expect(view.text()).toContain('borrador de llamado')
+  await view.findAll('button').find(b=>b.text()==='Guardar borrador')!.trigger('click')
+  await flushPromises()
+  expect(put.mock.calls[0]?.[1]).toMatchObject({version:8,draftKind:'warn',guidance:expect.stringContaining('celular')})
+  view.unmount()
+})
 
 it('guarda el vínculo y permite volver a la misma incidencia desde el expediente',async()=>{
   route.query.incident='71'

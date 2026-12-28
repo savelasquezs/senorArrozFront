@@ -5,10 +5,12 @@ import { defineStore } from 'pinia'
 import { ref, watch } from 'vue'
 import { useAuthStore } from '@/store/auth'
 
-export type Rule = { code: string; text: string; page: number }
+export type Rule = { writtenFirst?:boolean; code: string; text: string; page: number }
 export type Fact = { id:string; day:string|null; story:string; incidentId?:number; articles:string[]; observation?:string; stayContext?:DeliveryStayReview|null }
 export type Attachment = {id:string; factId:string; name:string; mime:string; size:number}
+export type PriorCommunication = {day:string;articles:string[];deliveredAt:string;warning:boolean}
 export type RecordData = {
+  draftKind?:'warn'|'approve'|null; guidance?:string|null
   id:string; userId:number; employee:string; branchId:number; branch:string; state:string; version:number; updatedAt:string
   summary?:string; dueAt?:string; checkDelivery?:boolean
   defenseDays?:number; replacedOpenings?:{id:string;version:number;at:string}[]
@@ -17,7 +19,7 @@ export type RecordData = {
   facts:Fact[]; files:Attachment[]; history:{kind:string;actor:number;at:string;version:number;text?:string}[]
 }
 export type Context = {people:{id:number;name:string}[]; rules:Rule[]; signer:boolean; branchId:number; regulation:string}
-export type PortalRecord = Pick<RecordData,'employee'|'branch'|'version'|'closure'|'defenseDays'|'deadline'|'reviewUntil'|'facts'|'files'|'responses'> & {
+export type PortalRecord = Pick<RecordData,'guidance'|'employee'|'branch'|'version'|'closure'|'defenseDays'|'deadline'|'reviewUntil'|'facts'|'files'|'responses'> & {
   status:string; receiptFor?:string|null; employer:string;regulation:string;docs:{id:string;kind:string;at:string;version:number;deliveredAt?:string}[]
 }
 export type Assessment = {mode:string;message?:string;items:{code:string;reason:string;question:string}[]}

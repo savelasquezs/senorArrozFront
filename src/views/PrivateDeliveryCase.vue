@@ -14,7 +14,7 @@
             <input v-model="code" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" maxlength="6" required
               class="mt-2 w-full rounded-xl border border-slate-300 py-3 text-center text-xl tracking-[.35em]" />
           </label>
-          <p v-if="sent && privateCase" class="rounded-lg bg-emerald-50 p-3 text-sm leading-relaxed">Al consultar por primera vez la apertura y sus pruebas, el sistema registrará el recibido y calculará tu plazo para responder. Recibir no significa aceptar los hechos.</p>
+          <p v-if="sent && privateCase" class="rounded-lg bg-emerald-50 p-3 text-sm leading-relaxed">Al consultar por primera vez la comunicación y sus soportes, el sistema registrará el recibido. Si es una apertura, calculará tu plazo para responder. Recibir no significa aceptar los hechos.</p>
           <p v-if="error" role="alert" class="text-sm text-red-700">{{ error }}</p>
           <button :disabled="busy" class="min-h-12 w-full rounded-xl bg-emerald-800 font-semibold text-white disabled:opacity-60">
             {{ busy ? 'Un momento…' : sent ? privateCase ? 'Ver mi expediente' : 'Ver mi recorrido' : 'Solicitar código por '+deliveryChannel }}

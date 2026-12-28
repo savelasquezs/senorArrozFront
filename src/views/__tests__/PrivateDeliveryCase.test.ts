@@ -6,6 +6,28 @@ const id = 'a8eb44ba-d6d2-4b98-821b-538c3d532438'
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 
 describe('Consulta privada', () => {
+  it('confirma la entrega de un llamado sin presentar plazos ni formulario disciplinario',async()=>{
+    history.replaceState(null,'','/mi-caso#d-'+id)
+    const doc={id:'aviso',kind:'warn',version:2,at:'2026-12-31T19:00:00Z'}
+    const record={employee:'Prueba',branch:'Sede',version:2,docs:[doc],facts:[],files:[],status:'approved',defenseDays:3,receiptFor:doc.id,guidance:'Use el celular en los descansos.'}
+    const request=vi.fn()
+      .mockResolvedValueOnce({ok:true,status:204})
+      .mockResolvedValueOnce({ok:true,status:200,json:async()=>({record,session:'test',serverTime:doc.at,expiresAt:'2026-12-31T19:20:00Z'})})
+      .mockResolvedValueOnce({ok:true,status:200,json:async()=>({...record,version:3,status:'closed',receiptFor:null,docs:[{...doc,deliveredAt:doc.at}]})})
+    vi.stubGlobal('fetch',request)
+    const view=mount(PrivateDeliveryCase)
+    await view.get('form').trigger('submit')
+    await flushPromises()
+    await view.get('input').setValue('123456')
+    await view.get('form').trigger('submit')
+    await flushPromises()
+    expect(request).toHaveBeenCalledTimes(3)
+    expect(view.text()).toContain('Recibido el')
+    expect(view.text()).toContain(record.guidance)
+    expect(view.text()).not.toMatch(/descargos|plazo|días hábiles/i)
+    expect(view.find('textarea').exists()).toBe(false)
+    view.unmount()
+  })
   it.each(['','/correo','/evidencia/1'])('registra una única entrega al mostrar la apertura %s y responde con la versión recibida',async suffix=>{
     history.replaceState(null,'','/mi-caso#d-'+id+suffix)
     const doc={id:'documento',kind:'approve',version:2,at:'2026-12-31T19:00:00Z'}

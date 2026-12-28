@@ -1,10 +1,17 @@
 <template>
   <section class="space-y-5 rounded-xl border border-slate-200 bg-white p-5">
     <header class="flex flex-wrap items-start justify-between gap-2">
-      <div><h1 class="text-xl font-bold">Mi expediente</h1><p>{{data.employee}} · {{data.branch}}</p></div>
+      <div><h1 class="text-xl font-bold">{{warning?'Llamado de atención escrito':'Mi expediente'}}</h1><p>{{data.employee}} · {{data.branch}}</p></div>
       <button @click="emit('close')">Cerrar consulta</button>
     </header>
-    <p v-if="data.status==='previous'" class="bg-amber-50 p-3">Esta comunicación tiene una versión posterior. Consulta el enlace más reciente o contacta a la sede.</p>
+    <div v-if="warning" class="space-y-1 rounded-lg bg-emerald-50 p-3">
+      <b>Qué debes corregir</b><p>{{data.guidance}}</p>
+      <p>Este llamado es una orientación sin sanción. Recibirlo no implica aceptar los hechos. Puedes pedir aclaraciones en la sede.</p>
+      <p v-if="warning.deliveredAt">Recibido el {{date(warning.deliveredAt)}} (Colombia).</p>
+      <p v-else-if="receiptError" role="alert">{{receiptError}} <button :disabled="busy" @click="confirmOpening">Reintentar verificación</button></p>
+      <p v-else-if="data.receiptFor" role="status">Verificando el llamado y sus soportes…</p>
+    </div>
+    <p v-else-if="data.status==='previous'" class="bg-amber-50 p-3">Esta comunicación tiene una versión posterior. Consulta el enlace más reciente o contacta a la sede.</p>
     <p v-else-if="data.status==='resolved'">La resolución de la impugnación está disponible en Documentos.</p>
     <p v-else-if="data.status==='amending'">Se prepara una nueva comunicación. Puedes consultar los documentos ya emitidos y comunicarte con la sede.</p>
     <p v-else-if="data.status==='closed'" class="rounded-lg bg-emerald-50 p-3">
@@ -61,7 +68,7 @@
       </label>
       <button class="bg-emerald-800 text-white" :disabled="busy||!text.trim()">{{busy?'Procesando…':appeal?'Enviar impugnación':verbal?'Solicitar diligencia':'Presentar descargos'}}</button>
     </form>
-    <p class="text-sm text-slate-600">Si necesitas una copia, asistencia o una diligencia presencial, puedes solicitarla en la administración de la sede.</p>
+    <p v-if="!warning" class="text-sm text-slate-600">Si necesitas una copia, asistencia o una diligencia presencial, puedes solicitarla en la administración de la sede.</p>
   </section>
 </template>
 <script setup lang="ts">
@@ -74,11 +81,12 @@ const emit=defineEmits<{close:[]}>()
 const data=ref(props.initial),busy=ref(false),error=ref(''),received=ref(false),verbal=ref(false),text=ref(''),picker=ref<HTMLInputElement>()
 const hasStay=computed(()=>data.value.facts.some(f=>f.stayContext))
 const appeal=computed(()=>['review','appealed','decided'].includes(data.value.status))
-const canRespond=computed(()=>['waiting','approved','review','appealed','decided'].includes(data.value.status))
+const warning=computed(()=>data.value.docs.find(d=>d.kind==='warn'))
+const canRespond=computed(()=>!warning.value&&['waiting','approved','review','appealed','decided'].includes(data.value.status))
 const opened=computed(()=>appeal.value?undefined:[...data.value.docs].reverse().find(doc=>doc.kind==='approve')?.deliveredAt)
 const receiptError=ref('')
 const limit=computed(()=>appeal.value?data.value.reviewUntil:data.value.deadline)
-const titles:Record<string,string>={approve:'Apertura',response:'Acuse de descargos',verbal:'Acta',requestVerbal:'Solicitud verbal',decide:'Decisión',appeal:'Acuse de impugnación',resolve:'Resolución',receipt:'Constancia',deadline:'Plazo'}
+const titles:Record<string,string>={warn:'Llamado escrito',approve:'Apertura',response:'Acuse de descargos',verbal:'Acta',requestVerbal:'Solicitud verbal',decide:'Decisión',appeal:'Acuse de impugnación',resolve:'Resolución',receipt:'Constancia',deadline:'Plazo'}
 const date=(s:string)=>new Date(s).toLocaleString('es-CO',{timeZone:'America/Bogota',dateStyle:'medium',timeStyle:'short'})
 const abort=new AbortController()
 function whenVisible(){
@@ -103,7 +111,7 @@ async function confirmOpening(){
     const response=await send('receipt',JSON.stringify({id:props.id,session:props.session,fileId}))
     data.value=await response.json()
   }catch{
-    receiptError.value='No pudimos confirmar el recibido y el plazo. Vuelve a intentarlo o avisa a la sede si falta algún soporte.'
+    receiptError.value=warning.value?'No pudimos confirmar el recibido. Avisa a la sede si falta algún soporte.':'No pudimos confirmar el recibido y el plazo. Vuelve a intentarlo o avisa a la sede si falta algún soporte.'
   }finally{busy.value=false}
 }
 async function send(path:string,body:FormData|string){

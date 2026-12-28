@@ -71,9 +71,10 @@
             <button class="break-all" @click="task(()=>download('files/'+file.id,file.name))">{{file.name}}</button>
             <button v-if="editable" @click="task(()=>remove(file.id))">Quitar</button>
           </div>
-          <label v-if="editable||record.state==='amending'" class="block text-sm">Hasta 5 archivos privados de 5 MiB por hecho.
-            <input class="mt-1 block w-full" type="file" multiple accept=".pdf,.png,.jpg,.jpeg" @change="upload($event,fact.id)" />
+          <label v-if="editable||record.state==='amending'" class="block text-sm">Hasta 5 archivos privados por hecho (150 MiB en total). MP4 o MOV hasta 100 MiB por video. PDF, JPG o PNG hasta 5 MiB.
+            <input class="mt-1 block w-full" type="file" multiple accept=".mp4,.mov,.pdf,.png,.jpg,.jpeg" @change="upload($event,fact.id)" />
           </label>
+          <p v-if="uploadFact===fact.id" class="break-all text-sm font-medium text-emerald-800" role="status">{{transfer}}</p>
         </div>
         <div class="min-w-0 space-y-3 md:border-l md:border-slate-200 md:pl-6">
           <h3 class="text-lg font-bold">Artículos {{editable?'para revisar':'seleccionados'}}</h3>
@@ -89,6 +90,9 @@
             <b>Art. {{code}} · pág. {{rule(code)?.page}}</b> {{rule(code)?.text}}
             <button v-if="editable" @click="fact.articles=fact.articles.filter(c=>c!==code);change()">Quitar</button>
           </div>
+          <p v-if="editable && (fact.articles.some(a=>phoneRules.includes(a))||/celular|teléfono/i.test(fact.story))" class="text-sm text-slate-700">
+            <b>Uso del celular</b> · El 124.3 exige uso personal ocasional sin afectar el servicio. El 124.16 exige reiteración y afectación. Verifica si lo usaba para trabajar y describe solo lo observado.
+          </p>
           <details v-if="editable"><summary>Buscar manualmente en el RIT</summary>
             <input v-model="search[fact.id]" class="my-2 w-full" type="search" placeholder="Palabra o numeral" />
             <div class="max-h-56 space-y-2 overflow-auto">
@@ -96,6 +100,38 @@
             </div>
           </details>
         </div>
+      </fieldset>
+      <fieldset v-if="editable" :disabled="busy||processing" class="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+        <h3 class="text-lg font-bold">Tipo de comunicación</h3>
+        <p v-if="!record.facts.some(f=>f.articles.length)" class="text-sm">Selecciona los artículos del RIT para contrastar los hechos con comunicaciones anteriores.</p>
+        <p v-else-if="previousError" class="text-sm text-amber-900">No se pudo consultar el historial. Verifícalo antes de emitir.</p>
+        <p v-else-if="!record.facts.every(f=>f.day)" class="text-sm">Indica la fecha de cada hecho para revisar comunicaciones anteriores.</p>
+        <template v-else-if="previous">
+          <p v-if="!related.length" class="text-sm">Sin coincidencias previas en esta sede. Comprueba si hubo comunicaciones por conductas similares.</p>
+          <div v-else class="rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
+            <b>Comunicaciones para revisar</b>
+            <p v-for="(p,i) in related" :key="i">{{p.warning?'Llamado escrito':'Sanción'}} · Art. {{p.articles.join(', ')}} · Hecho del {{p.day.split('-').reverse().join('/')}} · Entrega {{date(p.deliveredAt)}}</p>
+            <p>Confirma que la entrega fue anterior y la conducta similar. La repetición requiere valoración individual.</p>
+          </div>
+        </template>
+        <p v-else class="text-sm" role="status">Consultando comunicaciones anteriores…</p>
+        <div class="flex flex-wrap gap-2">
+          <button v-for="choice in choices" :key="choice.kind" type="button" :aria-pressed="record.draftKind===choice.kind" :class="{primary:record.draftKind===choice.kind}" @click="selectKind(choice.kind)">{{choice.title}}</button>
+        </div>
+        <template v-if="record.draftKind==='warn'">
+          <p class="text-sm">Orientación correctiva sin sanción ni descargos. Se cierra al confirmar la entrega.</p>
+          <p v-if="!canWarn" class="text-sm text-amber-900">Selecciona en cada hecho un numeral del artículo 124 que contemple el llamado escrito. Revisa si hay numerales incompatibles.</p>
+          <label class="block font-semibold">Qué debe corregir
+            <textarea class="mt-1 w-full font-normal" v-model="record.guidance" maxlength="600" rows="2" @input="change()" />
+          </label>
+        </template>
+        <p v-else-if="record.draftKind==='approve'" class="text-sm">Se comunicarán los hechos y pruebas para que el trabajador pueda presentar descargos antes de una decisión.</p>
+        <p v-else-if="canWarn" class="text-sm">La escala contempla llamado escrito para la primera vez. Revisa la gravedad y si hubo comunicaciones previas antes de elegir.</p>
+        <p v-else class="text-sm">Revisa la escala del artículo 124 para cada hecho. Si se va a valorar una sanción, corresponde el trámite formal.</p>
+        <details class="text-sm"><summary>Criterios del RIT · Arts. 122 y 124</summary>
+          <p>Valora gravedad, perjuicio y repetición. Tres faltas leves en 30 días o dos graves en 90 días pueden justificar una calificación distinta. Tras tres llamados escritos se puede iniciar el trámite formal. Ninguna medida es automática.</p>
+          <p>Se comparan los numerales en esta sede durante los dos años anteriores al hecho. Para uso del celular también se contrastan los artículos 117.12, 124.3 y 124.16. Revisa también otras comunicaciones, su vigencia y si hubo continuidad.</p>
+        </details>
       </fieldset>
       <div v-if="!processing" class="flex flex-wrap items-center gap-2">
         <template v-if="editable">
@@ -107,7 +143,7 @@
           <button class="primary" :disabled="busy||saving" @click="save">Guardar borrador</button>
         </template>
       </div>
-      <DisciplinaryProcedure v-if="record.version" :item="record" :signer="context.signer" :disabled="busy||dirty||saving"
+      <DisciplinaryProcedure v-if="record.version" :item="record" :signer="context.signer" :disabled="busy||dirty||saving" :can-warn="canWarn"
         @pending="processing=$event" @update="record=$event" @download="(path,name)=>task(()=>download(path,name))" />
       <details><summary>Historial</summary><p v-for="event in record.history" :key="event.version">{{date(event.at)}} · {{events[event.kind]||event.kind}} · Usuario {{event.actor}} {{event.text}}</p></details>
     </template>
@@ -116,12 +152,12 @@
 <script setup lang="ts">
 import DeliveryStaySummary from '@/components/delivery/DeliveryStaySummary.vue'
 import DisciplinaryProcedure from '@/components/users/DisciplinaryProcedure.vue'
-import {ref,watch} from 'vue'
+import {computed,ref,watch} from 'vue'
 import {useRoute} from 'vue-router'
 import {useBranchContextStore} from '@/store/branchContext'
 import {newFact,useDisciplinaryDraft} from '@/composables/useDisciplinaryDraft'
 import {discipline as api,disciplinaryLabels as labels,root,type Context,type Fact,type RecordData} from '@/services/MainAPI/discipline'
-const {record,dirty,busy,saving,error,editable,answers,thinking,contextHint,task,change,flush,start,edit,attachIncident,suggest,upload,remove,download}=useDisciplinaryDraft()
+const {record,dirty,busy,saving,error,transfer,uploadFact,previous,previousError,editable,answers,thinking,contextHint,task,change,flush,start,edit,attachIncident,suggest,upload,remove,download}=useDisciplinaryDraft()
 const route=useRoute(),branch=useBranchContextStore()
 const example:Fact={id:'example',day:null,story:'Se reportó una llegada tarde de 18 minutos. Está pendiente verificar si había autorización para cambiar el turno.',articles:[]}
 const processing=ref(false),context=ref<Context>(),rows=ref<RecordData[]>([]),page=ref(1),more=ref(false),person=ref(0),state=ref(''),incident=ref<number>(),search=ref<Record<string,string>>({})
@@ -132,9 +168,27 @@ function nextAction(row:RecordData){
   if(row.dueAt && Date.parse(row.dueAt)<=Date.now())return row.state==='waiting'?'Valorar descargos':'Revisar impugnación'
   return labels[row.state]
 }
-const events:Record<string,string>={notice:'Aviso privado solicitado',revoke:'Acceso retirado',created:'Creación',edited:'Edición',correctTerm:'Corrección de plazo antes de entregar',uploaded:'Anexo',removed:'Soporte retirado',approve:'Apertura aprobada',deliver:'Entrega',amend:'Nuevo traslado',verbal:'Acta',response:'Descargos',responseFile:'Prueba recibida',requestVerbal:'Diligencia solicitada',deadline:'Plazo',decide:'Decisión',appeal:'Impugnación',resolve:'Resolución',archive:'Archivo',close:'Cierre'}
+const events:Record<string,string>={warn:'Llamado escrito emitido',notice:'Aviso privado solicitado',revoke:'Acceso retirado',created:'Creación',edited:'Edición',correctTerm:'Corrección de plazo antes de entregar',uploaded:'Anexo',removed:'Soporte retirado',approve:'Apertura aprobada',deliver:'Entrega',amend:'Nuevo traslado',verbal:'Acta',response:'Descargos',responseFile:'Prueba recibida',requestVerbal:'Diligencia solicitada',deadline:'Plazo',decide:'Decisión',appeal:'Impugnación',resolve:'Resolución',archive:'Archivo',close:'Cierre'}
 const date=(value:string)=>new Date(value).toLocaleString('es-CO',{timeZone:'America/Bogota'})
 function rule(code:string){return context.value?.rules.find(r=>r.code===code)}
+const choices=[{kind:'warn',title:'Llamado de atención escrito'},{kind:'approve',title:'Apertura de proceso disciplinario'}] as const
+const canWarn=computed(()=>!!record.value?.facts.every(f=>f.articles.some(a=>rule(a)?.writtenFirst) &&
+  f.articles.every(a=>!a.startsWith('124.')||rule(a)?.writtenFirst)))
+function selectKind(kind:'warn'|'approve'){
+  const item=record.value!
+  if(item.draftKind===kind)return
+  item.draftKind=kind
+  if(kind==='warn' && !item.guidance && item.facts.length===1 && item.facts[0].articles.includes('124.3'))
+    item.guidance='Reserve el uso personal del celular para los descansos y mantenga la atención en sus tareas. Si necesita atender una urgencia, avise a la persona encargada.'
+  change()
+}
+const phoneRules=['117.12','124.3','124.16']
+const related=computed(()=>previous.value?.filter(p=>record.value?.facts.some(f=>{
+  if(!f.day || !p.articles.some(a=>f.articles.includes(a)||phoneRules.includes(a)&&f.articles.some(b=>phoneRules.includes(b))))return false
+  const end=new Date(p.day+'T00:00:00Z')
+  end.setUTCFullYear(end.getUTCFullYear()+2)
+  return p.day<=f.day && f.day<end.toISOString().slice(0,10) && Date.parse(p.deliveredAt)<=Date.parse(f.day+'T23:59:59.999-05:00')
+}))??[])
 function filterRules(f:Fact){
   const q=search.value[f.id]?.toLowerCase().trim()||''
   return context.value?.rules.filter(r=>r.code.includes(q)||r.text.toLowerCase().includes(q))
