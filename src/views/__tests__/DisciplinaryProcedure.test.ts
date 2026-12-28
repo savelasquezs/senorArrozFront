@@ -2,8 +2,33 @@ import {mount,flushPromises} from '@vue/test-utils'
 import {afterEach,it,expect,vi} from 'vitest'
 import Procedure from '@/components/users/DisciplinaryProcedure.vue'
 import {discipline,type RecordData} from '@/services/MainAPI/discipline'
-const item={id:'demo',state:'approved',facts:[],version:2} as unknown as RecordData
+const item={draftKind:'approve',id:'demo',state:'approved',facts:[],version:2} as unknown as RecordData
 afterEach(()=>vi.restoreAllMocks())
+
+it('exige elegir la comunicación y confirma el llamado sin imponer un plazo',async()=>{
+  const draft={...item,state:'draft',draftKind:null,defenseDays:3,publications:[],facts:[
+    {id:'1',day:'2026-12-01',story:'Uso ocasional',articles:['124.3'],incidentId:1}
+  ]}
+  vi.spyOn(discipline,'get').mockResolvedValue({enabled:false,notices:[]})
+  const post=vi.spyOn(discipline,'post').mockResolvedValue(draft)
+  const view=mount(Procedure,{props:{item:draft,signer:true,disabled:false,canWarn:true}})
+  expect(view.text()).not.toContain('borrador de apertura')
+  await view.setProps({item:{...draft,draftKind:'warn',guidance:'Guarde el celular.'}})
+  expect(view.text()).toContain('borrador de llamado')
+  expect(view.text()).not.toContain('Descargos')
+  await view.get('select').setValue('warn')
+  await flushPromises()
+  expect(view.find('input[type=date]').exists()).toBe(false)
+  await view.get('input[type=checkbox]').setValue(true)
+  await view.get('button.primary').trigger('click')
+  expect(post.mock.calls[0]?.[1]).toMatchObject({action:'warn',confirmed:true,until:null})
+  await view.setProps({item:{...item,publications:[{kind:'warn',id:'w',text:'Oriente',version:1,at:'2026-12-10T19:30:00Z'}]}})
+  await view.get('select').setValue('deliver')
+  expect(view.text()).not.toContain('traslado')
+  expect(view.text()).not.toContain('Descargos')
+  expect(view.findAll('input[type=datetime-local]')).toHaveLength(1)
+  view.unmount()
+})
 it.each(['approve','deadline'])('permite indicar vacaciones al guardar %s sin inventar una hora de entrega',async action=>{
   const record={...item,defenseDays:3,state:action==='approve'?'draft':'waiting',publications:action==='approve'?[]:[
     {id:'doc',kind:'approve',at:'2026-12-31T19:00:00Z',deliveredAt:'2026-12-31T19:03:00Z',version:2,text:''}

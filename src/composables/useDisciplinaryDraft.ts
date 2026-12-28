@@ -2,15 +2,35 @@ import {ref,onBeforeUnmount,watch,computed} from 'vue'
 import {onBeforeRouteLeave} from 'vue-router'
 import {useBranchContextStore} from '@/store/branchContext'
 import {validateLeaveFile} from '@/types/employeeLeave'
-import {discipline as api,root,saveBlob,type Fact,type RecordData,type Assessment,type Source} from '@/services/MainAPI/discipline'
+import {discipline as api,root,saveBlob,type Fact,type RecordData,type Assessment,type Source,type PriorCommunication} from '@/services/MainAPI/discipline'
 
+export function validateEvidence(file:File){
+  if(!/\.(mp4|mov)$/i.test(file.name)){
+    if(!/\.(pdf|jpe?g|png)$/i.test(file.name))throw new Error('Usa MP4, MOV, PDF, JPG o PNG.')
+    return validateLeaveFile(file)
+  }
+  const expected=/\.mov$/i.test(file.name)?'video/quicktime':'video/mp4'
+  if(!file.size||file.size>100*1024*1024||!['','application/octet-stream',expected].includes(file.type))
+    throw new Error('Selecciona un video MP4 o MOV válido de hasta 100 MiB.')
+}
 export function newFact():Fact{return {id:crypto.randomUUID(),day:null,story:'',articles:[]}}
 export function useDisciplinaryDraft(){
   const record=ref<RecordData>(),dirty=ref(false),busy=ref(false),error=ref(''),saving=ref(false)
   const answers=ref<Record<string,Assessment>>({}),thinking=ref(''),contextHint=ref('')
+  const transfer=ref(''),uploadFact=ref(''),previous=ref<PriorCommunication[]>(),previousError=ref(false)
   const branch=useBranchContextStore()
-  let timer:number|undefined,seq=0,inflight:Promise<boolean>|undefined
   const editable=computed(()=>record.value?.state==='draft')
+  watch(()=>editable.value && record.value?.version && record.value.facts.some(f=>f.articles.length) ? record.value.id : '',async(id,_,cleanup)=>{
+    previous.value=undefined;previousError.value=false
+    if(!id)return
+    const abort=new AbortController()
+    cleanup(()=>abort.abort())
+    try{
+      const result=await api.get<PriorCommunication[]>(root+'/'+id+'/precedents',{signal:abort.signal})
+      if(!abort.signal.aborted)previous.value=result
+    }catch{if(!abort.signal.aborted)previousError.value=true}
+  })
+  let timer:number|undefined,seq=0,inflight:Promise<boolean>|undefined
   const message=(e:unknown)=>e instanceof Error?e.message:'Intenta de nuevo.'
   function change(fact?:Fact){
     if(!editable.value)return
@@ -25,7 +45,7 @@ export function useDisciplinaryDraft(){
       const item=record.value, rev=seq
       saving.value=true
       try{
-        const saved=await api.put<RecordData>(root+'/'+item.id,{userId:item.userId,branchId:item.branchId,version:item.version,facts:JSON.parse(JSON.stringify(item.facts))})
+        const saved=await api.put<RecordData>(root+'/'+item.id,{userId:item.userId,branchId:item.branchId,version:item.version,draftKind:item.draftKind,guidance:item.draftKind==='warn'?item.guidance:null,facts:JSON.parse(JSON.stringify(item.facts))})
         if(item!==record.value)return false
         if(saved.facts.some(f=>f.incidentId && !item.facts.find(local=>local.id===f.id)?.observation))
           window.dispatchEvent(new Event('delivery-review-saved'))
@@ -95,14 +115,26 @@ export function useDisciplinaryDraft(){
     const input=event.target as HTMLInputElement
     const files=Array.from(input.files??[]);input.value=''
     void task(async()=>{
-      files.forEach(validateLeaveFile)
+      if(!files.length)return
+      const current=record.value!.files.filter(f=>f.factId===factId)
+      if(current.length+files.length>5)throw new Error('Puedes adjuntar hasta 5 archivos por hecho.')
+      files.forEach(validateEvidence)
+      if([...current,...files].reduce((size,f)=>size+f.size,0)>150*1024*1024)
+        throw new Error('Los soportes de este hecho superarían los 150 MiB.')
       if(!record.value?.version&&!dirty.value)change()
       if(!await flush())return
       for(const file of files){
         const item=record.value!
         const body=new FormData()
         body.set('file',file);body.set('version',String(item.version));body.set('factId',factId)
-        record.value=await api.post<RecordData>(root+'/'+item.id+'/files',body,{headers:{'Content-Type':undefined},timeout:60000})
+        uploadFact.value=factId;transfer.value='Subiendo '+file.name+'…'
+        try{
+          record.value=await api.post<RecordData>(root+'/'+item.id+'/files',body,{headers:{'Content-Type':undefined},timeout:300000,
+            onUploadProgress:({loaded,total})=>{
+              if(!total||!uploadFact.value)return
+              transfer.value=loaded>=total?'Verificando y guardando el soporte…':'Subiendo '+file.name+' · '+Math.floor(loaded*100/total)+' %'
+            }})
+        }finally{uploadFact.value=transfer.value=''}
       }
     })
   }
@@ -113,12 +145,12 @@ export function useDisciplinaryDraft(){
   }
   async function download(path:string,name:string){
     if(!await flush())return
-    saveBlob(await api.get<Blob>(root+'/'+record.value!.id+'/'+path,{responseType:'blob',timeout:60000}),name)
+    saveBlob(await api.get<Blob>(root+'/'+record.value!.id+'/'+path,{responseType:'blob',timeout:300000}),name)
   }
   watch(()=>dirty.value||busy.value,v=>branch.markDirty('discipline',v))
   const guard=(event:BeforeUnloadEvent)=>{if(dirty.value||busy.value){event.preventDefault();event.returnValue=''}}
   window.addEventListener('beforeunload',guard)
   onBeforeRouteLeave(()=>!busy.value&&flush())
   onBeforeUnmount(()=>{window.clearTimeout(timer);window.removeEventListener('beforeunload',guard);branch.markDirty('discipline',false)})
-  return {record,dirty,busy,saving,error,editable,answers,thinking,contextHint,task,change,flush,start,edit,attachIncident,suggest,upload,remove,download}
+  return {record,dirty,busy,saving,error,transfer,uploadFact,previous,previousError,editable,answers,thinking,contextHint,task,change,flush,start,edit,attachIncident,suggest,upload,remove,download}
 }
