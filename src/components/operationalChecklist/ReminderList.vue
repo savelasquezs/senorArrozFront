@@ -1,6 +1,6 @@
 <template>
   <ul class="space-y-1.5" aria-label="Recordatorios">
-    <li v-for="item in items" :key="item.reminder.id" class="task-row group flex items-start gap-2 rounded-xl border px-3 py-2.5"
+    <li v-for="{ item, contacts, manualUrl } in rows" :key="item.reminder.id" class="task-row group flex items-start gap-2 rounded-xl border px-3 py-2.5"
       :class="item.isChecked ? 'border-transparent bg-emerald-50/60' : 'border-transparent hover:border-slate-100 hover:bg-slate-50'">
       <label class="flex min-w-0 flex-1 cursor-pointer items-start gap-3 py-1">
         <span class="relative mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center">
@@ -16,15 +16,39 @@
           </span>
         </span>
       </label>
-      <BaseTooltip :label="`Ayuda: ${item.reminder.title}`" :text="item.reminder.description + (item.reminder.condition ? '\n\n' + item.reminder.condition : '')" />
+      <BaseTooltip :interactive="!!(contacts.length || manualUrl)" :label="`Ayuda: ${item.reminder.title}`"
+        :text="item.reminder.description + (item.reminder.condition ? '\n\n' + item.reminder.condition : '')">
+        <template v-if="contacts.length || manualUrl" #actions>
+          <div class="mt-3 flex flex-col gap-1.5 border-t border-slate-700 pt-2">
+            <template v-for="contact in contacts" :key="contact.id">
+              <a v-if="contact.url" :href="contact.url" target="_blank" rel="noopener noreferrer"
+                :aria-label="`Abrir WhatsApp de ${contact.name}`"
+                class="flex min-h-9 items-center gap-2 rounded-lg bg-emerald-700 px-3 py-2 font-semibold text-white hover:bg-emerald-600 focus-visible:outline-2">
+                <ChatBubbleLeftEllipsisIcon class="size-4 shrink-0" aria-hidden="true" />
+                <span class="break-words">{{ contact.name }}</span>
+              </a>
+              <span v-else class="text-slate-300">{{ contact.name }} · Sin teléfono válido</span>
+            </template>
+            <a v-if="manualUrl" :href="manualUrl" target="_blank" rel="noopener noreferrer"
+              class="self-start rounded py-1 text-slate-200 underline underline-offset-2 hover:text-white">Ver procedimiento</a>
+          </div>
+        </template>
+      </BaseTooltip>
     </li>
   </ul>
 </template>
 <script setup lang="ts">
-import { CheckIcon } from '@heroicons/vue/24/outline'
+import { computed } from 'vue'
+import { ChatBubbleLeftEllipsisIcon, CheckIcon } from '@heroicons/vue/24/outline'
 import BaseTooltip from '@/components/ui/BaseTooltip.vue'
+import { supplierWhatsAppUrl } from '@/utils/phoneInput'
 import type { ChecklistItem } from '@/types/operationalChecklist'
-withDefaults(defineProps<{ items: ChecklistItem[]; busyIds: number[]; disabled?: boolean }>(), { disabled: false })
+const props = withDefaults(defineProps<{ items: ChecklistItem[]; busyIds: number[]; disabled?: boolean }>(), { disabled: false })
+const rows = computed(() => props.items.map(item => ({
+  item,
+  contacts: (item.reminder.suppliers ?? []).map(supplier => ({ ...supplier, url: supplierWhatsAppUrl(supplier.phone) })),
+  manualUrl: item.reminder.manualPath?.startsWith('/operacion/') ? `https://manual.senorarroz.com${item.reminder.manualPath}` : undefined,
+})))
 const emit = defineEmits<{ check: [id: number, checked: boolean] }>()
 </script>
 <style scoped>
