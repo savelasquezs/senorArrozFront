@@ -35,6 +35,12 @@ function pendingId<T>(response: OperationResponse<T>): number | null {
   return null
 }
 
+export function whatsAppPollDelay(attempt: number, realtime = false): number {
+  if (attempt === 0) return realtime ? 1600 : 850
+  if (attempt === 1) return 650
+  return Math.min(600 * attempt, 3000)
+}
+
 export async function resolveWhatsAppOperation<T>(
   start: () => Promise<OperationResponse<T>>,
   poll: (operationId: number) => Promise<OperationResponse<T>>,
@@ -47,7 +53,7 @@ export async function resolveWhatsAppOperation<T>(
     if (Date.now() >= deadline) {
       throw new Error(`El envío ${id} sigue pendiente. Revisa el chat antes de enviar otra vez.`)
     }
-    await new Promise(resolve => setTimeout(resolve, Math.min(1000 + polls++ * 250, 3000)))
+    await new Promise(resolve => setTimeout(resolve, whatsAppPollDelay(polls++)))
     response = await poll(id)
   }
   return response as ApiResponse<T>

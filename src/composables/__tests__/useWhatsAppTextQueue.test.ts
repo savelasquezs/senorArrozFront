@@ -11,11 +11,11 @@ const accepted = (operationId: number) => ({ data: { operationId, pending: true 
 let scope: EffectScope
 const owner = ref('tenant-1:cashier-7')
 
-function mount(messages = ref<WhatsAppMessage[]>([]), recovery = false) {
+function mount(messages = ref<WhatsAppMessage[]>([]), recovery = false, connected = false) {
   scope = effectScope()
   const confirmed = vi.fn()
   const queue = scope.run(() => useWhatsAppTextQueue(owner, () => messages.value, confirmed, undefined,
-    recovery ? () => ({ scope: 'session', revision: 2, lineId: 42 }) : undefined))!
+    recovery ? () => ({ scope: 'session', revision: 2, lineId: 42 }) : undefined, undefined, undefined, ref(connected)))!
   return { ...queue, messages, confirmed }
 }
 
@@ -31,6 +31,32 @@ afterEach(() => {
 })
 
 describe('WhatsApp text queue', () => {
+  it('skips the status request when SignalR confirms the outgoing message', async () => {
+    api.startQueuedText.mockResolvedValueOnce(accepted(21))
+    const queue = mount(undefined, true, true)
+    queue.enqueue({ conversationId: 11, text: 'Hola' })
+    await vi.advanceTimersByTimeAsync(1400)
+    queue.messages.value = [{ clientRequestId: queue.entries.value[0]!.requestId } as WhatsAppMessage]
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(queue.entries.value).toEqual([])
+    expect(api.getQueuedText).not.toHaveBeenCalled()
+    expect(api.startQueuedText).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([[true, 1600], [false, 850]] as const)('checks a missing confirmation without resending, connected=%s', async (connected, delay) => {
+    api.startQueuedText.mockResolvedValueOnce(accepted(21))
+    api.getQueuedText.mockResolvedValueOnce(accepted(21)).mockResolvedValueOnce({
+      data: { conversationId: 11, whatsAppMessageId: 'wamid.local' },
+    })
+    const queue = mount(undefined, true, connected)
+    queue.enqueue({ conversationId: 11, text: 'Hola' })
+    await vi.advanceTimersByTimeAsync(delay)
+    expect(api.getQueuedText).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(650)
+    expect(queue.confirmed).toHaveBeenCalledTimes(1)
+    expect(api.startQueuedText).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps the prepared quick reply origin when retrying a failed send', async () => {
     const quickReplyOrigin = { preparedQuickReplyId: 6, quickReplyMessageId: 71 }
     sessionStorage.setItem(`whatsapp:text-queue:${owner.value}`, JSON.stringify([{
