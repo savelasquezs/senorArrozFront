@@ -410,7 +410,7 @@
 							:paid-in-store-cash-amount="order.paidInStoreCashAmount ?? null"
 							:max-paid-in-store-amount="paidInStoreCap"
 							:editable="permissions.canEditPayments(order)"
-							:disabled="savingPaidInStore"
+							:disabled="paidInStoreMutationPending"
 							density="compact"
 							extra-class="mb-3"
 							:helper-text="hasOrderDelivery(order) ? 'El saldo restante se cobra en la entrega.' : 'Efectivo registrado en caja.'"
@@ -657,6 +657,7 @@
 				variant="primary"
 				class="bg-red-600 hover:bg-red-700"
 				:loading="removePaidInStoreDetailLoading"
+				:disabled="paidInStoreMutationPending"
 				@click="confirmRemovePaidInStoreDetail"
 			>
 				Quitar
@@ -692,6 +693,7 @@
 			<BaseButton
 				variant="primary"
 				:loading="editPaidInStoreDetailLoading"
+				:disabled="paidInStoreMutationPending"
 				@click="confirmEditPaidInStoreDetail"
 			>
 				Guardar
@@ -834,6 +836,7 @@ const removePaidInStoreDetailLoading = ref(false);
 const showEditPaidInStoreDetailDialog = ref(false);
 const editPaidInStoreDetailAmount = ref(0);
 const editPaidInStoreDetailLoading = ref(false);
+const paidInStoreMutationPending = computed(() => savingPaidInStore.value || removePaidInStoreDetailLoading.value || editPaidInStoreDetailLoading.value);
 const showKitchenScheduleConfirm = ref(false);
 const showPrepareNowConfirm = ref(false);
 const showUncancelConfirm = ref(false);
@@ -1439,10 +1442,12 @@ const paidInStoreDisplayAmountDetail = computed(() => {
 const maxEditPaidInStoreDetailAmount = computed(() => paidInStoreCap.value);
 
 function openRemovePaidInStoreDetail() {
+	if (paidInStoreMutationPending.value) return;
 	showRemovePaidInStoreDetailDialog.value = true;
 }
 
 function openEditPaidInStoreDetail() {
+	if (paidInStoreMutationPending.value) return;
 	const o = order.value;
 	if (!o) return;
 	const cap = paidInStoreCap.value;
@@ -1456,7 +1461,7 @@ function openEditPaidInStoreDetail() {
 }
 
 async function confirmRemovePaidInStoreDetail() {
-	if (!order.value) return;
+	if (paidInStoreMutationPending.value || !order.value) return;
 	removePaidInStoreDetailLoading.value = true;
 	try {
 		const updated = await orderApi.setPaidInStoreCash(order.value.id, false, undefined, order.value);
@@ -1486,6 +1491,7 @@ async function confirmRemovePaidInStoreDetail() {
 }
 
 async function confirmEditPaidInStoreDetail() {
+	if (paidInStoreMutationPending.value) return;
 	const o = order.value;
 	if (!o) return;
 	const amount = Number(editPaidInStoreDetailAmount.value);
@@ -1873,7 +1879,7 @@ const handlePaymentUpdated = (updates: Partial<OrderDetailView>) => {
 };
 
 const onPaidInStoreChange = async (checked: boolean) => {
-	if (!order.value || order.value.paidInStoreCash === checked) return;
+	if (paidInStoreMutationPending.value || !order.value || order.value.paidInStoreCash === checked) return;
 	savingPaidInStore.value = true;
 	try {
 		const updated = await orderApi.setPaidInStoreCash(order.value.id, checked, undefined, order.value);
