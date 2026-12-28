@@ -12,6 +12,7 @@
         <h2 class="font-semibold text-gray-900">Notificaciones</h2>
         <button type="button" class="text-sm text-gray-600 underline" @click="open = false">Cerrar</button>
       </header>
+      <p v-if="alerts.unavailable" role="alert" class="px-4 py-2 text-sm text-amber-800">No se pudieron actualizar los avisos de Faltas.</p>
       <ul v-if="count" class="max-h-[60vh] divide-y overflow-auto text-sm">
         <li v-for="request in assistance.incoming" :key="request.id">
           <button type="button" class="w-full bg-emerald-50 px-4 py-3 text-left hover:bg-emerald-100" @click="openRequest(request.id)">
@@ -19,15 +20,34 @@
             <span class="block text-gray-700">Despacha {{ request.receiverDispatches ? request.receiverName : request.sourceName }}</span>
           </button>
         </li>
+        <li v-for="item in alerts.items" :key="item.caseId + item.eventKey">
+          <button type="button" class="block w-full px-4 py-3 text-left hover:bg-emerald-50" @click="open = false; alerts.show(item)">
+            <strong class="block text-emerald-900">{{ alerts.labels[item.kind] }}</strong>
+            {{ item.employee }} · {{ alerts.format(item) }}
+          </button>
+        </li>
+        <li v-if="alerts.total > alerts.items.length" class="px-4 py-2 text-gray-600">Se muestran {{ alerts.items.length }} de {{ alerts.total }} avisos de Faltas.</li>
         <li v-for="notice in notices" :key="notice.title">
           <button type="button" class="w-full px-4 py-3 text-left hover:bg-gray-50" @click="openNotice(notice)">
             {{ notice.title }} <span v-if="notice.count > 1" class="ml-1 font-semibold">{{ notice.count }}</span>
           </button>
         </li>
       </ul>
-      <p v-else class="px-4 py-6 text-sm text-gray-500">Estás al día.</p>
+      <p v-else-if="!alerts.unavailable" class="px-4 py-6 text-sm text-gray-500">Estás al día.</p>
     </section>
   </div>
+
+  <BaseDialog :model-value="!!alerts.selected" :title="alerts.selected ? alerts.labels[alerts.selected.kind] : ''"
+    @update:model-value="value => { if (!value) alerts.close() }">
+    <template v-if="alerts.selected">
+      <h3 class="font-semibold">{{ alerts.selected.employee }}</h3>
+      <p class="text-sm text-gray-600">{{ alerts.format(alerts.selected) }} · Hora de Colombia</p>
+      <p v-if="alerts.body" class="my-4 whitespace-pre-wrap break-words">{{ alerts.body }}</p>
+      <p v-else-if="!alerts.error" role="status">Cargando…</p>
+      <p v-if="alerts.error" role="alert" class="my-3 text-red-700">{{ alerts.error }}</p>
+      <RouterLink class="font-semibold text-emerald-800 underline" :to="{path:'/faltas',query:{caseId:alerts.selected.caseId,branch:branchId}}" @click="alerts.close">Abrir expediente</RouterLink>
+    </template>
+  </BaseDialog>
 
   <BaseDialog :model-value="!!requestInModal" title="Solicitud de ayuda en WhatsApp" size="sm" z-class="z-[110]" :dismissible="!assistance.busy" :close-on-backdrop="false"
     @update:model-value="value => { if (!value) closeRequest() }">
@@ -46,7 +66,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useDisciplineAccess } from '@/services/MainAPI/discipline'
+import { useDisciplinaryAlerts } from '@/composables/useDisciplinaryAlerts'
+import { reactive, computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter, type RouteLocationRaw } from 'vue-router'
 import { BellIcon } from '@heroicons/vue/24/outline'
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -72,6 +94,9 @@ const office = computed(() => admin.value || auth.isCashier)
 const personal = computed(() => !!auth.user && !isTerminalAccount(auth.user))
 const branchId = computed(() => auth.isSuperadmin ? branches.selectedBranchId : auth.branchId)
 const scope = computed(() => auth.user?.id ? `${auth.user.id}:${branchId.value ?? 0}` : '')
+const access = useDisciplineAccess()
+const alerts = reactive(useDisciplinaryAlerts(computed(() =>
+  access.staff && personal.value && admin.value && branchId.value ? scope.value : '')))
 const open = ref(false), modalId = ref<number | null>(null)
 const declined = ref<number[]>([]), read = ref<string[]>([])
 const requestInModal = computed(() => assistance.incoming.find(entry => entry.id === modalId.value))
@@ -121,7 +146,7 @@ const notices = computed(() => {
     items.push({ title: 'Novedades de mis permisos', count: leaves.summary.unread, to: '/permisos' })
   return items.filter(item => item.count > 0)
 })
-const count = computed(() => assistance.incoming.length + notices.value.reduce((sum, item) => sum + item.count, 0))
+const count = computed(() => alerts.total + assistance.incoming.length + notices.value.reduce((sum, item) => sum + item.count, 0))
 
 function readStorage<T>(key: string): T[] {
   try { return JSON.parse(localStorage.getItem(key) || '[]') as T[] }
@@ -194,6 +219,7 @@ function toggleBell() {
   if (open.value) {
     currentTime.value = Date.now()
     refreshAssistance()
+    void alerts.refresh()
     void refreshCounts()
   }
 }
@@ -208,7 +234,7 @@ onMounted(() => {
     if (document.visibilityState !== 'visible') return
     currentTime.value = Date.now()
     if (office.value) void assistance.refresh()
-    if (document.hasFocus()) void refreshCounts()
+    if (document.hasFocus()) { void refreshCounts(); void alerts.refresh() }
   }, 20_000)
 })
 onUnmounted(() => {

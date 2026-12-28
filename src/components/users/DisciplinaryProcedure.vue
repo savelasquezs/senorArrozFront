@@ -15,7 +15,11 @@
       <small>Vista previa sin aprobar ni enviar.</small>
     </div>
     <div v-for="doc in item.publications" :key="doc.id" class="flex flex-wrap items-center gap-2">
-      <button @click="emit('download','documents/'+doc.id,doc.kind+'.pdf')">{{names[doc.kind]}} · v{{doc.version}}</button>
+      <details v-if="['response','requestVerbal','appeal'].includes(doc.kind)" class="w-full rounded-lg bg-slate-50 p-3">
+        <summary>{{doc.kind==='response'?'Leer descargos':names[doc.kind]}} · {{date(doc.at)}}</summary>
+        <p class="mt-2 whitespace-pre-wrap break-words">{{doc.text || names[doc.kind]}}</p>
+      </details>
+      <button @click="emit('download','documents/'+doc.id,doc.kind+'.pdf')">{{names[doc.kind]}} · v{{doc.version}} (PDF)</button>
       <small>{{date(doc.at)}} {{doc.deliveredAt?' · Entregado '+date(doc.deliveredAt):''}}</small>
       <small v-if="doc.vacationUntil">Vacaciones hasta el {{doc.vacationUntil.split('-').reverse().join('/')}}</small>
       <button v-if="doc.delivery || doc.closedAt" @click="emit('download','documents/'+doc.id+'?original=true',doc.kind+'-original.pdf')">Ver original</button>
