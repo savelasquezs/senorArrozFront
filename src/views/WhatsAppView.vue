@@ -1594,6 +1594,7 @@ const textQueue = useWhatsAppTextQueue(
   },
   computed(() => isOnline.value && isPageVisible.value && whatsappStore.enabled && !loadingStatus.value && !statusLoadError.value),
   sessionKey,
+  computed(() => connectionState.value === 'connected'),
 )
 const queuedTextEnabled = computed(() => {
   const lineId = selectedConversation.value?.branchLineId
@@ -1936,15 +1937,17 @@ async function changeAttention(action: WhatsAppAttentionAction, confirmedVersion
       selectedConversation.value = refreshed
     if (leavingAttention) return
     const took = action === 'take' || action === 'takeover'
-    activeInbox.value = took ? 'mine' : action === 'transfer' ? 'team' : 'free'
+    const destination = took ? 'mine' : action === 'transfer' ? 'team' : 'free'
+    const tabWillReload = !quickContactFilter.value && activeInbox.value !== destination
+    activeInbox.value = destination
     if (took) {
       contextPanelCollapsed.value = false
       await nextTick()
       if (action === 'takeover' && selectedConversation.value?.id === conversationId && canSend.value
         && (document.activeElement === initialFocus || document.activeElement === document.body)) focusComposerInput()
     }
-    await reloadConversations()
-    await refreshAiDiagnostics()
+    if (!tabWillReload) void reloadConversations()
+    void refreshAiDiagnostics()
   } catch (error: any) {
     if (!viewActive || scope !== sessionKey.value) return
     if (selectedConversation.value?.id === conversationId) {
@@ -2468,6 +2471,7 @@ async function removeInboxLabel(label: WhatsAppInboxLabel) {
 }
 
 async function refreshInboxTotals(signal?: AbortSignal) {
+  inboxTotalsRefresh.cancel()
   const request = ++countRequest
   const scope = sessionKey.value, branchId = getInboxBranch(), unrouted = unroutedOnly.value
   const result = await whatsappApi.getInboxSummary(branchId, unrouted, signal)
@@ -2583,6 +2587,7 @@ async function resetTakenLabels() {
 let conversationsGeneration = 0, conversationSelection = 0
 async function readConversations(context: RefreshContext) {
   if (!viewActive || !whatsappStore.enabled) return
+  inboxLabelsRefresh.cancel()
   const generation = ++conversationsGeneration
   const requestedSearch = searchTerm.value
   const requestedContactFilter = quickContactFilter.value
@@ -2700,7 +2705,7 @@ async function selectConversation(conversation: WhatsAppConversation, focusInput
   if (!viewActive) return
   mobilePane.value = 'chat'
   const selection = ++conversationSelection
-  mobilePane.value = 'chat'
+  const hadUnread = conversation.unreadCount > 0
   whatsappStore.activateConversation(conversation.id)
   selectedConversation.value = conversation
   selectionRoute.cancel()
@@ -2721,7 +2726,7 @@ async function selectConversation(conversation: WhatsAppConversation, focusInput
     if (viewActive && selection === conversationSelection && canSend.value) focusComposerInput()
   }
   await messages
-  inboxTotalsRefresh.schedule()
+  if (hadUnread) inboxTotalsRefresh.schedule()
   if (selection === conversationSelection) await scrollToBottom()
 }
 

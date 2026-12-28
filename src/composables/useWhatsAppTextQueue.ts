@@ -1,6 +1,6 @@
 import { onScopeDispose, shallowRef, watch, watchEffect, type Ref } from 'vue'
 import { whatsappApi } from '@/services/MainAPI/whatsappApi'
-import { formatWhatsAppOperationError } from '@/helpers/whatsappOperation'
+import { formatWhatsAppOperationError, whatsAppPollDelay } from '@/helpers/whatsappOperation'
 import { generatePosCreationKey } from '@/utils/posCreationKey'
 import { fileDigest, forgetMedia, loadMedia, mediaKind, purgeMedia, recoveryWindow, storeMedia } from '@/helpers/whatsappPendingMedia'
 import type { WhatsAppRecovery, WhatsAppMessage, WhatsAppPreparedQuickReplyOrigin } from '@/types/whatsapp'
@@ -36,7 +36,7 @@ export function useWhatsAppTextQueue(owner: Ref<string>, messages: (id: number) 
   confirmed: (message: WhatsAppMessage) => void,
   onSuggestionRepliesSent?: (conversationId: number, replies: NonNullable<TextIntent['suggestionReplies']>) => void,
   context?: (id: number) => Pick<WhatsAppRecovery, 'scope' | 'lineId' | 'revision'> | undefined,
-  ready?: Readonly<Ref<boolean>>, legacyOwner?: Readonly<Ref<string>>) {
+  ready?: Readonly<Ref<boolean>>, legacyOwner?: Readonly<Ref<string>>, realtimeConnected?: Readonly<Ref<boolean>>) {
   const files = new Map<string, File>()
   const preparing = new Map<string, Promise<void>>()
   const verifying = new Set<string>()
@@ -111,7 +111,7 @@ export function useWhatsAppTextQueue(owner: Ref<string>, messages: (id: number) 
     const next = { ...item, operationId, state: 'pending' as const, error: undefined, missing: false }
     update(item.requestId, next)
     if (expired(item)) expire(next)
-    else poll(next, attempt ? 2000 : 700, attempt)
+    else poll(next, whatsAppPollDelay(attempt, realtimeConnected?.value), attempt)
     void drain(item.conversationId)
   }
 

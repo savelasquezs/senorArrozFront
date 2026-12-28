@@ -935,6 +935,18 @@ describe('M38-F04 view + real Pinia store integration', () => {
     expect(wrapper.find('.wa-bubble .wa-ai-message-marker').exists()).toBe(false)
   })
 
+  it('refreshes counters on selection only when the chat had unread messages', async () => {
+    m.rows = [conversation(), { ...conversation(2), unreadCount: 1 }]
+    const { vm } = mountView()
+    await flushPromises()
+    await vm.selectConversation(useWhatsAppStore().conversations[0]!)
+    await vi.advanceTimersByTimeAsync(400)
+    expect(m.api.getInboxSummary).toHaveBeenCalledTimes(1)
+    await vm.selectConversation(useWhatsAppStore().conversations[1]!)
+    await vi.advanceTimersByTimeAsync(400)
+    expect(m.api.getInboxSummary).toHaveBeenCalledTimes(2)
+  })
+
   it('keeps the full team counts visible when filtering the paginated list by a label', async () => {
     const { wrapper } = mountView(true)
     await flushPromises()
@@ -1248,8 +1260,14 @@ describe('M38-F04 view + real Pinia store integration', () => {
     await input.trigger('dblclick')
     expect(m.api.changeAttention).toHaveBeenCalledExactlyOnceWith(1, 'take', 3, undefined, undefined)
     m.rows = [{ ...free, assignedUserId: 7, attentionMode: 'human', attentionRevision: 4 }]
+    m.api.getConversations.mockClear()
+    m.api.getInboxSummary.mockClear()
+    m.handlers.get('WhatsAppAttentionChanged')?.({ conversation: m.rows[0] })
     result.resolve(reply(m.rows[0]!))
     await flushPromises()
+    await vi.advanceTimersByTimeAsync(400)
+    expect(m.api.getConversations).toHaveBeenCalledTimes(1)
+    expect(m.api.getInboxSummary).toHaveBeenCalledTimes(1)
     expect(m.route.query.inbox).toBe('mine')
     expect(wrapper.get<HTMLTextAreaElement>('textarea[placeholder="Escribe un mensaje"]').element.readOnly).toBe(false)
   })
