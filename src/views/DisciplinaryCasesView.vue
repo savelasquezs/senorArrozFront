@@ -63,6 +63,7 @@
           </div>
           <DeliveryStaySummary v-if="fact.stayContext" :context="fact.stayContext" with-map />
           <div v-if="fact.incidentId" class="text-sm">{{fact.observation}}
+            <router-link v-if="record.version" class="mx-2 font-semibold text-emerald-800 underline" :to="{path:'/delivery-incidents',query:{incident:fact.incidentId}}">Ver incidente #{{fact.incidentId}}</router-link>
             <button v-if="record.version" @click="task(()=>download('sources/'+fact.incidentId,'seguimiento.json'))">Ver datos GPS #{{fact.incidentId}}</button>
           </div>
           <h3 class="font-semibold">Soportes</h3>
@@ -119,7 +120,7 @@ import {ref,watch} from 'vue'
 import {useRoute} from 'vue-router'
 import {useBranchContextStore} from '@/store/branchContext'
 import {newFact,useDisciplinaryDraft} from '@/composables/useDisciplinaryDraft'
-import {discipline as api,root,type Context,type Fact,type RecordData} from '@/services/MainAPI/discipline'
+import {discipline as api,disciplinaryLabels as labels,root,type Context,type Fact,type RecordData} from '@/services/MainAPI/discipline'
 const {record,dirty,busy,saving,error,editable,answers,thinking,contextHint,task,change,flush,start,edit,attachIncident,suggest,upload,remove,download}=useDisciplinaryDraft()
 const route=useRoute(),branch=useBranchContextStore()
 const example:Fact={id:'example',day:null,story:'Se reportó una llegada tarde de 18 minutos. Está pendiente verificar si había autorización para cambiar el turno.',articles:[]}
@@ -131,7 +132,6 @@ function nextAction(row:RecordData){
   if(row.dueAt && Date.parse(row.dueAt)<=Date.now())return row.state==='waiting'?'Valorar descargos':'Revisar impugnación'
   return labels[row.state]
 }
-const labels:Record<string,string>={draft:'Borrador privado',amending:'Añadir pruebas',approved:'Por entregar',waiting:'Descargos',decided:'Comunicar decisión',review:'Impugnación abierta',appealed:'Resolver impugnación',resolved:'Comunicar resolución',closed:'Cerrado'}
 const events:Record<string,string>={notice:'Aviso privado solicitado',revoke:'Acceso retirado',created:'Creación',edited:'Edición',correctTerm:'Corrección de plazo antes de entregar',uploaded:'Anexo',removed:'Soporte retirado',approve:'Apertura aprobada',deliver:'Entrega',amend:'Nuevo traslado',verbal:'Acta',response:'Descargos',responseFile:'Prueba recibida',requestVerbal:'Diligencia solicitada',deadline:'Plazo',decide:'Decisión',appeal:'Impugnación',resolve:'Resolución',archive:'Archivo',close:'Cierre'}
 const date=(value:string)=>new Date(value).toLocaleString('es-CO',{timeZone:'America/Bogota'})
 function rule(code:string){return context.value?.rules.find(r=>r.code===code)}
@@ -160,7 +160,8 @@ function load(){
     if(!await flush())return
     context.value=undefined;record.value=undefined;rows.value=[];person.value=0;page.value=1
     context.value=await api.get<Context>(root+'/context',{params:{branchId:branch.selectedBranchId||Number(route.query.branch)||undefined}})
-    if(route.query.incident)await attachIncident(Number(route.query.incident),s=>choose(s.userId))
+    if(typeof route.query.caseId==='string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(route.query.caseId))await edit(route.query.caseId)
+    else if(route.query.incident)await attachIncident(Number(route.query.incident),s=>choose(s.userId))
     else if(route.query.employee)choose(Number(route.query.employee))
     else await list()
   })

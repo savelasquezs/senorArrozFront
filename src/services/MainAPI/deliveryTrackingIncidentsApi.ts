@@ -38,7 +38,12 @@ export interface DeliveryTrackingIncidentFilterOptions {
   typesByDeliveryman: Array<{ deliverymanId: number; incidentType: DeliveryTrackingIncidentType }>
 }
 
-export interface DeliveryTrackingIncidentListItem {
+interface DisciplinaryLink {
+  disciplinaryCaseId?: string | null
+  disciplinaryState?: string | null
+}
+
+export interface DeliveryTrackingIncidentListItem extends DisciplinaryLink {
   id: number
   incidentType: DeliveryTrackingIncidentType
   branchId: number
@@ -114,7 +119,7 @@ export interface DeliveryStayReview {
   assessment: string
 }
 
-export interface DeliveryTrackingIncidentDetail {
+export interface DeliveryTrackingIncidentDetail extends DisciplinaryLink {
   stayContext?: DeliveryStayReview | null
   id: number
   incidentType: DeliveryTrackingIncidentType
@@ -163,7 +168,7 @@ export interface DeliveryTrackingIncidentFilters {
   branchId?: number
   deliverymanId?: number
   incidentType?: DeliveryTrackingIncidentType
-  reviewStatus?: DeliveryIncidentReviewStatus
+  reviewStatus?: DeliveryIncidentReviewStatus | 'with_case'
   from?: string
   to?: string
   page?: number

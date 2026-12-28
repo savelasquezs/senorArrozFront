@@ -47,6 +47,7 @@
           Estado
           <select v-model="reviewStatus" class="mt-1.5 w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100">
             <option value="">Todos</option>
+            <option v-if="disciplineAccess.staff" value="with_case">Con expediente</option>
             <option v-for="option in reviewStatusOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
           </select>
         </label>
@@ -105,7 +106,12 @@
                   <p>{{ stateLabel('Internet', incident.internetAvailable) }}</p>
                   <p v-if="incident.incidentType === 'stay'">Precisión {{ formatMeters(incident.averageAccuracyMeters) }}</p>
                 </td>
-                <td class="px-4 py-3"><BaseBadge :variant="reviewVariant(incident.reviewStatus)" size="sm">{{ reviewStatusLabel(incident.reviewStatus) }}</BaseBadge></td>
+                <td class="px-4 py-3">
+                  <router-link v-if="incident.disciplinaryCaseId && disciplineAccess.staff" :to="caseRoute(incident)" class="text-sm font-semibold text-emerald-800 hover:underline">
+                    {{ caseLabel(incident) }}
+                  </router-link>
+                  <BaseBadge v-else :variant="reviewVariant(incident.reviewStatus)" size="sm">{{ reviewStatusLabel(incident.reviewStatus) }}</BaseBadge>
+                </td>
                 <td class="px-4 py-3 text-right"><BaseButton size="sm" variant="outline" @click="openDetail(incident.id)">Revisar</BaseButton></td>
               </tr>
             </tbody>
@@ -116,7 +122,8 @@
           <button v-for="incident in items" :key="incident.id" type="button" class="w-full p-4 text-left hover:bg-gray-50" @click="openDetail(incident.id)">
             <div class="flex items-start justify-between gap-3">
               <div><p class="font-semibold text-gray-900">{{ incident.deliverymanName }}</p><p class="text-xs text-gray-500">{{ formatDateTime(incident.startedAt) }} · {{ formatDuration(incident.durationSeconds) }}</p></div>
-              <BaseBadge :variant="reviewVariant(incident.reviewStatus)" size="sm">{{ reviewStatusLabel(incident.reviewStatus) }}</BaseBadge>
+              <BaseBadge v-if="incident.disciplinaryCaseId" variant="info" size="sm">{{ caseLabel(incident) }}</BaseBadge>
+              <BaseBadge v-else :variant="reviewVariant(incident.reviewStatus)" size="sm">{{ reviewStatusLabel(incident.reviewStatus) }}</BaseBadge>
             </div>
             <p class="mt-2 text-sm text-gray-700">{{ incidentTypeLabel(incident.incidentType) }}<span v-if="incident.incidentType === 'stay'"> · {{ classificationLabel(incident.automaticClassification) }}</span></p>
             <p v-if="incident.interruptionCause" class="mt-1 text-xs text-amber-700">{{ interruptionCauseLabel(incident.interruptionCause) }} · {{ interruptionCertaintyLabel(incident.interruptionCertainty) }}</p>
@@ -140,7 +147,8 @@
             <BaseBadge variant="warning">{{ incidentTypeLabel(detail.incidentType) }}</BaseBadge>
             <BaseBadge v-if="detail.incidentType === 'stay'" variant="info">{{ classificationLabel(detail.automaticClassification) }}</BaseBadge>
             <span v-if="dispatchLabel" class="text-xs font-medium text-slate-600">{{ dispatchLabel }}</span>
-            <BaseBadge :variant="reviewVariant(reviewForm.reviewStatus)">{{ reviewStatusLabel(reviewForm.reviewStatus) }}</BaseBadge>
+            <BaseBadge v-if="detail.disciplinaryCaseId" variant="info">{{ caseLabel(detail) }}</BaseBadge>
+            <BaseBadge v-else :variant="reviewVariant(reviewForm.reviewStatus)">{{ reviewStatusLabel(reviewForm.reviewStatus) }}</BaseBadge>
           </div>
         </div>
 
@@ -241,11 +249,11 @@
 
         <section class="rounded-2xl border border-gray-200 bg-gray-50 p-4 sm:p-5">
           <h3 class="text-base font-semibold text-gray-900">Decisión administrativa</h3>
-          <p class="mt-1 text-xs text-gray-500">La clasificación automática se conserva; esta sección registra la conclusión humana.</p>
+          <p class="mt-1 text-xs text-gray-500">{{ detail.disciplinaryCaseId ? 'La revisión del seguimiento se guarda por separado. Los descargos y la decisión se registran en el expediente.' : 'La clasificación automática se conserva al guardar la revisión.' }}</p>
           <div class="mt-4 grid gap-4 sm:grid-cols-2">
             <label class="text-sm font-medium text-gray-700">Estado de revisión
               <select v-model="reviewForm.reviewStatus" class="mt-1 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm">
-                <option v-for="option in reviewStatusOptions.filter(o => !disciplineAccess.enabled || o.value !== 'referred_to_disciplinary_process' || detail?.reviewStatus === o.value)" :key="option.value" :value="option.value">{{ option.label }}</option>
+                <option v-for="option in reviewStatusOptions.filter(o => !disciplineAccess.enabled || o.value !== 'referred_to_disciplinary_process' || detail?.reviewStatus === o.value)" :key="option.value" :value="option.value">{{ detail.disciplinaryCaseId && option.value === 'pending' ? 'En expediente' : option.label }}</option>
               </select>
             </label>
             <label v-if="detail.incidentType === 'stay'" class="text-sm font-medium text-gray-700">Clasificación final
@@ -262,8 +270,8 @@
             <textarea v-model="reviewForm.adminNotes" maxlength="2000" rows="3" class="mt-1 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm" placeholder="Contexto y hechos considerados para la decisión." />
           </label>
           <div class="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <p class="text-xs text-gray-500">{{ detail.reviewedAt ? `Última revisión: ${formatDateTime(detail.reviewedAt)} por ${detail.reviewedByUserName || 'usuario administrativo'}` : 'Aún no ha sido revisado.' }}</p>
-            <router-link v-if="disciplineAccess.staff && detail.reviewStatus !== 'referred_to_disciplinary_process'" class="font-semibold text-emerald-800" :to="{path:'/faltas',query:{incident:detail.id,branch:detail.branchId}}">Preparar expediente</router-link>
+            <p class="text-xs text-gray-500">{{ detail.reviewedAt ? `Última revisión: ${formatDateTime(detail.reviewedAt)} por ${detail.reviewedByUserName || 'usuario administrativo'}` : detail.disciplinaryCaseId ? 'Incidente vinculado al expediente.' : 'Aún no ha sido revisado.' }}</p>
+            <router-link v-if="disciplineAccess.staff && (detail.disciplinaryCaseId || (!detail.evidenceRetracted && detail.reviewStatus !== 'referred_to_disciplinary_process'))" class="font-semibold text-emerald-800" :to="caseRoute(detail)">{{ detail.disciplinaryCaseId ? 'Abrir expediente' : 'Preparar expediente' }}</router-link>
             <BaseButton :loading="saving" @click="saveReview">Guardar revisión</BaseButton>
           </div>
         </section>
@@ -348,7 +356,16 @@ const Fact = defineComponent({
   ]),
 })
 
-import { useDisciplineAccess } from '@/services/MainAPI/discipline'
+import { useRoute } from 'vue-router'
+import { disciplinaryLabels, useDisciplineAccess } from '@/services/MainAPI/discipline'
+const route = useRoute()
+function caseLabel(item: Pick<DeliveryTrackingIncidentDetail, 'disciplinaryState'>) {
+  return 'Expediente · ' + (disciplinaryLabels[item.disciplinaryState ?? ''] ?? 'Vinculado')
+}
+function caseRoute(item: Pick<DeliveryTrackingIncidentDetail, 'disciplinaryCaseId' | 'id' | 'branchId'>) {
+  const query = item.disciplinaryCaseId ? { caseId: item.disciplinaryCaseId } : { incident: item.id }
+  return { path: '/faltas', query: { ...query, branch: item.branchId } }
+}
 const disciplineAccess = useDisciplineAccess()
 const authStore = useAuthStore()
 const toast = useToast()
@@ -365,7 +382,7 @@ const incidentType = ref<DeliveryTrackingIncidentType | ''>('')
 const filterOptions = ref<DeliveryTrackingIncidentFilterOptions>({ deliverymen: [], typesByDeliveryman: [] })
 const filterOptionsLoading = ref(false)
 const filterOptionsError = ref('')
-const reviewStatus = ref<DeliveryIncidentReviewStatus | ''>('pending')
+const reviewStatus = ref<DeliveryIncidentReviewStatus | 'with_case' | ''>(route.query.incident ? 'with_case' : 'pending')
 const toDate = ref(defaultBusinessCalendar.todayYmd())
 const fromDate = ref(defaultBusinessCalendar.formatYmd(defaultBusinessCalendar.addZonedDays(Date.now(), -6)))
 const detailOpen = ref(false)
@@ -763,7 +780,10 @@ async function saveReview() {
     const saved = response.data
     const itemIndex = items.value.findIndex(item => item.id === saved.id)
     if (itemIndex >= 0) {
-      if (reviewStatus.value && saved.reviewStatus !== reviewStatus.value) {
+      const matches = reviewStatus.value === 'with_case'
+        ? Boolean(saved.disciplinaryCaseId)
+        : !reviewStatus.value || (saved.reviewStatus === reviewStatus.value && !(reviewStatus.value === 'pending' && saved.disciplinaryCaseId))
+      if (!matches) {
         items.value.splice(itemIndex, 1)
         totalCount.value = Math.max(0, totalCount.value - 1)
       } else {
@@ -812,6 +832,8 @@ function orderStatusLabel(value: string | null) { return ({ OnTheWay: 'En camino
 
 
 onMounted(async () => {
+  const incidentId = Number(route.query.incident)
+  if (Number.isSafeInteger(incidentId) && incidentId > 0) void openDetail(incidentId)
   await Promise.all([
     loadBranches().catch((error: any) => toast.error('No se pudieron cargar las sucursales', error.message)),
     loadFilterOptions(),

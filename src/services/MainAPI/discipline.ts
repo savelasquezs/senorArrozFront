@@ -22,6 +22,7 @@ export type PortalRecord = Pick<RecordData,'employee'|'branch'|'version'|'closur
 }
 export type Assessment = {mode:string;message?:string;items:{code:string;reason:string;question:string}[]}
 export type Source = {existing?:string; userId:number;branchId:number;day:string;story:string;context:string;stayContext?:DeliveryStayReview}
+export const disciplinaryLabels:Record<string,string>={draft:'Borrador privado',amending:'Añadir pruebas',approved:'Por entregar',waiting:'Descargos',decided:'Comunicar decisión',review:'Impugnación abierta',appealed:'Resolver impugnación',resolved:'Comunicar resolución',closed:'Cerrado'}
 export const root='/disciplinary-cases'
 export const discipline=new BaseApi()
 export const useDisciplineAccess=defineStore('discipline-access',()=>{
