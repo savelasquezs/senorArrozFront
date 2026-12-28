@@ -1,19 +1,81 @@
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
-import {flushPromises,mount} from '@vue/test-utils'
+import {flushPromises,mount,RouterLinkStub} from '@vue/test-utils'
 import {createPinia,setActivePinia} from 'pinia'
 import {discipline as api,root} from '@/services/MainAPI/discipline'
 import Cases from '@/views/DisciplinaryCasesView.vue'
 
-const route=vi.hoisted(()=>({query:{employee:'2' as string|undefined,incident:undefined as string|undefined},fullPath:'/faltas'}))
+const route=vi.hoisted(()=>({query:{caseId:undefined as string|undefined,employee:'2' as string|undefined,incident:undefined as string|undefined},fullPath:'/faltas'}))
 vi.mock('vue-router',()=>({useRoute:()=>route,onBeforeRouteLeave:vi.fn()}))
 vi.mock('@/store/branchContext',()=>({useBranchContextStore:()=>({revision:0,selectedBranchId:1,markDirty:vi.fn()})}))
 beforeEach(()=>{
+  route.query.caseId=undefined
   route.query.employee='2'
   route.query.incident=undefined
   setActivePinia(createPinia())
   vi.spyOn(api,'get').mockResolvedValue({branchId:1,people:[{id:2,name:'Persona de prueba'}],rules:[{code:'117.1',text:'Puntualidad',page:27}]})
 })
 afterEach(()=>vi.restoreAllMocks())
+
+it('guarda el vínculo y permite volver a la misma incidencia desde el expediente',async()=>{
+  route.query.incident='71'
+  const source={day:'2026-12-01',story:'Permanencia',userId:2,branchId:1,context:''}
+  const context={branchId:1,people:[{id:2,name:'Persona de prueba'}],rules:[]}
+  vi.mocked(api.get).mockResolvedValueOnce(context).mockResolvedValueOnce(source)
+  const event=vi.fn()
+  window.addEventListener('delivery-review-saved',event)
+  const put=vi.spyOn(api,'put').mockImplementation(async(url,data)=>({...data,id:url.split('/').pop(),state:'draft',version:1,history:[],files:[]}))
+  const options={global:{stubs:{RouterLink:RouterLinkStub}}}
+  const view=mount(Cases,options)
+  await flushPromises()
+  await view.findAll('button').find(b=>b.text()==='Guardar borrador')!.trigger('click')
+  await flushPromises()
+  expect(put).toHaveBeenCalledTimes(1)
+  expect(put.mock.calls[0]?.[1]).toMatchObject({userId:2,branchId:1,facts:[{incidentId:71}]})
+  expect(event).toHaveBeenCalledTimes(1)
+  expect(view.getComponent(RouterLinkStub).props('to')).toEqual({path:'/delivery-incidents',query:{incident:71}})
+  view.unmount()
+  window.removeEventListener('delivery-review-saved',event)
+  const saved=await put.mock.results[0]!.value
+  route.query.incident=undefined
+  route.query.caseId=saved.id
+  vi.mocked(api.get).mockResolvedValueOnce(context).mockResolvedValueOnce(saved)
+  const reopened=mount(Cases,options)
+  await flushPromises()
+  expect(api.get).toHaveBeenLastCalledWith(root+'/'+saved.id)
+  expect(reopened.text()).toContain('Ver incidente #71')
+  expect(put).toHaveBeenCalledTimes(1)
+  reopened.unmount()
+})
+
+it('abre la incidencia desde el expediente y ofrece continuar sin crear otra apertura',async()=>{
+  const {default:Tracking}=await import('@/views/DeliveryTrackingIncidentsView.vue')
+  const {deliveryTrackingIncidentsApi:tracking}=await import('@/services/MainAPI/deliveryTrackingIncidentsApi')
+  const {useDisciplineAccess}=await import('@/services/MainAPI/discipline')
+  route.query.incident='71'
+  const item={id:71,branchId:1,deliverymanId:2,deliverymanName:'Persona de prueba',incidentType:'stay',
+    reviewStatus:'pending',durationSeconds:1200,startedAt:'2026-12-01T18:00:00Z',endedAt:'2026-12-01T18:20:00Z',
+    disciplinaryCaseId:crypto.randomUUID(),disciplinaryState:'draft',locations:[],deviceEvents:[],
+    stayContext:{orders:[],startedAt:'2026-12-01T18:00:00Z',endedAt:'2026-12-01T18:20:00Z'}}
+  vi.spyOn(tracking,'getFilterOptions').mockResolvedValue({data:{deliverymen:[],typesByDeliveryman:[]}} as any)
+  vi.spyOn(tracking,'getAll').mockResolvedValue({data:{items:[item],totalCount:1}} as any)
+  vi.spyOn(tracking,'getById').mockResolvedValue({data:item} as any)
+  const view=mount(Tracking,{global:{stubs:{RouterLink:RouterLinkStub,DeliveryStaySummary:true,
+    BaseDialog:{props:['modelValue'],template:'<div v-if="modelValue"><slot /></div>'},
+    BaseYmdDateRangePicker:true,DeliveryIncidentEvidenceMap:true,DeliveryRoutePlayback:true}}})
+  await flushPromises()
+  useDisciplineAccess().staff=true
+  await flushPromises()
+  expect(tracking.getById).toHaveBeenCalledWith(71,expect.anything())
+  expect(tracking.getAll).toHaveBeenCalledWith(expect.objectContaining({reviewStatus:'with_case'}),expect.anything())
+  expect(view.text()).toContain('Expediente · Borrador privado')
+  expect(view.text()).not.toContain('Preparar expediente')
+  expect(useDisciplineAccess().staff).toBe(true)
+  expect(view.text()).toContain('Incidente vinculado al expediente.')
+  expect(view.text()).toContain('Abrir expediente')
+  const open=view.findAllComponents(RouterLinkStub).find(link=>link.text()==='Abrir expediente')
+  expect(open?.props('to')).toEqual({path:'/faltas',query:{caseId:item.disciplinaryCaseId,branch:1}})
+  view.unmount()
+})
 
 it('vincula la revisión a la incidencia sin enviar horarios del cliente ni marcar artículos',async()=>{
   route.query.incident='71'

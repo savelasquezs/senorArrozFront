@@ -27,6 +27,8 @@ export function useDisciplinaryDraft(){
       try{
         const saved=await api.put<RecordData>(root+'/'+item.id,{userId:item.userId,branchId:item.branchId,version:item.version,facts:JSON.parse(JSON.stringify(item.facts))})
         if(item!==record.value)return false
+        if(saved.facts.some(f=>f.incidentId && !item.facts.find(local=>local.id===f.id)?.observation))
+          window.dispatchEvent(new Event('delivery-review-saved'))
         item.version=saved.version;item.history=saved.history
         if(rev===seq){
           for(const fact of item.facts){
