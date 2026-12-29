@@ -360,6 +360,7 @@
                     <time :datetime="messageDates[messageIndex]">{{ messageDateLabel(messageDates[messageIndex]!, message.timestamp) }}</time>
                   </div>
                 <div
+                  v-message-visible="message"
                   :data-message-id="message.id"
                   class="wa-message-row flex"
                   :class="[message.direction === 'outbound' ? 'justify-end' : 'justify-start', { 'wa-forward-row': selectingForward, 'wa-forward-selected': forwardSelection.has(message.id) }]"
@@ -458,11 +459,12 @@
                           </a>
                         </div>
                       </template>
+                      <span v-if="mediaPending(message)" class="block text-xs opacity-80">Cargando adjunto…</span>
                       <component :is="voiceMessageUrl(message) ? WhatsAppVoiceMessage : 'p'"
                         :key="voiceMessageUrl(message)" :src="voiceMessageUrl(message)" class="wa-message-copy">
                         <span v-if="message.hiddenSource" class="italic opacity-80">{{ message.hiddenSource === 'pos' ? 'Mensaje oculto en el POS' : 'Mensaje eliminado desde WhatsApp Business' }}</span>
                         <span v-else-if="visibleMessageText(message)" class="whitespace-pre-wrap">{{ message.textBody }}</span>
-                        <span v-else-if="message.type !== 'text' && !message.mediaUrl && !message.location && !message.contacts?.length" class="opacity-80">{{ mediaFallbackLabel(message) }}</span>
+                        <span v-else-if="message.type !== 'text' && !message.mediaUrl && !message.location && !message.contacts?.length && !mediaPending(message)" class="opacity-80">{{ mediaFallbackLabel(message) }}</span>
                         <span class="wa-message-meta">
                           <span v-if="message.source === 'businessApp'">Celular ·</span><span v-if="message.isHistorical">Historial ·</span>
                           <span v-if="message.editedAt && !message.hiddenSource">Editado ·</span>
@@ -1115,7 +1117,7 @@ import type { WhatsAppCommercialDraft } from '@/types/whatsapp'
 import { addressAdditionalInfoLimit, findWhatsAppAddressComplement, findWhatsAppCustomerAddress, mergeWhatsAppAddressComplement, type WhatsAppCustomerAddressPrefill } from '@/helpers/whatsappAddressComplement'
 import { whatsAppSuggestionText } from '@/helpers/whatsappSuggestionText'
 
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type ObjectDirective } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   ChevronRightIcon,
@@ -1271,6 +1273,7 @@ async function linkBankReceipt(messageId: number) {
 
 const { confirmDialog } = useDialog(whatsappTheme)
 const {
+  connection: whatsappConnection,
   connectionState,
   error: signalRError,
   on: onSignalR,
@@ -1352,11 +1355,41 @@ const getInboxBranch = () => selectedBranchId.value || undefined
 const canResetTaken = computed(() => authStore.isSuperadmin
   ? !!selectedBranchId.value !== unroutedOnly.value
   : !!authStore.user?.branchId && !unroutedOnly.value)
-let countRequest = 0
+let totalsRequest: { key: string; promise: Promise<void>; dirty: boolean } | undefined
 const advisors = ref<{ id: number; name: string }[]>([])
 const transferTarget = ref(0), confirmingTakeover = ref(false)
 const confirmingClose = ref(false), finishingAttention = ref(false)
 const clockNow = ref(Date.now())
+const visibleInbound = new Set<HTMLElement>()
+const reported = new Set<number>()
+function reportVisibleMessages() {
+  if (!isPageVisible.value || connectionState.value !== 'connected' || !whatsappConnection?.value) return
+  for (const element of visibleInbound) {
+    const id = Number(element.dataset.messageId)
+    if (!id || reported.has(id)) continue
+    reported.add(id)
+    void whatsappConnection.value.send('MessageVisible', id).catch(() => reported.delete(id))
+  }
+}
+const visibility = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    const element = entry.target as HTMLElement
+    if (entry.isIntersecting) visibleInbound.add(element)
+    else visibleInbound.delete(element)
+  }
+  reportVisibleMessages()
+})
+const vMessageVisible: ObjectDirective<HTMLElement, WhatsAppMessage> = {
+  mounted(element, { value: message }) {
+    if (message.direction === 'inbound' && !message.isHistorical && !message.hiddenSource && message.createdAt
+      && Date.now() - parseUtcDate(message.createdAt).getTime() < 86_400_000) visibility?.observe(element)
+  },
+  unmounted(element) {
+    visibility?.unobserve(element)
+    visibleInbound.delete(element)
+  },
+}
+watch([isPageVisible, connectionState], reportVisibleMessages)
 const windowTimer = window.setInterval(() => { clockNow.value = Date.now() }, 30_000)
 const search = ref('')
 const searchTerm = computed(() => search.value.trim())
@@ -1841,6 +1874,12 @@ const inboxSections = computed(() => buildWhatsAppInboxSections(
   authStore.isSuperadmin,
 ))
 function attentionLabel(conversation: WhatsAppConversation) {
+  if (conversation.needsHumanResponse && !conversation.assignedUserId && conversation.lastCustomerMessageAt
+    && conversation.attentionMode !== 'closed' && conversation.attentionMode !== 'ai'
+    && !conversation.labels?.includes('supplier') && conversation.operationalContact?.kind !== 'supplier') {
+    const minutes = Math.floor((clockNow.value - parseUtcDate(conversation.lastCustomerMessageAt).getTime()) / 60_000)
+    if (minutes >= 1 && minutes < 1440) return `Sin tomar · ${minutes} min`
+  }
   if (conversation.attentionMode === 'human') {
     if (!conversation.assignedUserId) return 'Sin responsable'
     return conversation.assignedUserName ? `Atendido por: ${conversation.assignedUserName}` : 'Atendido'
@@ -2470,13 +2509,24 @@ async function removeInboxLabel(label: WhatsAppInboxLabel) {
   }
 }
 
-async function refreshInboxTotals(signal?: AbortSignal) {
-  inboxTotalsRefresh.cancel()
-  const request = ++countRequest
+function refreshInboxTotals() {
   const scope = sessionKey.value, branchId = getInboxBranch(), unrouted = unroutedOnly.value
-  const result = await whatsappApi.getInboxSummary(branchId, unrouted, signal)
-  if (viewActive && !signal?.aborted && request === countRequest && scope === sessionKey.value
-    && branchId === getInboxBranch() && unrouted === unroutedOnly.value) inboxCounts.value = result.data ?? null
+  const key = JSON.stringify([scope, branchId, unrouted])
+  if (totalsRequest?.key === key) {
+    totalsRequest.dirty = true
+    return totalsRequest.promise
+  }
+  inboxTotalsRefresh.cancel()
+  const promise = whatsappApi.getInboxSummary(branchId, unrouted).then(result => {
+    if (viewActive && totalsRequest?.promise === promise && scope === sessionKey.value
+      && branchId === getInboxBranch() && unrouted === unroutedOnly.value) inboxCounts.value = result.data ?? null
+  }).finally(() => {
+    if (totalsRequest?.promise !== promise) return
+    if (totalsRequest.dirty && viewActive) inboxTotalsRefresh.schedule()
+    totalsRequest = undefined
+  })
+  totalsRequest = { key, promise, dirty: false }
+  return promise
 }
 
 const inboxTotalsRefresh = useDebouncedCallback(() => {
@@ -2871,7 +2921,7 @@ function conversationMatchesCurrentFilters(conversation: WhatsAppConversation, l
 async function handleRealtimeMessage(payload: WhatsAppRealtimeMessagePayload) {
   if (!payload?.conversation?.id || !payload?.message?.id) return
   if (payload.message.isUpdate) {
-    whatsappStore.applyRealtimeMessage(payload)
+    whatsappStore.applyRealtimeMessage(payload, selectedConversation.value?.id)
     if (replyTarget.value?.id === payload.message.id) {
       if (payload.message.hiddenSource) replyTarget.value = null
       else if (payload.message.editedAt) replyTarget.value = payload.message
@@ -4034,6 +4084,12 @@ function voiceMessageUrl(message: WhatsAppMessage) {
   return message.type === 'audio' && !message.hiddenSource ? message.mediaUrl || undefined : undefined
 }
 
+function mediaPending(message: WhatsAppMessage) {
+  return message.mediaId && !message.mediaUrl && !message.hiddenSource && !message.isHistorical
+    && (message.direction === 'inbound' || message.source === 'businessApp')
+    && clockNow.value - parseUtcDate(message.createdAt).getTime() < 180_000
+}
+
 function mediaFallbackLabel(message: WhatsAppMessage) {
   const labels: Record<WhatsAppMessage['type'], string> = {
     text: '',
@@ -4083,6 +4139,8 @@ onBeforeUnmount(() => {
   inboxLabelsRefresh.cancel()
   chatOrdersRefresh.cancel()
   window.clearInterval(windowTimer)
+  visibility?.disconnect()
+  visibleInbound.clear()
   conversationsGeneration++; conversationSelection++
   offSignalR('WhatsAppMessageCreated', handleRealtimeMessage)
   offSignalR('WhatsAppAttentionChanged', handleAttentionChanged)
@@ -4149,6 +4207,9 @@ watch(sessionKey, () => {
   inboxTotalsRefresh.cancel()
   inboxLabelsRefresh.cancel()
   chatOrdersRefresh.cancel()
+  totalsRequest = undefined
+  reported.clear()
+  visibleInbound.clear()
   inboxCounts.value = null
   inboxLabels.value = []
   productChoicesRequest?.controller.abort()

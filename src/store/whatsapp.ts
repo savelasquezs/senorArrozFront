@@ -541,6 +541,10 @@ export const useWhatsAppStore = defineStore('whatsapp', () => {
     const existing = messages.value[conversationId] ?? []
     const index = existing.findIndex(x => x.id === enrichedMessage.id)
     const previous = existing[index]
+    if (previous?.mediaUrl && previous.mediaId && previous.mediaId === message.mediaId
+      && !message.mediaUrl && !message.hiddenSource)
+      enrichedMessage = { ...enrichedMessage, mediaUrl: previous.mediaUrl, mediaFileName: previous.mediaFileName,
+        mediaFileSize: previous.mediaFileSize, mediaMimeType: previous.mediaMimeType, mediaSha256: previous.mediaSha256 }
     if (previous?.audioTranscription?.status === 'completed' && enrichedMessage.type === 'audio'
       && !enrichedMessage.hiddenSource && enrichedMessage.mediaId === previous.mediaId
       && enrichedMessage.audioTranscription?.status !== 'completed')
@@ -680,7 +684,11 @@ export const useWhatsAppStore = defineStore('whatsapp', () => {
 
   function applyRealtimeMessage(payload: WhatsAppRealtimeMessagePayload, activeConversationId?: number | null) {
     if (payload.message.isUpdate) {
-      applyMessageUpdate(payload.message, payload.conversation)
+      const update = payload.message
+      if (update.mediaUrl && update.mediaId && !update.hiddenSource && activeConversationId === update.conversationId
+        && !messages.value[activeConversationId]?.some(item => item.id === update.id))
+        upsertMessage(activeConversationId, update)
+      else applyMessageUpdate(update, payload.conversation)
       return
     }
     const incomingConversation = { ...payload.conversation }

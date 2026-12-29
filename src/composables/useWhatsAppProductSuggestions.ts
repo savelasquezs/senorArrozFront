@@ -1,4 +1,5 @@
 import { computed, onScopeDispose, shallowRef, watch, type ObjectDirective, type Ref } from 'vue'
+import { useDebouncedCallback } from '@/composables/useDebouncedCallback'
 import { whatsappApi } from '@/services/MainAPI/whatsappApi'
 import { whatsAppSuggestionText } from '@/helpers/whatsappSuggestionText'
 import type { WhatsAppMessage, WhatsAppProductSuggestion, WhatsAppProductSuggestions } from '@/types/whatsapp'
@@ -49,7 +50,9 @@ export function useWhatsAppProductSuggestions(
   }
   onScopeDispose(() => observer?.disconnect())
 
+  const delayed = useDebouncedCallback(() => void reload(), 200)
   async function reload() {
+    delayed.cancel()
     controller?.abort()
     const id = conversationId.value
     if (!id || !recent.value.length) {
@@ -70,9 +73,11 @@ export function useWhatsAppProductSuggestions(
     shown.clear()
   }, { flush: 'sync' })
   watch(signature, () => { result.value = null }, { flush: 'sync' })
-  watch([conversationId, scope, version, signature], (_, __, cleanup) => {
-    void reload()
-    cleanup(() => controller?.abort())
+  watch([conversationId, scope, signature, version], ([id, key, text], [oldId, oldKey, oldText]) => {
+    if (id && recent.value.length && id === oldId && key === oldKey && text === oldText) {
+      delayed.schedule()
+    } else void reload()
   }, { immediate: true })
+  onScopeDispose(() => controller?.abort())
   return { byMessage, branchId: computed(() => result.value?.branchId), reload, visible }
 }

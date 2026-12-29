@@ -109,6 +109,18 @@ describe('M30-F02 WhatsApp message history requests', () => {
     expect(store.messages[20][1].mediaUrl).toBe(image.mediaUrl)
   })
 
+  it.each([true, false])('keeps the attachment when the update arrives first: %s', updateFirst => {
+    const store = useWhatsAppStore()
+    const pending = message(10, 20, { type: 'image', mediaId: 'image-10' })
+    const ready = { ...pending, mediaUrl: 'https://example.invalid/image.png', isUpdate: true }
+    for (const item of updateFirst ? [ready, pending] : [pending, ready])
+      store.applyRealtimeMessage(payload(item), 20)
+    expect(store.messages[20]).toHaveLength(1)
+    expect(store.messages[20][0].mediaUrl).toBe(ready.mediaUrl)
+    store.applyRealtimeMessage(payload({ ...pending, isUpdate: true, hiddenSource: 'pos' }), 20)
+    expect(store.messages[20][0].mediaUrl).toBeFalsy()
+  })
+
   it('preserves a newer realtime status for an existing message', async () => {
     const pending = deferred<Response>()
     api.getMessagesPage.mockReturnValue(pending.promise)

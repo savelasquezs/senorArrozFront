@@ -13,7 +13,7 @@ const m = vi.hoisted(() => ({
   route: null as unknown as { query: Record<string, string> },
   rows: [] as WhatsAppConversation[],
   handlers: new Map<string, (payload: unknown) => void>(),
-  confirm: vi.fn(), success: vi.fn(), error: vi.fn(), reconcile: vi.fn(), sendProductChoices: vi.fn(), applyProductSuggestion: vi.fn(),
+  visible: vi.fn().mockResolvedValue(undefined), confirm: vi.fn(), success: vi.fn(), error: vi.fn(), reconcile: vi.fn(), sendProductChoices: vi.fn(), applyProductSuggestion: vi.fn(),
   hasDraftProducts: false, saveBeforeFinishing: vi.fn(), loadOrders: vi.fn(), openAssistance: vi.fn(),
   api: { getStatus: vi.fn(), getConversations: vi.fn(), getConversation: vi.fn(), getUnreadSummary: vi.fn(), getOperationalBranches: vi.fn(),
     getConversationStartOptions: vi.fn(), startConversation: vi.fn(), getOrderConversation: vi.fn(), getOrderDeliverymanContact: vi.fn(),
@@ -49,7 +49,7 @@ vi.mock('vue-router', async () => {
 })
 vi.mock('@/composables/useSignalR', async () => {
   const { ref } = await import('vue'); m.state = ref('connected')
-  return { useSignalR: () => ({ connectionState: m.state, error: ref(null),
+  return { useSignalR: () => ({ connection: ref({ send: m.visible }), connectionState: m.state, error: ref(null),
     on: (name: string, callback: (payload: unknown) => void) => m.handlers.set(name, callback),
     off: (name: string) => m.handlers.delete(name) }) }
 })
@@ -168,6 +168,44 @@ describe('M38-F04 view + real Pinia store integration', () => {
     vi.unstubAllGlobals()
     localStorage.removeItem('whatsapp:theme:7')
     disposePinia(pinia); vi.clearAllTimers(); vi.useRealTimers()
+  })
+
+  it('reports recent visible inbound messages only once after reconnecting', async () => {
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(private callback: (entries: { target: HTMLElement; isIntersecting: boolean }[]) => void) {}
+      observe(target: HTMLElement) {
+        if (!target.dataset.messageId) return
+        this.callback([{ target, isIntersecting: true }])
+      }
+      unobserve() {}
+      disconnect() {}
+    })
+    const now = new Date().toISOString()
+    const inbound = { id: 41, conversationId: 1, direction: 'inbound', type: 'text', textBody: 'Hola', timestamp: now, createdAt: now }
+    m.api.getMessagesPage.mockResolvedValue(reply({ items: [inbound, { ...inbound, id: 42, direction: 'outbound' },
+      { ...inbound, id: 43, isHistorical: true }], nextCursor: null, hasMore: false }))
+    m.state.value = 'reconnecting'
+    const { vm } = mountView()
+    await flushPromises()
+    await vm.selectConversation(m.rows[0]!)
+    await flushPromises()
+    expect(m.visible).not.toHaveBeenCalled()
+    for (const state of ['connected', 'reconnecting', 'connected']) {
+      m.state.value = state
+      await nextTick()
+    }
+    expect(m.visible).toHaveBeenCalledExactlyOnceWith('MessageVisible', 41)
+  })
+
+  it('flags only unanswered chats still waiting for assignment after one minute', async () => {
+    m.route.query = { inbox: 'free' }
+    const waiting: WhatsAppConversation = { ...conversation(), assignedUserId: null, attentionMode: 'waitingForHuman',
+      needsHumanResponse: true, lastCustomerMessageAt: new Date(Date.now() - 125_000).toISOString() }
+    m.rows = [waiting, { ...waiting, id: 2, lastCustomerMessageAt: new Date().toISOString() },
+      { ...waiting, id: 3, needsHumanResponse: false }, { ...waiting, id: 4, labels: ['supplier'] }]
+    const { wrapper } = mountView(true)
+    await flushPromises()
+    expect(wrapper.text().match(/Sin tomar · 2 min/g)).toHaveLength(1)
   })
 
   it('recovers initial WhatsApp status after a timeout without reloading the view', async () => {
@@ -933,6 +971,20 @@ describe('M38-F04 view + real Pinia store integration', () => {
     expect(wrapper.findAll('.wa-ai-message-marker').map(marker => marker.attributes('label')))
       .toEqual(['Procesado con IA', 'No se procesó con IA'])
     expect(wrapper.find('.wa-bubble .wa-ai-message-marker').exists()).toBe(false)
+  })
+
+  it('shares pending counters and refreshes once after overlapping inbox changes', async () => {
+    const pending = deferred<ReturnType<typeof reply<object>>>()
+    m.api.getInboxSummary.mockReturnValueOnce(pending.promise)
+    const { vm } = mountView()
+    await flushPromises()
+    await vm.reloadConversations()
+    await vm.reloadConversations()
+    expect(m.api.getInboxSummary).toHaveBeenCalledTimes(1)
+    pending.resolve(reply({}))
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(400)
+    expect(m.api.getInboxSummary).toHaveBeenCalledTimes(2)
   })
 
   it('refreshes counters on selection only when the chat had unread messages', async () => {
