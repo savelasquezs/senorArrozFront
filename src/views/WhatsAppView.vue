@@ -458,11 +458,12 @@
                           </a>
                         </div>
                       </template>
+                      <span v-if="mediaPending(message)" class="block text-xs opacity-80">Cargando adjunto…</span>
                       <component :is="voiceMessageUrl(message) ? WhatsAppVoiceMessage : 'p'"
                         :key="voiceMessageUrl(message)" :src="voiceMessageUrl(message)" class="wa-message-copy">
                         <span v-if="message.hiddenSource" class="italic opacity-80">{{ message.hiddenSource === 'pos' ? 'Mensaje oculto en el POS' : 'Mensaje eliminado desde WhatsApp Business' }}</span>
                         <span v-else-if="visibleMessageText(message)" class="whitespace-pre-wrap">{{ message.textBody }}</span>
-                        <span v-else-if="message.type !== 'text' && !message.mediaUrl && !message.location && !message.contacts?.length" class="opacity-80">{{ mediaFallbackLabel(message) }}</span>
+                        <span v-else-if="message.type !== 'text' && !message.mediaUrl && !message.location && !message.contacts?.length && !mediaPending(message)" class="opacity-80">{{ mediaFallbackLabel(message) }}</span>
                         <span class="wa-message-meta">
                           <span v-if="message.source === 'businessApp'">Celular ·</span><span v-if="message.isHistorical">Historial ·</span>
                           <span v-if="message.editedAt && !message.hiddenSource">Editado ·</span>
@@ -4032,6 +4033,12 @@ function formatFileSize(bytes: number) {
 
 function voiceMessageUrl(message: WhatsAppMessage) {
   return message.type === 'audio' && !message.hiddenSource ? message.mediaUrl || undefined : undefined
+}
+
+function mediaPending(message: WhatsAppMessage) {
+  return message.mediaId && !message.mediaUrl && !message.hiddenSource && !message.isHistorical
+    && (message.direction === 'inbound' || message.source === 'businessApp')
+    && clockNow.value - parseUtcDate(message.createdAt).getTime() < 180_000
 }
 
 function mediaFallbackLabel(message: WhatsAppMessage) {
