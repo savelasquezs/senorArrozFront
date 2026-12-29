@@ -248,7 +248,7 @@ describe('M38-F04 view + real Pinia store integration', () => {
 
     const dialog = wrapper.get('[aria-label="Confirmar reservas"]')
     expect(menu.open).toBe(false)
-    expect(dialog.text()).toContain('Buscando las reservas con domicilio de hoy')
+    expect(dialog.text()).toContain('Buscando las reservas de hoy para domicilio y recogida')
     expect(m.api.getReservationConfirmations).toHaveBeenCalledTimes(1)
     batch.resolve(reply({ date: '2026-12-09', orderIds: [31, 32] }))
     await flushPromises()
