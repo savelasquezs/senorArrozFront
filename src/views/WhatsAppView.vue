@@ -1353,7 +1353,7 @@ const getInboxBranch = () => selectedBranchId.value || undefined
 const canResetTaken = computed(() => authStore.isSuperadmin
   ? !!selectedBranchId.value !== unroutedOnly.value
   : !!authStore.user?.branchId && !unroutedOnly.value)
-let countRequest = 0
+let totalsRequest: { key: string; promise: Promise<void>; dirty: boolean } | undefined
 const advisors = ref<{ id: number; name: string }[]>([])
 const transferTarget = ref(0), confirmingTakeover = ref(false)
 const confirmingClose = ref(false), finishingAttention = ref(false)
@@ -2471,13 +2471,24 @@ async function removeInboxLabel(label: WhatsAppInboxLabel) {
   }
 }
 
-async function refreshInboxTotals(signal?: AbortSignal) {
-  inboxTotalsRefresh.cancel()
-  const request = ++countRequest
+function refreshInboxTotals() {
   const scope = sessionKey.value, branchId = getInboxBranch(), unrouted = unroutedOnly.value
-  const result = await whatsappApi.getInboxSummary(branchId, unrouted, signal)
-  if (viewActive && !signal?.aborted && request === countRequest && scope === sessionKey.value
-    && branchId === getInboxBranch() && unrouted === unroutedOnly.value) inboxCounts.value = result.data ?? null
+  const key = JSON.stringify([scope, branchId, unrouted])
+  if (totalsRequest?.key === key) {
+    totalsRequest.dirty = true
+    return totalsRequest.promise
+  }
+  inboxTotalsRefresh.cancel()
+  const promise = whatsappApi.getInboxSummary(branchId, unrouted).then(result => {
+    if (viewActive && totalsRequest?.promise === promise && scope === sessionKey.value
+      && branchId === getInboxBranch() && unrouted === unroutedOnly.value) inboxCounts.value = result.data ?? null
+  }).finally(() => {
+    if (totalsRequest?.promise !== promise) return
+    if (totalsRequest.dirty && viewActive) inboxTotalsRefresh.schedule()
+    totalsRequest = undefined
+  })
+  totalsRequest = { key, promise, dirty: false }
+  return promise
 }
 
 const inboxTotalsRefresh = useDebouncedCallback(() => {
@@ -2872,7 +2883,7 @@ function conversationMatchesCurrentFilters(conversation: WhatsAppConversation, l
 async function handleRealtimeMessage(payload: WhatsAppRealtimeMessagePayload) {
   if (!payload?.conversation?.id || !payload?.message?.id) return
   if (payload.message.isUpdate) {
-    whatsappStore.applyRealtimeMessage(payload)
+    whatsappStore.applyRealtimeMessage(payload, selectedConversation.value?.id)
     if (replyTarget.value?.id === payload.message.id) {
       if (payload.message.hiddenSource) replyTarget.value = null
       else if (payload.message.editedAt) replyTarget.value = payload.message
@@ -4156,6 +4167,7 @@ watch(sessionKey, () => {
   inboxTotalsRefresh.cancel()
   inboxLabelsRefresh.cancel()
   chatOrdersRefresh.cancel()
+  totalsRequest = undefined
   inboxCounts.value = null
   inboxLabels.value = []
   productChoicesRequest?.controller.abort()

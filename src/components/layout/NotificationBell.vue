@@ -228,6 +228,7 @@ function toggleBell() {
 
 watch(() => waHub?.connectionState.value, state => { if (state === 'connected') refreshAssistance() })
 let timer: ReturnType<typeof setInterval> | undefined
+let assistanceTicks = 0
 const operationalEvents = ['PaymentReviewRequired', 'InventoryTransferPending']
 onMounted(() => {
   waHub?.on('WhatsAppBranchAssistanceChanged', refreshAssistance)
@@ -235,7 +236,10 @@ onMounted(() => {
   timer = setInterval(() => {
     if (document.visibilityState !== 'visible') return
     currentTime.value = Date.now()
-    if (office.value) void assistance.refresh()
+    if (office.value && (waHub?.connectionState.value !== 'connected' || assistance.error || ++assistanceTicks >= 6)) {
+      assistanceTicks = 0
+      void assistance.refresh()
+    }
     if (document.hasFocus()) { void refreshCounts(); void alerts.refresh() }
   }, 20_000)
 })

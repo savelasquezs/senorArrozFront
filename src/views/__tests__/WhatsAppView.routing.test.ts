@@ -935,6 +935,20 @@ describe('M38-F04 view + real Pinia store integration', () => {
     expect(wrapper.find('.wa-bubble .wa-ai-message-marker').exists()).toBe(false)
   })
 
+  it('shares pending counters and refreshes once after overlapping inbox changes', async () => {
+    const pending = deferred<ReturnType<typeof reply<object>>>()
+    m.api.getInboxSummary.mockReturnValueOnce(pending.promise)
+    const { vm } = mountView()
+    await flushPromises()
+    await vm.reloadConversations()
+    await vm.reloadConversations()
+    expect(m.api.getInboxSummary).toHaveBeenCalledTimes(1)
+    pending.resolve(reply({}))
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(400)
+    expect(m.api.getInboxSummary).toHaveBeenCalledTimes(2)
+  })
+
   it('refreshes counters on selection only when the chat had unread messages', async () => {
     m.rows = [conversation(), { ...conversation(2), unreadCount: 1 }]
     const { vm } = mountView()
