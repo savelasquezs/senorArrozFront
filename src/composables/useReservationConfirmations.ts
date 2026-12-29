@@ -9,12 +9,12 @@ export function useReservationConfirmations() {
   async function confirmTodayReservations() {
     if (confirmingReservations.value) return
     confirmingReservations.value = true
-    reservationConfirmationSummary.value = 'Buscando las reservas con domicilio de hoy…'
+    reservationConfirmationSummary.value = 'Buscando las reservas de hoy para domicilio y recogida…'
     reservationConfirmationIssues.value = []
     try {
       const { data } = await whatsappApi.getReservationConfirmations()
       if (!data?.orderIds.length) {
-        reservationConfirmationSummary.value = 'No hay reservas con domicilio para hoy.'
+        reservationConfirmationSummary.value = 'No hay reservas activas para hoy.'
         return
       }
 
