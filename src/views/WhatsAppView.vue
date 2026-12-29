@@ -1521,7 +1521,7 @@ const inboxTools = computed(() => [
     title: currentAiDiagnostics.value?.summary || whatsappStore.aiDiagnosticsError || 'Abrir actividad de la IA' }] : []),
   ...(canUseBranchTools.value ? [
     { label: 'Confirmar reservas', icon: CalendarDaysIcon, dialog: true, busy: confirmingReservations.value,
-      disabled: confirmingReservations.value, title: 'Enviar la confirmación de las reservas con domicilio de hoy',
+      disabled: confirmingReservations.value, title: 'Enviar la confirmación de las reservas de hoy para domicilio y recogida',
       run: openReservationConfirmation },
     { label: 'Ayuda entre sedes', icon: UserGroupIcon, dialog: true,
       run: () => { void assistancePanel.value?.open() } },

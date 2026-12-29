@@ -4,6 +4,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import OrdersList from '@/views/OrdersList.vue'
 import OrdersTable from '@/components/orders/OrdersTable.vue'
 import ReservationsTable from '@/components/reservations/ReservationsTable.vue'
+import type { OrderListItem } from '@/types/order'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import EditCustomerModal from '@/components/orders/EditCustomerModal.vue'
 import BaseSelect from '@/components/ui/BaseSelect.vue'
@@ -339,6 +340,21 @@ describe('remote order workspaces', () => {
         expect(wrapper.text()).toContain('Página 1 de 3')
         const options = wrapper.findComponent(BaseSelect).props('options') as Array<{ value: string }>
         expect(options.some(option => option.value === 'reservation')).toBe(false)
+    })
+
+    it('shows pickup verification, lets the cashier record a call and respects the reply', async () => {
+        const pickup = { ...local, type: 'reservation', reservedFor: '2026-12-08T17:30:00Z',
+            customerPhone: '3001234567', addressId: null, reservationVerification: null } as OrderListItem
+        wrapper = shallowMount(ReservationsTable, { props: { reservations: [pickup], canVerify: true } })
+        expect(wrapper.text()).toContain('Recogida en sede')
+        expect(wrapper.text()).toContain('Por verificar')
+        await wrapper.findAll('button').find(b => b.text().includes('Marcar verificada por llamada'))!.trigger('click')
+        expect(wrapper.emitted('verify-by-phone')![0]).toEqual([pickup])
+        await wrapper.setProps({ reservations: [{ ...pickup, reservationVerification: {
+            status: 'verifiedWhatsApp', respondedAt: '2026-12-08T15:00:00Z', revision: 1,
+        } }] })
+        expect(wrapper.text()).toContain('Verificada por WhatsApp')
+        expect(wrapper.text()).not.toContain('Marcar verificada por llamada')
     })
 
     it('filters verification before pagination and refreshes after a cashier records a call', async () => {

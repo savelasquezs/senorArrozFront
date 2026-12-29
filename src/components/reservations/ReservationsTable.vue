@@ -112,8 +112,8 @@
                                 {{ reservation.addressDescription || '-' }}
                             </div>
                         </button>
-                        <span v-else class="text-xs text-gray-400 italic">
-                            -
+                        <span v-else class="text-xs text-gray-600">
+                            {{ reservation.addressId ? 'Sin descripción' : 'Recogida en sede' }}
                         </span>
                     </td>
 
@@ -179,7 +179,7 @@
                     </td>
 
                     <td class="px-2.5 py-2 align-top">
-                        <div v-if="reservation.addressId && (isActiveReservation(reservation) || reservation.reservationVerification)"
+                        <div v-if="isActiveReservation(reservation) || reservation.reservationVerification"
                             class="flex flex-col items-start gap-1.5">
                             <span class="inline-flex rounded-full px-2 py-1 text-xs font-semibold"
                                 :class="verificationBadge(reservation).color"
