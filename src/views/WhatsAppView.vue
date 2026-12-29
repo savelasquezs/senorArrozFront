@@ -360,6 +360,7 @@
                     <time :datetime="messageDates[messageIndex]">{{ messageDateLabel(messageDates[messageIndex]!, message.timestamp) }}</time>
                   </div>
                 <div
+                  v-message-visible="message"
                   :data-message-id="message.id"
                   class="wa-message-row flex"
                   :class="[message.direction === 'outbound' ? 'justify-end' : 'justify-start', { 'wa-forward-row': selectingForward, 'wa-forward-selected': forwardSelection.has(message.id) }]"
@@ -1116,7 +1117,7 @@ import type { WhatsAppCommercialDraft } from '@/types/whatsapp'
 import { addressAdditionalInfoLimit, findWhatsAppAddressComplement, findWhatsAppCustomerAddress, mergeWhatsAppAddressComplement, type WhatsAppCustomerAddressPrefill } from '@/helpers/whatsappAddressComplement'
 import { whatsAppSuggestionText } from '@/helpers/whatsappSuggestionText'
 
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type ObjectDirective } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   ChevronRightIcon,
@@ -1272,6 +1273,7 @@ async function linkBankReceipt(messageId: number) {
 
 const { confirmDialog } = useDialog(whatsappTheme)
 const {
+  connection: whatsappConnection,
   connectionState,
   error: signalRError,
   on: onSignalR,
@@ -1358,6 +1360,36 @@ const advisors = ref<{ id: number; name: string }[]>([])
 const transferTarget = ref(0), confirmingTakeover = ref(false)
 const confirmingClose = ref(false), finishingAttention = ref(false)
 const clockNow = ref(Date.now())
+const visibleInbound = new Set<HTMLElement>()
+const reported = new Set<number>()
+function reportVisibleMessages() {
+  if (!isPageVisible.value || connectionState.value !== 'connected' || !whatsappConnection?.value) return
+  for (const element of visibleInbound) {
+    const id = Number(element.dataset.messageId)
+    if (!id || reported.has(id)) continue
+    reported.add(id)
+    void whatsappConnection.value.send('MessageVisible', id).catch(() => reported.delete(id))
+  }
+}
+const visibility = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    const element = entry.target as HTMLElement
+    if (entry.isIntersecting) visibleInbound.add(element)
+    else visibleInbound.delete(element)
+  }
+  reportVisibleMessages()
+})
+const vMessageVisible: ObjectDirective<HTMLElement, WhatsAppMessage> = {
+  mounted(element, { value: message }) {
+    if (message.direction === 'inbound' && !message.isHistorical && !message.hiddenSource && message.createdAt
+      && Date.now() - parseUtcDate(message.createdAt).getTime() < 86_400_000) visibility?.observe(element)
+  },
+  unmounted(element) {
+    visibility?.unobserve(element)
+    visibleInbound.delete(element)
+  },
+}
+watch([isPageVisible, connectionState], reportVisibleMessages)
 const windowTimer = window.setInterval(() => { clockNow.value = Date.now() }, 30_000)
 const search = ref('')
 const searchTerm = computed(() => search.value.trim())
@@ -1842,6 +1874,12 @@ const inboxSections = computed(() => buildWhatsAppInboxSections(
   authStore.isSuperadmin,
 ))
 function attentionLabel(conversation: WhatsAppConversation) {
+  if (conversation.needsHumanResponse && !conversation.assignedUserId && conversation.lastCustomerMessageAt
+    && conversation.attentionMode !== 'closed' && conversation.attentionMode !== 'ai'
+    && !conversation.labels?.includes('supplier') && conversation.operationalContact?.kind !== 'supplier') {
+    const minutes = Math.floor((clockNow.value - parseUtcDate(conversation.lastCustomerMessageAt).getTime()) / 60_000)
+    if (minutes >= 1 && minutes < 1440) return `Sin tomar · ${minutes} min`
+  }
   if (conversation.attentionMode === 'human') {
     if (!conversation.assignedUserId) return 'Sin responsable'
     return conversation.assignedUserName ? `Atendido por: ${conversation.assignedUserName}` : 'Atendido'
@@ -4101,6 +4139,8 @@ onBeforeUnmount(() => {
   inboxLabelsRefresh.cancel()
   chatOrdersRefresh.cancel()
   window.clearInterval(windowTimer)
+  visibility?.disconnect()
+  visibleInbound.clear()
   conversationsGeneration++; conversationSelection++
   offSignalR('WhatsAppMessageCreated', handleRealtimeMessage)
   offSignalR('WhatsAppAttentionChanged', handleAttentionChanged)
@@ -4168,6 +4208,8 @@ watch(sessionKey, () => {
   inboxLabelsRefresh.cancel()
   chatOrdersRefresh.cancel()
   totalsRequest = undefined
+  reported.clear()
+  visibleInbound.clear()
   inboxCounts.value = null
   inboxLabels.value = []
   productChoicesRequest?.controller.abort()
