@@ -438,6 +438,57 @@ describe('OrderDetailContent presentation and reservation delivery fee', () => {
         wrapper.unmount()
     })
 
+
+    it('suppresses repeated store cash events and allows a retry after rejection', async () => {
+        deps.store.current = fixture({ paidInStoreCash: false, reservationDeposits: [] })
+        let reject!: (reason: Error) => void
+        const pending = new Promise<Order>((_resolve, rejectPromise) => { reject = rejectPromise })
+        const api = vi.spyOn(orderApi, 'setPaidInStoreCash')
+            .mockReturnValueOnce(pending)
+            .mockResolvedValueOnce(fixture({ paidInStoreCash: true, paidInStoreCashAmount: 105400 }) as unknown as Order)
+        const wrapper = mountDetail()
+        await flushPromises()
+        const panel = wrapper.getComponent({ name: 'PaidInStoreCashPanel' })
+        panel.vm.$emit('update:paidInStoreCash', true)
+        panel.vm.$emit('update:paidInStoreCash', true)
+        await flushPromises()
+        expect(api).toHaveBeenCalledTimes(1)
+        expect(panel.props('disabled')).toBe(true)
+        reject(new Error('Network failure'))
+        await flushPromises()
+        expect(panel.props('disabled')).toBe(false)
+        panel.vm.$emit('update:paidInStoreCash', true)
+        await flushPromises()
+        expect(api).toHaveBeenCalledTimes(2)
+        expect(deps.store.current.paidInStoreCash).toBe(true)
+        wrapper.unmount()
+    })
+
+    it('blocks removal and other cash actions while an amount edit is pending', async () => {
+        deps.store.current = fixture({ paidInStoreCash: true, paidInStoreCashAmount: 5000, reservationDeposits: [] })
+        let resolve!: (value: Order) => void
+        const pending = new Promise<Order>(resolvePromise => { resolve = resolvePromise })
+        const api = vi.spyOn(orderApi, 'setPaidInStoreCash').mockReturnValue(pending)
+        const wrapper = mountDetail()
+        await flushPromises()
+        const panel = wrapper.getComponent({ name: 'PaidInStoreCashPanel' })
+        panel.vm.$emit('edit-paid-in-store-cash')
+        await flushPromises()
+        const save = wrapper.get('[role="dialog"]').findAll('button').find(button => button.text() === 'Guardar')!
+        await save.trigger('click')
+        panel.vm.$emit('remove-paid-in-store-cash')
+        panel.vm.$emit('update:paidInStoreCash', false)
+        await flushPromises()
+        expect(api).toHaveBeenCalledTimes(1)
+        expect(api).toHaveBeenCalledWith(81, true, 5000, expect.objectContaining({ id: 81 }))
+        expect(panel.props('disabled')).toBe(true)
+        expect(wrapper.text()).not.toContain('Se quitará el registro de efectivo cobrado en sucursal')
+        resolve(fixture({ paidInStoreCash: true, paidInStoreCashAmount: 5000 }) as unknown as Order)
+        await flushPromises()
+        expect(panel.props('disabled')).toBe(false)
+        wrapper.unmount()
+    })
+
     it('offers a direct tracking button only while a delivery is on the way', async () => {
         deps.store.current = fixture({ type: 'delivery', status: 'on_the_way' })
         const wrapper = mountDetail()
