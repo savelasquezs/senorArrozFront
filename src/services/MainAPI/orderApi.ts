@@ -169,6 +169,12 @@ class OrderApi extends BaseApi {
         return this.put<Order>(`/orders/${id}/status`, { status: backendStatus, reason }, orderMutationConfig(snapshot));
     }
 
+    async markKitchenReady(order: OrderMutationSnapshot): Promise<Order> {
+        const config = orderMutationConfig(order)
+        if (!config) throw new Error('Actualiza el pedido antes de marcarlo como listo.')
+        return this.put<Order>(`/orders/${order.id}/kitchen-ready`, undefined, config)
+    }
+
     // 15. Cancelar pedido con razón
     async cancel(id: number, reason: string, snapshot?: OrderMutationSnapshot): Promise<Order> {
         return this.put<Order>(`/orders/${id}/cancel`, { reason }, orderMutationConfig(snapshot));

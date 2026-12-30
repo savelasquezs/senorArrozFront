@@ -3,6 +3,7 @@ import { shallowMount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import { reactive, ref } from 'vue'
 import KitchenView from '@/views/KitchenView.vue'
 import OrderCardGrid from '@/components/kitchen/OrderCardGrid.vue'
+import ConfirmStatusChangeModal from '@/components/kitchen/ConfirmStatusChangeModal.vue'
 import { defaultBusinessCalendar } from '@/utils/datetime'
 
 const mocks = vi.hoisted(() => ({
@@ -86,6 +87,38 @@ beforeEach(() => {
 afterEach(() => { wrapper?.unmount() })
 
 describe('KitchenView batched requests and event refresh', () => {
+    it('confirma Tomado una vez sin releer el tablero y descarta una lectura anterior', async () => {
+        localStorage.setItem('senorarroz.kitchen.combinedMode', '1')
+        const original = { ...order(1), managementVersion: 1 }
+        mocks.getOrders.mockResolvedValue(paged([original], 1))
+        mount()
+        await flushPromises()
+        let release!: (page: ReturnType<typeof paged>) => void
+        mocks.getOrders.mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
+        mocks.callbacks.KitchenOrderChanged!({ orderId: 2, branchId: 1, managementVersion: 1 })
+        await flushPromises()
+        const grid = wrapper.getComponent(OrderCardGrid)
+        Object.assign(grid.vm, { clearSelection: vi.fn() })
+        grid.vm.$emit('change-status', [1], 'ready')
+        await flushPromises()
+        const modal = wrapper.getComponent(ConfirmStatusChangeModal)
+        expect(modal.props('isOpen')).toBe(true)
+        store.updateStatus.mockImplementationOnce(async () => {
+            mocks.callbacks.KitchenOrderChanged!({ orderId: 1, branchId: 1, managementVersion: 4 })
+            return store.list.items[0] = { ...original, status: 'ready', managementVersion: 4 }
+        })
+        modal.vm.$emit('confirm')
+        await flushPromises()
+        expect(store.updateStatus).toHaveBeenCalledTimes(1)
+        expect(store.updateStatus).toHaveBeenCalledWith(1, 'ready', { order: original, kitchen: true })
+        expect(modal.props('isOpen')).toBe(false)
+        release(paged([original, order(2)], 2))
+        await flushPromises()
+        expect(mocks.getOrders).toHaveBeenCalledTimes(2)
+        expect(store.list.items[0].status).toBe('ready')
+        expect(grid.props('orders').map((o: any) => o.id)).toEqual([2])
+    })
+
     it('refreshes a Rappi status change without announcing a content edit', async () => {
         mount()
         await flushPromises()

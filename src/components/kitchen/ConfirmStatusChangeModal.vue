@@ -1,5 +1,5 @@
 <template>
-    <BaseDialog :model-value="isOpen" @update:model-value="$emit('close')" title="Confirmar cambio a Listo">
+    <BaseDialog :model-value="isOpen" @update:model-value="!isLoading && $emit('close')" title="Confirmar cambio a Listo">
         <div class="space-y-4">
             <p class="text-gray-700">¿Estás seguro de marcar los siguientes pedidos como listos?</p>
             <p v-if="chainTakenToReady" class="text-sm text-amber-800 bg-amber-50 border border-amber-100 rounded-md px-3 py-2">
@@ -31,7 +31,7 @@
                 </div>
             </div>
 
-            <p class="text-sm text-gray-500">Se imprimirá automáticamente la factura de cada pedido.</p>
+            <p class="text-sm text-gray-500">La comanda se imprimirá según la configuración de la sucursal.</p>
         </div>
 
         <template #footer>
@@ -39,7 +39,7 @@
                 <BaseButton @click="$emit('close')" variant="outline" :disabled="isLoading">
                     Cancelar
                 </BaseButton>
-                <BaseButton @click="confirmAndUpdate" variant="success" :loading="isLoading">
+                <BaseButton @click="$emit('confirm')" variant="success" :loading="isLoading">
                     Confirmar y marcar como listos
                 </BaseButton>
             </div>
@@ -48,12 +48,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
-import type { OrderListItem, OrderDetailItem, OrderStatus } from '@/types/order'
-import { useOrdersDataStore } from '@/store/ordersData'
-import { useToast } from '@/composables/useToast'
-import { applyMarkReadySequence } from '@/composables/kitchenMarkReadySequence'
-import { isOrderVersionConflict } from '@/services/MainAPI/orderMutation'
+import type { OrderListItem, OrderDetailItem } from '@/types/order'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseBadge from '@/components/ui/BaseBadge.vue'
@@ -62,21 +57,12 @@ interface Props {
     isOpen: boolean
     orders: OrderListItem[]
     orderItemsMap: Map<number, OrderDetailItem[]>
-    /**
-     * Modo cocina combinado: encadena in_preparation → listo para pedidos aún en Tomado.
-     * Si false, solo hace `ready` (pedidos en preparación, vista clásica).
-     */
-    chainTakenToReady?: boolean
+    isLoading: boolean
+    chainTakenToReady: boolean
 }
 
-const props = withDefaults(defineProps<Props>(), {
-    chainTakenToReady: false,
-})
-const emit = defineEmits<{ close: [], updated: [] }>()
-
-const ordersStore = useOrdersDataStore()
-const { success, error } = useToast()
-const isLoading = ref(false)
+const props = defineProps<Props>()
+defineEmits<{ close: [], confirm: [] }>()
 
 const getOrderItems = (orderId: number): OrderDetailItem[] => {
     return props.orderItemsMap.get(orderId) || []
@@ -84,46 +70,5 @@ const getOrderItems = (orderId: number): OrderDetailItem[] => {
 
 const orderNotes = (order: OrderListItem): string => {
     return (order.notes ?? '').trim()
-}
-
-const getStatusForId = (id: number): OrderListItem['status'] | undefined => {
-    const fromList = ordersStore.list?.items.find((o) => o.id === id)?.status
-    if (fromList !== undefined) return fromList
-    return props.orders.find((o) => o.id === id)?.status
-}
-
-function updateStatus(id: number, status: OrderStatus) {
-    const order = ordersStore.list?.items.find(item => item.id === id) ?? props.orders.find(item => item.id === id)
-    return ordersStore.updateStatus(id, status, { order })
-}
-
-const confirmAndUpdate = async () => {
-    try {
-        isLoading.value = true
-
-        const ids = props.orders.map((o) => o.id)
-        if (props.chainTakenToReady) {
-            await applyMarkReadySequence(ids, getStatusForId, updateStatus)
-        } else {
-            for (const order of props.orders) {
-                await updateStatus(order.id, 'ready')
-            }
-        }
-
-        success(`${props.orders.length} pedido(s) marcado(s) como listos`, 5000)
-
-        emit('updated')
-        emit('close')
-    } catch (err: any) {
-        emit('updated')
-        if (isOrderVersionConflict(err)) {
-            emit('close')
-            error('Error al cambiar estado', 'El pedido cambió durante la operación. Revisa el estado en el tablero.')
-        } else {
-            error('Error al cambiar estado', err.message)
-        }
-    } finally {
-        isLoading.value = false
-    }
 }
 </script>

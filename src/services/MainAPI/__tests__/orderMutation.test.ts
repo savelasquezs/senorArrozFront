@@ -1,6 +1,7 @@
 import { AxiosError, type AxiosAdapter } from 'axios'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { BaseApi } from '../baseApi'
+import { orderApi } from '../orderApi'
 import { orderMutationConfig, ORDER_CONFLICT_EVENT, isOrderMutationPending } from '../orderMutation'
 import { getSelectedBranchIdForRequest, setSelectedBranchIdForRequest } from '@/services/branchContextSession'
 import { UserRole } from '@/types/auth'
@@ -14,6 +15,17 @@ describe('order mutation snapshots', () => {
     beforeEach(() => {
         localStorage.setItem('user_data', JSON.stringify({ id: 7, role: UserRole.SUPERADMIN, branchId: 1 }))
         setSelectedBranchIdForRequest(1)
+    })
+    it('confirma listo en una petición y exige la versión que vio cocina', async () => {
+        const put = vi.spyOn(orderApi, 'put').mockResolvedValue({ id: 19, status: 'ready' })
+        try {
+            await expect(orderApi.markKitchenReady({ id: 19 })).rejects.toThrow('Actualiza el pedido')
+            await orderApi.markKitchenReady({ id: 19, managementVersion: 3 })
+            expect(put).toHaveBeenCalledTimes(1)
+            expect(put).toHaveBeenCalledWith('/orders/19/kitchen-ready', undefined, expect.objectContaining({
+                headers: { 'X-Order-Id': '19', 'X-Order-Version': '3' },
+            }))
+        } finally { put.mockRestore() }
     })
     it('sends the editing version and keeps the source workspace for remote writes', async () => {
         const order = { id: 19, managementVersion: 3, branchId: 2 }

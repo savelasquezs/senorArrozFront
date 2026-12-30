@@ -71,7 +71,7 @@
 
             <div v-else-if="activeTab === 'active'">
                 <OrderCardGrid ref="cardGridRef" :orders="activeOrders" :order-items-map="orderItemsMap"
-                    :combined-mode="combinedKitchenMode" @change-status="handleChangeStatus" />
+                    :combined-mode="combinedKitchenMode" :saving="saving" @change-status="handleChangeStatus" />
             </div>
 
             <div v-else-if="activeTab === 'ready'">
@@ -225,7 +225,8 @@
         </div>
 
         <ConfirmStatusChangeModal :is-open="showConfirmModal" :orders="ordersToConfirm" :order-items-map="orderItemsMap"
-            :chain-taken-to-ready="confirmChainTakenToReady" @close="closeConfirmModal" @updated="handleModalUpdated" />
+            :chain-taken-to-ready="confirmChainTakenToReady" :is-loading="saving"
+            @close="closeConfirmModal" @confirm="executeStatusChange(ordersToConfirm, 'ready')" />
     </div>
 </template>
 
@@ -236,6 +237,7 @@ import { useAuthStore } from '@/store/auth'
 import { useOrdersDataStore } from '@/store/ordersData'
 import { useBranchContextStore } from '@/store/branchContext'
 import { syncKitchenPageDetails } from '@/helpers/kitchenPageDetails'
+import { useKitchenStatusChanges } from '@/composables/useKitchenStatusChanges'
 import { useSignalR } from '@/composables/useSignalR'
 import { ORDERS_SIGNALR_HUB_URL } from '@/config/signalr'
 import { useTextToSpeech } from '@/composables/useTextToSpeech'
@@ -378,6 +380,12 @@ const loadKitchenPage = async () => {
         // Publish one complete snapshot, rather than flashing a partial first page.
         if (!kitchenMounted || branchId !== kitchenBranchId.value) return
         kitchenRetry.reset()
+        for (const current of allOrders.value) {
+            const loaded = byId.get(current.id)
+            if (loaded && (current.managementVersion ?? 0) > (loaded.managementVersion ?? 0)) {
+                byId.set(current.id, current)
+            }
+        }
         const complete = [...byId.values()]
         ordersStore.list = { ...first, items: complete }
         await loadOrderDetails()
@@ -646,11 +654,14 @@ const handleNewOrder = async (_orderData: any) => {
     await refreshAfterKitchenEvent()
 }
 
+const { saving, changeStatus, deferStatusEvent } = useKitchenStatusChanges(refreshAfterKitchenEvent)
+
 const handleOrderManagementChanged = (event: OrderManagementChange) => {
     if (!Number.isSafeInteger(event?.orderId) || !Number.isSafeInteger(event?.managementVersion)) return
     const displayed = allOrders.value.find(order => order.id === event.orderId)
     if (event.branchId !== kitchenBranchId.value && !displayed) return
     if (displayed && (displayed.managementVersion ?? 0) >= event.managementVersion) return
+    if (deferStatusEvent(event.orderId, event.managementVersion)) return
     void refreshAfterKitchenEvent()
 }
 
@@ -775,40 +786,23 @@ const handleChangeStatus = (orderIds: number[], newStatus: OrderStatus) => {
         ordersToConfirm.value = selectedOrders
         showConfirmModal.value = true
     } else {
-        executeStatusChange(orderIds, newStatus)
+        void executeStatusChange(selectedOrders, newStatus)
     }
 }
 
-const executeStatusChange = async (orderIds: number[], newStatus: OrderStatus) => {
+const executeStatusChange = async (orders: OrderListItem[], newStatus: OrderStatus) => {
     try {
-        isLoading.value = true
-
-        for (const orderId of orderIds) {
-            const order = allOrders.value.find(item => item.id === orderId)
-            if (order) await ordersStore.updateStatus(orderId, newStatus, { order })
-        }
-
-        success(`${orderIds.length} pedido(s) actualizado(s)`, 5000)
-        await loadOrders()
-
-        if (cardGridRef.value) {
-            cardGridRef.value.clearSelection()
-        }
+        if (!await changeStatus(orders, newStatus)) return
+        success(newStatus === 'ready'
+            ? `${orders.length} pedido(s) marcado(s) como listos`
+            : `${orders.length} pedido(s) actualizado(s)`, 5000)
     } catch (err: any) {
-        await refreshAfterKitchenEvent()
         error('Error al cambiar estado', isOrderVersionConflict(err)
             ? 'El pedido cambió durante la operación. Revisa el estado en el tablero.'
             : err.message)
-    } finally {
-        isLoading.value = false
     }
-}
-
-const handleModalUpdated = async () => {
-    await loadOrders()
-    if (cardGridRef.value) {
-        cardGridRef.value.clearSelection()
-    }
+    if (newStatus === 'ready') closeConfirmModal()
+    cardGridRef.value?.clearSelection()
 }
 
 const closeConfirmModal = () => {
@@ -866,7 +860,8 @@ const handleReturnToPreparation = async (orderId: number) => {
         error('Sin permisos', 'Solo un administrador puede devolver pedidos a preparación.')
         return
     }
-    await executeStatusChange([orderId], 'in_preparation')
+    const order = readyOrders.value.find(o => o.id === orderId)
+    if (order) await executeStatusChange([order], 'in_preparation')
 }
 
 onMounted(async () => {
