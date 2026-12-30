@@ -12,6 +12,7 @@ const { orderApiMock } = vi.hoisted(() => ({
         updateOrder: vi.fn(),
         cancelOrder: vi.fn(),
         updateStatus: vi.fn(),
+        markKitchenReady: vi.fn(),
         fetchDeliveryReady: vi.fn(),
         selfAssignOrders: vi.fn(),
         fetchAssignedOrders: vi.fn(),
@@ -186,6 +187,24 @@ describe('ordersData store', () => {
         expect(store.list?.items).toEqual([])
         expect(store.list?.totalCount).toBe(0)
         expect(store.current).toBeNull()
+    })
+
+    it('confirma la versión seleccionada en cocina y conserva los detalles de la tarjeta', async () => {
+        const store = useOrdersDataStore()
+        const order = makeListItem({ type: 'reservation', managementVersion: 7 })
+        store.list = { items: [order], totalCount: 1, page: 1, pageSize: 10, totalPages: 1,
+            hasPreviousPage: false, hasNextPage: false }
+        const statusTimes = { inpreparation: '2026-12-30T16:00:00Z', ready: '2026-12-30T16:00:01Z' }
+        orderApiMock.markKitchenReady.mockResolvedValue(makeOrder({
+            type: 'delivery', typeDisplayName: 'Domicilio', status: 'ready', managementVersion: 10, statusTimes,
+        }))
+        await store.updateStatus(1, 'ready', { order, kitchen: true })
+        expect(orderApiMock.markKitchenReady).toHaveBeenCalledWith({ id: 1, managementVersion: 7 })
+        expect(orderApiMock.updateStatus).not.toHaveBeenCalled()
+        expect(store.list.items[0]).toMatchObject({
+            status: 'ready', type: 'delivery', managementVersion: 10, typeDisplayName: 'Domicilio', statusTimes,
+            neighborhoodName: 'Centro',
+        })
     })
 
     it('updateStatus patches list and current', async () => {

@@ -97,14 +97,19 @@ export const useOrdersDataStore = defineStore('ordersData', () => {
         }, { ...opts, errorMessage: 'Error al cancelar el pedido' })
     }
 
-    const updateStatus = async (id: number, status: OrderStatus, opts?: FetchOpts) => {
+    const updateStatus = async (id: number, status: OrderStatus, opts?: FetchOpts & { kitchen?: boolean }) => {
         return run(async () => {
             const snapshot = opts?.order ?? (current.value?.id === id ? current.value : list.value?.items.find(o => o.id === id))
-            const response = await orderApi.updateStatus(id, status, undefined, snapshot)
+            const response = opts?.kitchen && status === 'ready'
+                ? await orderApi.markKitchenReady({ id, managementVersion: snapshot?.managementVersion })
+                : await orderApi.updateStatus(id, status, undefined, snapshot)
             const version = response.managementVersion ?? snapshot?.managementVersion
             const update = {
                 status: response.status ?? status,
                 statusDisplayName: getOrderStatusDisplayName(response.status ?? status),
+                ...(response.statusTimes && { statusTimes: response.statusTimes }),
+                ...(response.type && { type: response.type }),
+                ...(response.typeDisplayName && { typeDisplayName: response.typeDisplayName }),
                 allowedStatusTransitions: response.allowedStatusTransitions,
                 ...(response.subtotal !== undefined && { subtotal: response.subtotal }),
                 ...(response.discountTotal !== undefined && { discountTotal: response.discountTotal }),

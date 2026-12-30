@@ -187,6 +187,8 @@ export interface DraftOrder {
 // ===== TIPOS DE PEDIDOS COMPLETADOS =====
 export interface Order {
     allowedStatusTransitions?: OrderStatus[]
+    statusTimes?: Record<string, string>
+    typeDisplayName?: string
     originBranchId?: number | null
     managementVersion?: number
     id: number

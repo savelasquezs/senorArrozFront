@@ -22,7 +22,7 @@
 
             <!-- Botones de acción -->
             <div v-if="!combinedMode && (canMoveToPreparation || canMoveToReady)" class="flex items-center gap-1.5 flex-wrap">
-                <BaseButton v-if="canMoveToPreparation" @click="handleChangeStatus('in_preparation')" variant="primary"
+                <BaseButton v-if="canMoveToPreparation" :loading="saving" @click="handleChangeStatus('in_preparation')" variant="primary"
                     size="sm" class="flex-1 sm:flex-none">
                     <span class="flex items-center gap-1 justify-center">
                         <ArrowRightIcon class="w-3.5 h-3.5" />
@@ -30,7 +30,7 @@
                     </span>
                 </BaseButton>
 
-                <BaseButton v-if="canMoveToReady" @click="handleChangeStatus('ready')" variant="success" size="sm"
+                <BaseButton v-if="canMoveToReady" :disabled="saving" @click="handleChangeStatus('ready')" variant="success" size="sm"
                     class="flex-1 sm:flex-none">
                     <span class="flex items-center gap-1 justify-center">
                         <CheckIcon class="w-3.5 h-3.5" />
@@ -39,7 +39,7 @@
                 </BaseButton>
             </div>
             <div v-else-if="combinedMode && canMarkCombinedReady" class="flex items-center justify-end gap-1.5 flex-wrap">
-                <BaseButton @click="handleChangeStatus('ready')" variant="success" size="sm"
+                <BaseButton :disabled="saving" @click="handleChangeStatus('ready')" variant="success" size="sm"
                     class="flex-1 sm:flex-none sm:min-w-[10rem]">
                     <span class="flex items-center gap-1 justify-center">
                         <CheckIcon class="w-3.5 h-3.5" />
@@ -128,6 +128,7 @@ import BaseButton from '@/components/ui/BaseButton.vue'
 import { ArrowRightIcon, CheckIcon, CheckCircleIcon } from '@heroicons/vue/24/outline'
 
 interface Props {
+    saving?: boolean
     orders: OrderListItem[]
     orderItemsMap: Map<number, OrderDetailItem[]>
     /** false en pestaña Reservas: sin selección ni botones de estado. */
