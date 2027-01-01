@@ -4,7 +4,6 @@
     title="Historial de cuadres de caja"
     size="7xl"
     :show-close-button="true"
-    @update:model-value="onOpenChange"
   >
     <div class="space-y-4 -mt-2">
       <p class="text-sm text-gray-500">Consulta de cuadres guardados. Solo lectura.</p>
@@ -274,7 +273,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import { cashRegisterApi } from '@/services/MainAPI/cashRegisterApi'
@@ -391,37 +390,61 @@ function auditStatusClass(status: string): string {
   return 'bg-gray-100 text-gray-700'
 }
 
-function onOpenChange(value: boolean) {
-  if (!value) {
-    selected.value = null
-    auditSummary.value = null
-    loadError.value = ''
-    auditError.value = ''
-  }
+// Only the current selection and dialog context may publish an async result.
+let auditRequest = 0
+let listRequest = 0
+
+function resetHistory() {
+  ++auditRequest
+  ++listRequest
+  loading.value = false
+  auditLoading.value = false
+  selected.value = null
+  auditSummary.value = null
+  items.value = []
+  page.value = 1
+  totalCount.value = 0
+  totalPages.value = 0
+  loadError.value = ''
+  auditError.value = ''
 }
 
 async function selectRow(row: CashClosure) {
+  if (!props.modelValue) return
+  if (selected.value?.id === row.id && auditLoading.value) return
+
+  const request = ++auditRequest
+  const branch = props.branchId
+  const isCurrent = () => request === auditRequest && props.modelValue && props.branchId === branch
   selected.value = row
   entityFilter.value = 'all'
   operationFilter.value = 'all'
   searchTerm.value = ''
+  auditSummary.value = null
   auditLoading.value = true
   auditError.value = ''
   try {
-    auditSummary.value = await cashRegisterApi.getClosureAuditSummary(row.id)
+    const summary = await cashRegisterApi.getClosureAuditSummary(row.id)
+    if (isCurrent()) auditSummary.value = summary
   } catch (error: any) {
-    auditSummary.value = null
-    auditError.value = error?.message || 'No se pudo cargar la auditoría monetaria.'
+    if (isCurrent()) {
+      auditSummary.value = null
+      auditError.value = error?.message || 'No se pudo cargar la auditoría monetaria.'
+    }
   } finally {
-    auditLoading.value = false
+    if (isCurrent()) auditLoading.value = false
   }
 }
 
 async function loadClosures(targetPage: number) {
+  const request = ++listRequest
+  const branch = props.branchId
+  const isCurrent = () => request === listRequest && props.modelValue && props.branchId === branch
   loading.value = true
   loadError.value = ''
   try {
-    const response = await cashRegisterApi.getClosures(props.branchId ?? undefined, targetPage, pageSize.value)
+    const response = await cashRegisterApi.getClosures(branch ?? undefined, targetPage, pageSize.value)
+    if (!isCurrent()) return
     items.value = response.items
     page.value = response.page
     totalCount.value = response.totalCount
@@ -430,11 +453,16 @@ async function loadClosures(targetPage: number) {
       await selectRow(response.items[0])
     }
   } catch (error: any) {
-    items.value = []
-    selected.value = null
-    loadError.value = error?.message || 'No se pudo cargar el historial.'
+    if (isCurrent()) {
+      ++auditRequest
+      auditLoading.value = false
+      auditSummary.value = null
+      items.value = []
+      selected.value = null
+      loadError.value = error?.message || 'No se pudo cargar el historial.'
+    }
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 
@@ -444,12 +472,16 @@ function goPage(targetPage: number) {
 }
 
 watch(
-  () => props.modelValue,
-  (value) => {
-    if (value) {
-      page.value = 1
-      void loadClosures(1)
-    }
-  }
+  [() => props.modelValue, () => props.branchId],
+  ([value]) => {
+    resetHistory()
+    if (value) void loadClosures(1)
+  },
+  { immediate: true }
 )
+
+onBeforeUnmount(() => {
+  ++auditRequest
+  ++listRequest
+})
 </script>
