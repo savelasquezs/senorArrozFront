@@ -4,7 +4,6 @@
     title="Historial de caja mayor"
     size="5xl"
     :show-close-button="true"
-    @update:model-value="onOpenChange"
   >
     <div class="space-y-4 -mt-2">
       <p class="text-sm text-gray-500">
@@ -86,7 +85,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { defaultBusinessCalendar } from '@/utils/datetime'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
@@ -143,43 +142,59 @@ function kindMeta(kind: CashVaultMovementKind) {
   }
 }
 
-function onOpenChange(v: boolean) {
-  if (!v) {
-    loadError.value = ''
-  }
+// Only the active dialog, branch and request may update the history.
+let requestVersion = 0
+
+function resetHistory() {
+  ++requestVersion
+  loading.value = false
+  loadError.value = ''
+  items.value = []
+  page.value = 1
+  totalCount.value = 0
+  totalPages.value = 0
 }
 
 async function loadMovements(p: number) {
+  if (!props.modelValue || loading.value) return
+  const request = ++requestVersion
+  const branch = props.branchId
+  const isCurrent = () => request === requestVersion && props.modelValue && props.branchId === branch
   loading.value = true
   loadError.value = ''
   try {
-    const res = await cashRegisterApi.getCashVaultMovements(props.branchId ?? undefined, p, pageSize.value)
+    const res = await cashRegisterApi.getCashVaultMovements(branch ?? undefined, p, pageSize.value)
+    if (!isCurrent()) return
     items.value = res.items
     page.value = res.page
     totalCount.value = res.totalCount
     totalPages.value = res.totalPages
   } catch (e: any) {
+    if (!isCurrent()) return
     loadError.value = e?.message || 'No se pudo cargar el historial.'
     items.value = []
     totalCount.value = 0
     totalPages.value = 0
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 
 function goPage(p: number) {
-  if (p < 1 || p > totalPages.value) return
-  loadMovements(p)
+  if (p < 1 || p > totalPages.value || p === page.value) return
+  void loadMovements(p)
 }
 
 watch(
-  () => props.modelValue,
-  (v) => {
-    if (v) {
-      page.value = 1
-      loadMovements(1)
-    }
-  }
+  [() => props.modelValue, () => props.branchId],
+  ([value]) => {
+    resetHistory()
+    if (value) void loadMovements(1)
+  },
+  { immediate: true }
 )
+
+onBeforeUnmount(() => {
+  ++requestVersion
+})
 </script>
